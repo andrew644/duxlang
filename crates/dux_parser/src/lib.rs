@@ -394,14 +394,21 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 self.bump();
-                match &token.literal {
-                    Some(Literal::Text(text)) => {
+                match (&token.kind, &token.literal) {
+                    (TokenKind::Ident, _) => {
+                        let text = token.text(self.sources).to_string();
+                        arguments.push(AttributeArgument::Literal(text))
+                    }
+                    (_, Some(Literal::Text(text))) => {
                         arguments.push(AttributeArgument::Literal(text.clone()))
                     }
-                    Some(Literal::Int(value)) => {
+                    (_, Some(Literal::Int(value))) => {
                         arguments.push(AttributeArgument::Literal(value.to_string()))
                     }
-                    _ => self.error(&token, "attribute arguments are string or integer literals"),
+                    _ => self.error(
+                        &token,
+                        "attribute arguments are names, strings or integer literals",
+                    ),
                 }
             }
             if self.at_punct(Punct::Comma) {
@@ -2909,6 +2916,31 @@ mod tests {
         assert!(
             block.functions[0].body.stmts.is_empty(),
             "an extern declaration has no body"
+        );
+    }
+
+    #[test]
+    fn layout_promises_are_written_names_and_numbers() {
+        let (program, diagnostics) = parse_text(
+            "#[repr(C)]
+#[align(16)]
+struct Block {
+    tag: i32,
+}
+",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Struct(record) = &program.decls[0] else {
+            panic!("expected a struct, found {:?}", program.decls[0]);
+        };
+        assert_eq!(
+            record.attributes[0].arguments,
+            vec![AttributeArgument::Literal("C".to_string())],
+            "`C` is a name, and a name is an argument"
+        );
+        assert_eq!(
+            record.attributes[1].arguments,
+            vec![AttributeArgument::Literal("16".to_string())]
         );
     }
 

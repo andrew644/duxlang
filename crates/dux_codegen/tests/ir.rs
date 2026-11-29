@@ -1996,3 +1996,30 @@ fn main_hands_its_context_down_to_an_allocating_module_function() {
         "the module's allocating function is emitted, context and all:\n{ir}"
     );
 }
+
+#[test]
+fn an_align_promise_joins_the_body_as_zero_width_alignment() {
+    let ir = build(
+        "#[repr(C)]\n#[align(16)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block; 2]\n    println($\"{}\", room[1].tag)\n}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("%Block = type { i32, [0 x i128] }"),
+        "the promised alignment is written into the shape itself:\n{ir}"
+    );
+}
+
+#[test]
+fn an_align_that_is_not_a_power_of_two_is_refused() {
+    let failure = build(
+        "#[align(12)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block; 2]\n    println($\"{}\", room[1].tag)\n}",
+    )
+    .expect_err("a promise the machine cannot keep is no promise");
+    assert!(
+        failure
+            .iter()
+            .any(|diagnostic| diagnostic.code == dux_diag::code::LAYOUT),
+        "{failure:?}"
+    );
+}

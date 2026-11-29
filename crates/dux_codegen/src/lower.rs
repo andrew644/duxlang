@@ -1904,6 +1904,58 @@ impl Emitter {
     /// struct type. Fields are resolved on demand so a record may be declared
     /// after the one that embeds it; a cycle that does not pass through a
     /// pointer has no size and is reported.
+    /// The alignment a record promised with `#[align(N)]`. A promise is
+    /// kept by joining a zero-width member of the demanded alignment to the
+    /// tail of the body — the trick C compilers use for `alignas`: the
+    /// record's alignment rises, its stride rounds up, and no byte of the
+    /// promise is storage.
+    fn alignment_promised(&mut self, attributes: &[dux_ast::Attribute]) -> Option<u32> {
+        for attribute in attributes {
+            if attribute.name != "align" {
+                continue;
+            }
+            let demanded = || {
+                Diagnostic::error(
+                    code::LAYOUT,
+                    "`#[align]` demands one power-of-two byte count, as in `#[align(16)]`",
+                )
+                .with_span(attribute.span)
+            };
+            let Some(dux_ast::AttributeArgument::Literal(text)) = attribute.arguments.first()
+            else {
+                self.diagnostics.push(demanded());
+                return None;
+            };
+            match text.parse::<u32>() {
+                Ok(bytes) if bytes > 0 && bytes.is_power_of_two() => return Some(bytes),
+                _ => {
+                    self.diagnostics.push(demanded());
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Lay the promise on the body: `#[repr(C)]` says out loud the layout
+    /// every record already keeps, and `#[align(N)]` raises the stride.
+    fn keep_layout_promises(
+        &mut self,
+        attributes: &[dux_ast::Attribute],
+        field_types: &mut Vec<BasicTypeEnum<'static>>,
+    ) {
+        let Some(bytes) = self.alignment_promised(attributes) else {
+            return;
+        };
+        let Some(bits) = std::num::NonZeroU32::new(bytes * 8) else {
+            return;
+        };
+        let Ok(unit) = self.context.custom_width_int_type(bits) else {
+            return;
+        };
+        field_types.push(unit.array_type(0).as_basic_type_enum());
+    }
+
     fn struct_type_of(&mut self, name: &str) -> Option<DuxType> {
         if let Some(info) = self.structs.get(name).copied() {
             // The handle is cached before its fields are, so a record that is
@@ -1961,6 +2013,7 @@ impl Emitter {
             self.struct_errors.insert(name.to_string());
             return None;
         }
+        self.keep_layout_promises(&decl.attributes, &mut field_types);
         llvm.set_body(&field_types, false);
         self.struct_fields.insert(name.to_string(), fields);
         Some(DuxType::Struct(info))
@@ -11487,6 +11540,7 @@ impl Emitter {
             );
             return None;
         }
+        self.keep_layout_promises(&decl.attributes, &mut field_types);
         llvm.set_body(&field_types, false);
         self.struct_fields.insert(spelled, fields);
         Some(DuxType::Struct(info))

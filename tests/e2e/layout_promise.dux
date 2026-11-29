@@ -1,0 +1,22 @@
+package main
+
+// xudlib's probe for its prerequisite L-6: the layout attributes are
+// promises, and the machine keeps them.
+
+#[repr(C)]
+#[align(16)]
+struct Uniform {
+    bytes: i32,
+}
+
+struct Bare {
+    bytes: i32,
+}
+
+fn main() {
+    room: [Uniform; 2]
+    plain: [Bare; 2]
+    promised := (&room[1] as rawptr as usize) - (&room[0] as rawptr as usize)
+    unasked := (&plain[1] as rawptr as usize) - (&plain[0] as rawptr as usize)
+    println($"promised={} unasked={}", promised, unasked)
+}

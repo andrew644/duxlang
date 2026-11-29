@@ -1,0 +1,26 @@
+package main
+
+// The layout promises: every Dux record already lies out the way C lays
+// it, and `#[repr(C)]` is that fact said out loud, for the reader who is
+// about to hand the shape to something that must trust it. `#[align(N)]`
+// raises the record's stride the way C's `alignas` does — which is what
+// an array of uniform blocks wants and an ordinary record never asks for.
+
+#[repr(C)]
+#[align(16)]
+struct Uniform {
+    bytes: i32,
+}
+
+struct Bare {
+    bytes: i32,
+}
+
+fn main() {
+    room: [Uniform; 2]
+    plain: [Bare; 2]
+    promised := (&room[1] as rawptr as usize) - (&room[0] as rawptr as usize)
+    unasked := (&plain[1] as rawptr as usize) - (&plain[0] as rawptr as usize)
+    println($"a promise is sixteen wide, and an ask is four")
+    println($"promised={} unasked={}", promised, unasked)
+}
