@@ -1,0 +1,42 @@
+package main
+
+// Tables of bytes and words that are decided at compile time: the shape a
+// generated file takes, and the shape a lookup table takes. A `const` array
+// is one object in read-only storage, so a table of four thousand words costs
+// the program nothing to start and nothing to copy.
+
+const SPIRV_MAGIC: u32 = 0x07230203
+
+const VERTEX: [u32; 8] = [0x07230203, 0x00010000, 0x00000004, 0x00000005,
+                          0x00000003, 0x00020011, 0x00000000, 0x00000001]
+
+const HALVES: [f32; 4] = [0.5; 4]
+
+global SCRATCH: [u8; 6] = [0; 6]
+
+fn word(table: []u32, at: u64) -> u32 {
+    return table[at]
+}
+
+fn main() {
+    // A `const` array is a value the compiler finished: reading a word of it
+    // is reading the binary, and `&` hands its first byte or word to C.
+    println($"magic={} words={}", VERTEX[0], VERTEX.len())
+    println($"third={} last={}", word(&VERTEX, 2), VERTEX[VERTEX.len() - 1])
+
+    // The array-to-slice coercion is the same one a local array has, so one
+    // function reads a table, a subslice or a caller's buffer alike.
+    println($"{HALVES[0]} across={}", HALVES.len())
+
+    // A `global` array is storage the program may write: the same initializer
+    // syntax, and an element is assigned the way a field is.
+    SCRATCH[0] = 0xde
+    SCRATCH[1] = 0xad
+    println($"first={}", SCRATCH[0])
+
+    // A copy of an array is a copy of every element, so handing a table to a
+    // binding keeps the original intact.
+    mine := VERTEX
+    mine[0] = 0
+    println($"mine={} theirs={}", mine[0], VERTEX[0])
+}

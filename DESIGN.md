@@ -144,6 +144,7 @@ Summary of the surface (details and rationale in `example/README.md`):
 | area | spelling |
 |---|---|
 | declaration | `fn name(a: T) -> R { }`, `struct S { }`, `enum E { A, B(T) }`, `type A = B`, `const` (compile time), `global` (storage) |
+| tables | `const WORDS: [u32; 3] = [1, 2, 3]` and `global SCRATCH: [u8; 4] = [0; 4]` — an array is a value, so it is a `const` too (D31) |
 | binding | `x := e` inferred · `x: T = e` explicit · `x: T` zero-initialised · `x = e` assigns (no `let`, no `mut`: bindings are mutable) |
 | generics | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `fn zeros<const N: usize>()`, call `zeros<4>()` |
 | methods | `impl S { fn m(self) -> R, fn set(self: *S, …) }`, call site auto-`&` for pointer receivers |
@@ -744,6 +745,7 @@ registry, hot reload.
 | D28 | Statements end at a newline, `;` or `}` — no semicolon required, none forbidden; `;` is mandatory only between clauses on one line. The lexer flags "newline preceded this token", the parser applies it at statement boundaries | decided (implemented in M0) |
 | D29 | `println(s)` lowers to `puts(s)`, `print(s)` to `fputs(s, stdout)` — the compiler never appends a newline to a literal it is already emitting | decided (M0) |
 | D30 | **Bitwise operators** `& \| ^ << >> ~` and their compound forms, on whole numbers only. They bind **tighter than the comparisons** (Rust's ladder, not C's), so `flags & MASK != 0` asks about a bit. A shift keeps the type of the value it steps and reads the other side only as a count; a count that reaches the width is a step off the end of the value — the debug build stops where it happened, the release build steps by the low bits of the count. An untyped constant shifts mathematically and still has to fit what it is poured into. `~` turns a whole number over; `bool` keeps `!` | decided (xudlib prerequisite L-1) |
+| D31 | **`const` and `global` arrays.** A fixed array is a value type, so it needs no special case at file scope: `const WORDS: [u32; 3] = [1, 2, 3]` is one object in read-only storage — the compiler finishes the literal, folds each element into its declared element type and refuses one that does not fit or one that overflows the length — and `&WORDS` is the same slice coercion a local array has, which is how a generated table reaches a C call. A `global` array is the same shape with storage the program may write. A `const` array lives in the binary rather than in a register, which is what a table of thousands of words costs nothing to start | decided (xudlib prerequisite L-5) |
 
 ---
 

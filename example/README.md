@@ -23,6 +23,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
 | `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s, `flags & MASK != 0`, an untyped `1 << 40` |
+| `data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
 
 ## The rules these files assume
 

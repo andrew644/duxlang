@@ -17,6 +17,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
 | `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `mod` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
+| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone | — |
 
 ## Deliberate runtime gaps today
 
@@ -224,6 +225,35 @@ expression, and none of them parsed.
   spelled `f` is no suffix at all. `tests/e2e/c_flags.dux` is the probe: the
   same flag expression computed by clang in a `static inline` and by Dux, and
   the fixture pins that the two answers are equal.
+
+## What changed this session — `const` and `global` arrays (D31)
+
+A fixed array is a value type, and file scope now treats it like one:
+`const WORDS: [u32; 3] = [1, 2, 3]`, `const HALVES: [f32; 4] = [0.5; 4]` and
+`global SCRATCH: [u8; 6] = [0; 6]` all declare, and `&WORDS` is a `[]u32`.
+This was `xudlib`'s `L-5`: its generated SPIR-V table is a `const` array of
+words handed to `vkCreateShaderModule` as a pointer, and until now the only
+way to carry those bytes was a generated C header.
+
+- **A `const` array is one object in read-only storage.** The literal is
+  finished at compile time — each element folded into the declared element
+  type, refused if it does not fit or if the literal is longer than the
+  length — so the table costs the program nothing to start and nothing to
+  copy, and reading a word of it is reading the binary.
+- **`&` of a table is the same view `&` of a local array is**, including
+  through a module: `spirv.WORDS` reaches the table, `&spirv.WORDS` is the
+  slice, `&spirv.WORDS[0]` is the pointer a C call wants. The checker learned
+  to type a `const` or `global` read through the module that declares it,
+  which is the same fact the C-interop bindings lean on.
+- **A `global` array is the same shape with storage.** Elements assign the
+  way fields do, so a scratch buffer needs no accessor functions.
+
+The empty cases are the ones that earn their keep: an all-zero table is the
+commonest initializer there is, and it was exactly the one the first build
+emitted with the wrong type. `tests/e2e/const_arrays.dux` pins a zero table,
+a zero `global`, a table read through its module and a copy that leaves the
+original alone, in the debug and the release build; `array_longer_than_its_type.dux`
+pins the refusal.
 
 ## The editor's road
 
