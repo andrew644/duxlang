@@ -42,6 +42,11 @@ extern int dux_counter;
 #define DUX_TAG "dux"
 #define DUX_PAGES (4 * 1024)
 #define DUX_DOUBLED(x) ((x) * 2)
+#define DUX_FLAG(bit) (1 << (bit))
+#define DUX_COMBINE(x, flag) (((x) & 0xff) | ((flag) << 8))
+#define DUX_INVERT(x) (~(x))
+#define DUX_LOW 0xff
+#define DUX_HIGH 0xffu
 
 int dux_anon(int, int);
 

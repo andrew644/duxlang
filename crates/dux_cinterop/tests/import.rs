@@ -169,6 +169,28 @@ fn the_mapping_table_crosses_what_it_promises() {
 }
 
 #[test]
+fn a_macro_of_bits_crosses_as_an_expression_of_bits() {
+    let text = spell("mini", &mini());
+    assert!(
+        text.contains("fn DUX_FLAG<T>(__p0: T) -> T"),
+        "a macro that steps crosses as a generic function:\n{text}"
+    );
+    assert!(
+        text.contains("((__p0 & 255) | (__p1 << 8))"),
+        "the meet, the join and the step keep C's order:\n{text}"
+    );
+    assert!(text.contains("(~__p0)"), "`~` crosses as itself:\n{text}");
+    assert!(
+        text.contains("const DUX_LOW: i32 = 255"),
+        "a hex literal keeps its own value:\n{text}"
+    );
+    assert!(
+        text.contains("const DUX_HIGH: i32 = 255"),
+        "a `u` suffix is no digit of the number:\n{text}"
+    );
+}
+
+#[test]
 fn long_double_crosses_as_c_long_double() {
     let decls = mini();
     let wide = function(&decls, "dux_wide");

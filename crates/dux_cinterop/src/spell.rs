@@ -511,8 +511,8 @@ fn spell_macro(macro_value: &crate::CMacro) -> Option<String> {
 /// Write a function-like macro's body as a Dux expression: parameters
 /// become positional generic slots, literals keep their values, and the
 /// operators are the ones Dux speaks. Anything the language has no
-/// spelling for - a call, a cast, `sizeof`, a bitwise operator, a name
-/// that is not a parameter - is not an expression, and the macro waits.
+/// spelling for - a call, a cast, `sizeof`, a name that is not a parameter -
+/// is not an expression, and the macro waits.
 type MacroPieces<'a> = std::iter::Peekable<std::slice::Iter<'a, &'a str>>;
 
 fn macro_expression(body: &[String], params: &[String]) -> Option<String> {
@@ -537,7 +537,21 @@ fn macro_conditional(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<St
 }
 
 fn macro_and(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
-    macro_binary(peek, params, &["&&"], macro_equality)
+    macro_binary(peek, params, &["&&"], macro_bit_or)
+}
+
+/// C joins bits below the comparisons and Dux joins them above them, so each
+/// level is written down in C's order and every pair comes back parenthesised.
+fn macro_bit_or(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
+    macro_binary(peek, params, &["|"], macro_bit_xor)
+}
+
+fn macro_bit_xor(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
+    macro_binary(peek, params, &["^"], macro_bit_and)
+}
+
+fn macro_bit_and(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
+    macro_binary(peek, params, &["&"], macro_equality)
 }
 
 fn macro_equality(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
@@ -545,7 +559,11 @@ fn macro_equality(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<Strin
 }
 
 fn macro_relation(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
-    macro_binary(peek, params, &["<", "<=", ">", ">="], macro_additive)
+    macro_binary(peek, params, &["<", "<=", ">", ">="], macro_shift)
+}
+
+fn macro_shift(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
+    macro_binary(peek, params, &["<<", ">>"], macro_additive)
 }
 
 fn macro_additive(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
@@ -578,7 +596,7 @@ fn macro_binary(
 
 fn macro_unary(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
     match peek.peek().copied().copied() {
-        Some(operator @ ("-" | "+" | "!")) => {
+        Some(operator @ ("-" | "+" | "!" | "~")) => {
             peek.next()?;
             let inner = macro_unary(peek, params)?;
             Some(format!("({operator}{inner})"))

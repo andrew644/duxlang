@@ -543,9 +543,18 @@ pub(crate) fn literal(piece: &str) -> Option<MacroValue> {
 }
 
 fn strip_suffix(piece: &str) -> &str {
+    // C puts `u` and `l` on integers and `f` on floats, and a hex digit that
+    // happens to be spelled `f` is no suffix at all: `0xff` is 255.
+    let hex = piece.starts_with("0x") || piece.starts_with("0X");
     let mut end = piece.len();
     let bytes = piece.as_bytes();
-    while end > 0 && matches!(bytes[end - 1], b'u' | b'U' | b'l' | b'L' | b'f' | b'F') {
+    while end > 0 {
+        let tail = bytes[end - 1];
+        let written =
+            matches!(tail, b'u' | b'U' | b'l' | b'L') || (!hex && (tail == b'f' || tail == b'F'));
+        if !written {
+            break;
+        }
         end -= 1;
     }
     &piece[..end]
