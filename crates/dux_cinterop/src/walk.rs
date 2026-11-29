@@ -423,8 +423,9 @@ fn tokenize(unit: CXTranslationUnit, extent: clang::CXSourceRange) -> Vec<String
     out
 }
 
-/// Fold a token sequence over integer and float literals, `+ - * /`,
-/// parentheses and string literals. Anything else is not a constant.
+/// Fold a token sequence over integer and float literals, `+ - * /`, the
+/// bitwise operators, parentheses and string literals. Anything else is not
+/// a constant.
 fn fold<'a>(tokens: impl Iterator<Item = &'a str>) -> Option<MacroValue> {
     let pieces: Vec<&str> = tokens.filter(|piece| *piece != "\u{0}").collect();
     let mut peek = pieces.iter().peekable();
@@ -436,19 +437,115 @@ fn fold<'a>(tokens: impl Iterator<Item = &'a str>) -> Option<MacroValue> {
 }
 
 fn sum<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
-    let mut left = product(peek)?;
+    let mut left = bit_or(peek)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("+") => {
                 peek.next()?;
-                left = combine(left, product(peek)?, |a, b| a + b, |a, b| a + b)?;
+                left = combine(left, bit_or(peek)?, |a, b| a + b, |a, b| a + b)?;
             }
             Some("-") => {
                 peek.next()?;
-                left = combine(left, product(peek)?, |a, b| a - b, |a, b| a - b)?;
+                left = combine(left, bit_or(peek)?, |a, b| a - b, |a, b| a - b)?;
             }
             _ => return Some(left),
         }
+    }
+}
+
+/// C's ladder again, loosest first: a join, then a differ, then a meet, then
+/// the steps. Written in that order so the order cannot be mis-stated.
+fn bit_or<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
+    let mut left = bit_xor(peek)?;
+    loop {
+        match peek.peek().map(|piece| **piece) {
+            Some("|") => {
+                peek.next()?;
+                left = bits(left, bit_xor(peek)?, |a, b| a | b)?;
+            }
+            _ => return Some(left),
+        }
+    }
+}
+
+fn bit_xor<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+) -> Option<MacroValue> {
+    let mut left = bit_and(peek)?;
+    loop {
+        match peek.peek().map(|piece| **piece) {
+            Some("^") => {
+                peek.next()?;
+                left = bits(left, bit_and(peek)?, |a, b| a ^ b)?;
+            }
+            _ => return Some(left),
+        }
+    }
+}
+
+fn bit_and<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+) -> Option<MacroValue> {
+    let mut left = shift(peek)?;
+    loop {
+        match peek.peek().map(|piece| **piece) {
+            Some("&") => {
+                peek.next()?;
+                left = bits(left, shift(peek)?, |a, b| a & b)?;
+            }
+            _ => return Some(left),
+        }
+    }
+}
+
+fn shift<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
+    let mut left = product(peek)?;
+    loop {
+        match peek.peek().map(|piece| **piece) {
+            Some("<<") => {
+                peek.next()?;
+                left = step(left, product(peek)?, Step::Back)?;
+            }
+            Some(">>") => {
+                peek.next()?;
+                left = step(left, product(peek)?, Step::Forward)?;
+            }
+            _ => return Some(left),
+        }
+    }
+}
+
+enum Step {
+    Back,
+    Forward,
+}
+
+/// A count a whole number cannot hold is not a constant the importer can
+/// write down, so it declines rather than folding to a wrong number.
+fn step(left: MacroValue, count: MacroValue, direction: Step) -> Option<MacroValue> {
+    let MacroValue::Int(value) = left else {
+        return None;
+    };
+    let MacroValue::Int(count) = count else {
+        return None;
+    };
+    let distance = u32::try_from(count).ok()?;
+    let moved = match direction {
+        Step::Back => value.checked_shl(distance)?,
+        Step::Forward => value.checked_shr(distance)?,
+    };
+    Some(MacroValue::Int(moved))
+}
+
+/// Bits belong to whole numbers; a float has none to join.
+fn bits(
+    left: MacroValue,
+    right: MacroValue,
+    ints: impl Fn(i128, i128) -> i128,
+) -> Option<MacroValue> {
+    match (left, right) {
+        (MacroValue::Int(a), MacroValue::Int(b)) => Some(MacroValue::Int(ints(a, b))),
+        _ => None,
     }
 }
 
@@ -515,6 +612,13 @@ fn atom<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Op
             }
         }
         "+" => atom(peek),
+        "~" => {
+            let inner = atom(peek)?;
+            match inner {
+                MacroValue::Int(value) => Some(MacroValue::Int(!value)),
+                _ => None,
+            }
+        }
         other => literal(other),
     }
 }

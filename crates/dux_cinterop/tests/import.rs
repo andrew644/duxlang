@@ -188,6 +188,18 @@ fn a_macro_of_bits_crosses_as_an_expression_of_bits() {
         text.contains("const DUX_HIGH: i32 = 255"),
         "a `u` suffix is no digit of the number:\n{text}"
     );
+    assert!(
+        text.contains("const DUX_STEPS: i32 = 16"),
+        "an object-like macro that steps folds to its number:\n{text}"
+    );
+    assert!(
+        text.contains("const DUX_BOTH: i32 = 19"),
+        "a folded join keeps C's order:\n{text}"
+    );
+    assert!(
+        text.contains("const DUX_TURNED: i32 = -1"),
+        "`~` folds over the bits:\n{text}"
+    );
 }
 
 #[test]

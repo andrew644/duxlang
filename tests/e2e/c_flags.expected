@@ -1,0 +1,4 @@
+read=1 write=2 low=255
+join=3 clear=2
+stepped=8 flag=16
+c=18 dux=18 agree=true

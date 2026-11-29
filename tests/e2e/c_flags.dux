@@ -1,0 +1,22 @@
+package main
+
+// xudlib's probe for its prerequisite L-1, run against a header small enough
+// to keep: the flags are built by macros that cross from C, and the same
+// expression is computed twice — once by clang in `cf_ledger`, once here.
+
+#[c_include("cflags.h")]
+mod cf;
+
+fn main() {
+    println($"read={cf.CF_READ} write={cf.CF_WRITE} low={cf.CF_LOW}")
+    join := cf.CF_JOIN(cf.CF_READ, cf.CF_WRITE)
+    println($"join={join} clear={cf.CF_CLEAR(join, cf.CF_READ)}")
+
+    stepped := cf.CF_READ
+    stepped <<= 3
+    println($"stepped={stepped} flag={cf.CF_FLAG(4)}")
+
+    c := cf.cf_ledger(join as c_uint)
+    dux := (join & ~cf.CF_READ) ^ cf.CF_HIGH
+    println($"c={c} dux={dux} agree={dux as c_uint == c}")
+}

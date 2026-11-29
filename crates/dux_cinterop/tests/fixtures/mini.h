@@ -47,6 +47,9 @@ extern int dux_counter;
 #define DUX_INVERT(x) (~(x))
 #define DUX_LOW 0xff
 #define DUX_HIGH 0xffu
+#define DUX_STEPS (1 << 4)
+#define DUX_BOTH ((1 << 4) | 3)
+#define DUX_TURNED (~0)
 
 int dux_anon(int, int);
 
