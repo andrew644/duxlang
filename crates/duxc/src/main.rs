@@ -128,24 +128,40 @@ fn test(files: &[PathBuf], out_dir: &Path, verbose: bool, err: &mut impl Write) 
     }
 }
 
-/// A named file is itself; a directory lends its `*_test.dux` files, sorted
-/// so the run order is the same every time.
+/// A named file is itself; a directory lends the `*_test.dux` files under it,
+/// at any depth, sorted so the run order is the same every time. A package
+/// keeps its tests in `tests/` and the gate is one word: `duxc test`.
 fn test_files(path: &Path) -> Vec<PathBuf> {
     if !path.is_dir() {
         return vec![path.to_path_buf()];
     }
-    let mut found: Vec<PathBuf> = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|candidate| {
-            candidate.extension().is_some_and(|end| end == "dux")
-                && candidate
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut walking: Vec<PathBuf> = vec![path.to_path_buf()];
+    while let Some(dir) = walking.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let found_here = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if found_here.is_dir() {
+                // A dot directory is somebody else's business: the build
+                // cache holds one object file per test, and naming it as a
+                // test source would be a loop.
+                if !name.starts_with('.') {
+                    walking.push(found_here);
+                }
+                continue;
+            }
+            if found_here.extension().is_some_and(|end| end == "dux")
+                && found_here
                     .file_stem()
                     .is_some_and(|stem| stem.to_string_lossy().ends_with("_test"))
-        })
-        .collect();
+            {
+                found.push(found_here);
+            }
+        }
+    }
     found.sort();
     found
 }
@@ -443,7 +459,31 @@ fn exit_of(code: i32) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::exit_of;
+    use super::{exit_of, test_files};
+    use std::path::Path;
+
+    #[test]
+    fn a_directory_lends_its_tests_from_any_depth() {
+        let root = std::env::temp_dir().join(format!("dux-test-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("tests/deep")).unwrap();
+        std::fs::create_dir_all(root.join(".dux-cache")).unwrap();
+        std::fs::write(root.join("tests/top_test.dux"), "").unwrap();
+        std::fs::write(root.join("tests/deep/nested_test.dux"), "").unwrap();
+        std::fs::write(root.join("tests/helpers.dux"), "").unwrap();
+        std::fs::write(root.join(".dux-cache/hidden_test.dux"), "").unwrap();
+
+        let found = test_files(Path::new(&root));
+        let names: Vec<String> = found
+            .iter()
+            .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            names,
+            vec!["tests/deep/nested_test.dux", "tests/top_test.dux"]
+        );
+    }
 
     #[test]
     fn child_exit_codes_are_clamped_to_a_byte() {

@@ -15,7 +15,7 @@ COMMANDS:
     build <file>      compile and link an executable
     run <file>        compile, link and execute, forwarding program arguments
     test [paths]      compile and run each #[test] function alone; a directory
-                      lends its *_test.dux files, and no path means here
+                      lends its *_test.dux files at any depth, and no path means here
     fmt [paths]       rewrite .dux files in their canonical form (drops comments)
     cimports <file>   report what the C importer saw, and everything it left out
     lsp               serve an editor over stdin and stdout (LSP, stdio)

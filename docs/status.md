@@ -330,7 +330,7 @@ the other file.
 executable per test — the file's declarations plus a generated `main`
 that calls only that test — and runs each alone. A trap, a bad exit or
 a leak report in the debug runtime's parting words all fail the test;
-everything else keeps running. A directory lends its `*_test.dux`
-files, and no path means the current one. `assert(cond)` stops the
+everything else keeps running. A directory lends the `*_test.dux`
+files under it at any depth, and no path means the current one. `assert(cond)` stops the
 program where the condition says no in every build; `debug_assert`
 stands aside under `--release`.
