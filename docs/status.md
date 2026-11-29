@@ -226,6 +226,29 @@ expression, and none of them parsed.
   same flag expression computed by clang in a `static inline` and by Dux, and
   the fixture pins that the two answers are equal.
 
+## What changed this session — a bracket ends the ambiguity
+
+A struct value is an identifier followed by `{`, and a control-flow head is
+exactly where that reads as a block: `if ready { .. }` must not read
+`ready { .. }`. Dux settled that by switching struct values off through a
+head. This session narrowed the switch, because the same rule was silencing
+struct values the head could not have meant:
+
+- a `match` subject carrying a call whose argument is a struct value —
+  `match pick(Size { w: 9, h: 4 }) { .. }`
+- an index written with one, a tuple element, an array literal, and a
+  struct value's own field values, nested
+- a hole of a `$".."` string holding one: `$"{area(Size { w: 6 })}"` ended
+  the hole at the struct value's `}`
+
+The rule is now the honest one: inside `(..)`, `[..]` or `{..}` a `{` opens a
+value and never a block, because the closing bracket says where the expression
+ends. Only a head's outermost expression keeps the suppression, and it is the
+one place the two readings are genuinely ambiguous.
+
+`tests/e2e/struct_value_inside_a_bracket.dux` walks all five shapes, in the
+debug and the release build.
+
 ## What changed this session — `const` and `global` arrays (D31)
 
 A fixed array is a value type, and file scope now treats it like one:

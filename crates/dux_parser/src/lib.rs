@@ -1293,7 +1293,7 @@ impl<'a> Parser<'a> {
                 index += width;
                 continue;
             }
-            let Some(offset) = inner[index + 1..].find('}') else {
+            let Some(offset) = Self::hole_len(&inner[index + 1..]) else {
                 self.diagnostics.push(
                     Diagnostic::error(
                         CODE_UNEXPECTED_TOKEN,
@@ -1340,6 +1340,48 @@ impl<'a> Parser<'a> {
             parts,
             span: token.span,
         }
+    }
+
+    /// Where a hole ends: its `}` is the one that closes the `{` that opened
+    /// it, so a struct value written inside a hole — `$"{area(S { w: 6 })}"` —
+    /// keeps its own braces. Quoted text is skipped, because a `}` in a string
+    /// is a character and nothing else.
+    fn hole_len(inner: &str) -> Option<usize> {
+        let bytes = inner.as_bytes();
+        let mut depth = 0usize;
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'"' | b'\'' => {
+                    let quote = bytes[index];
+                    index += 1;
+                    while index < bytes.len() {
+                        if bytes[index] == b'\\' {
+                            index += 2;
+                            continue;
+                        }
+                        if bytes[index] == quote {
+                            index += 1;
+                            break;
+                        }
+                        index += 1;
+                    }
+                }
+                b'{' => {
+                    depth += 1;
+                    index += 1;
+                }
+                b'}' => {
+                    if depth == 0 {
+                        return Some(index);
+                    }
+                    depth -= 1;
+                    index += 1;
+                }
+                _ => index += 1,
+            }
+        }
+        None
     }
 
     /// `if` in value position. The `else` arm is mandatory there and every arm
@@ -1504,6 +1546,17 @@ impl<'a> Parser<'a> {
         self.postfix(head)
     }
 
+    /// Inside a bracket, a `{` opens a value and not a block: the closing
+    /// bracket says where the expression ends, so a struct value is never the
+    /// ambiguity a control-flow head has to resolve.
+    fn within_brackets<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let head = self.in_condition;
+        self.in_condition = 0;
+        let read = read(self);
+        self.in_condition = head;
+        read
+    }
+
     fn postfix(&mut self, mut expr: Expr) -> Expr {
         loop {
             let token = self.peek().clone();
@@ -1518,14 +1571,16 @@ impl<'a> Parser<'a> {
                 TokenKind::Punct(Punct::LParen) => {
                     self.bump();
                     let mut args = Vec::new();
-                    while !self.at_punct(Punct::RParen) && !self.at_end() {
-                        args.push(self.expr());
-                        if self.at_punct(Punct::Comma) {
-                            self.bump();
-                        } else {
-                            break;
+                    self.within_brackets(|parser| {
+                        while !parser.at_punct(Punct::RParen) && !parser.at_end() {
+                            args.push(parser.expr());
+                            if parser.at_punct(Punct::Comma) {
+                                parser.bump();
+                            } else {
+                                break;
+                            }
                         }
-                    }
+                    });
                     let end =
                         self.expect_punct(Punct::RParen, "expected `)` to close the argument list");
                     let span = expr.span().merge(end);
@@ -1572,7 +1627,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Punct(Punct::LBracket) => {
                     self.bump();
-                    let index = self.expr();
+                    let index = self.within_brackets(|parser| parser.expr());
                     let end = self.expect_punct(Punct::RBracket, "expected `]` to close the index");
                     let span = expr.span().merge(end);
                     expr = Expr::Index {
@@ -1745,68 +1800,74 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Punct(Punct::LBracket) => {
                 self.bump();
-                if self.at_punct(Punct::RBracket) {
-                    let end = self.peek().span;
-                    self.bump();
-                    return Expr::ArrayLiteral {
-                        elements: Vec::new(),
-                        span: token.span.merge(end),
-                    };
-                }
-                let first = self.expr();
-                if self.at_punct(Punct::Semicolon) {
-                    self.bump();
-                    let len = self.expr();
-                    let end =
-                        self.expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                    return Expr::RepeatedArray {
-                        value: Box::new(first),
-                        len: Box::new(len),
-                        span: token.span.merge(end),
-                    };
-                }
-                let mut elements = vec![first];
-                while self.at_punct(Punct::Comma) {
-                    self.bump();
-                    if self.at_punct(Punct::RBracket) {
-                        break;
+                let built = self.within_brackets(|parser| {
+                    if parser.at_punct(Punct::RBracket) {
+                        let end = parser.peek().span;
+                        parser.bump();
+                        return Expr::ArrayLiteral {
+                            elements: Vec::new(),
+                            span: token.span.merge(end),
+                        };
                     }
-                    elements.push(self.expr());
-                }
-                let end =
-                    self.expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                Expr::ArrayLiteral {
-                    elements,
-                    span: token.span.merge(end),
-                }
+                    let first = parser.expr();
+                    if parser.at_punct(Punct::Semicolon) {
+                        parser.bump();
+                        let len = parser.expr();
+                        let end = parser
+                            .expect_punct(Punct::RBracket, "expected `]` to close the array value");
+                        return Expr::RepeatedArray {
+                            value: Box::new(first),
+                            len: Box::new(len),
+                            span: token.span.merge(end),
+                        };
+                    }
+                    let mut elements = vec![first];
+                    while parser.at_punct(Punct::Comma) {
+                        parser.bump();
+                        if parser.at_punct(Punct::RBracket) {
+                            break;
+                        }
+                        elements.push(parser.expr());
+                    }
+                    let end = parser
+                        .expect_punct(Punct::RBracket, "expected `]` to close the array value");
+                    Expr::ArrayLiteral {
+                        elements,
+                        span: token.span.merge(end),
+                    }
+                });
+                return built;
             }
             TokenKind::Keyword(Keyword::Match) => self.match_expression(),
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
-                let inner = self.expr();
-                if self.at_punct(Punct::Comma) {
-                    let mut elements = vec![inner];
-                    while self.at_punct(Punct::Comma) {
-                        self.bump();
-                        if self.at_punct(Punct::RParen) {
-                            break;
+                self.within_brackets(|parser| {
+                    let inner = parser.expr();
+                    if parser.at_punct(Punct::Comma) {
+                        let mut elements = vec![inner];
+                        while parser.at_punct(Punct::Comma) {
+                            parser.bump();
+                            if parser.at_punct(Punct::RParen) {
+                                break;
+                            }
+                            elements.push(parser.expr());
                         }
-                        elements.push(self.expr());
+                        let end =
+                            parser.expect_punct(Punct::RParen, "expected `)` to close the tuple");
+                        return Expr::Tuple {
+                            elements,
+                            span: token.span.merge(end),
+                        };
                     }
-                    let end = self.expect_punct(Punct::RParen, "expected `)` to close the tuple");
-                    return Expr::Tuple {
-                        elements,
+                    let end = parser.expect_punct(
+                        Punct::RParen,
+                        "expected `)` to close the parenthesised expression",
+                    );
+                    Expr::Paren {
+                        inner: Box::new(inner),
                         span: token.span.merge(end),
-                    };
-                }
-                let end = self.expect_punct(
-                    Punct::RParen,
-                    "expected `)` to close the parenthesised expression",
-                );
-                Expr::Paren {
-                    inner: Box::new(inner),
-                    span: token.span.merge(end),
-                }
+                    }
+                })
             }
             TokenKind::Eof => {
                 self.diagnostics.push(
@@ -1902,6 +1963,17 @@ impl<'a> Parser<'a> {
 
     fn struct_literal(&mut self, name: String, start: Span) -> Expr {
         self.expect_punct(Punct::LBrace, "expected `{` to open the struct value");
+        let mut fields = self.within_brackets(|parser| parser.struct_fields());
+        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the struct value");
+        Expr::StructLiteral {
+            name,
+            args: Vec::new(),
+            fields,
+            span: start.merge(end),
+        }
+    }
+
+    fn struct_fields(&mut self) -> Vec<(Ident, Expr)> {
         let mut fields = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
             let before = self.cursor;
@@ -1925,13 +1997,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the struct value");
-        Expr::StructLiteral {
-            name,
-            args: Vec::new(),
-            fields,
-            span: start.merge(end),
-        }
+        fields
     }
 
     /// `match` in value position: the arms are the value's branches.
