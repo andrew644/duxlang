@@ -1,0 +1,24 @@
+package main
+
+// xudlib's probe for its prerequisite L-13, in the shape of a Vulkan
+// header: handles that name an address and nothing behind it cross as
+// types, so the engine can say `make(vk.VkPhysicalDevice, 1)`; a macro
+// spelled through other macros and through a function-like macro folds
+// to the one number C computes for it.
+
+#[c_include("chandles.h")]
+mod ch;
+
+fn main() {
+    widgets := make(ch.Widget, 3)
+    println($"widgets={}", widgets.len())
+    slot := new(ch.Gadget)
+    free(slot)
+    println($"freed={}", 1)
+    println($"build={} code={}", ch.CH_BUILD, ch.CH_CODE)
+    println($"plain={} shift={}", ch.CH_PLAIN, ch.CH_SHIFT)
+    boxes := make(Option<rawptr>, 2)
+    println($"boxes={}", boxes.len())
+    del(widgets)
+    del(boxes)
+}

@@ -2804,6 +2804,17 @@ impl<'a> Checker<'a> {
                 let _ = self.infer(value);
                 self.resolve_type(target)
             }
+            // A type names nothing to read: only `new` and `make` take one,
+            // and they answer with the memory they reserved.
+            Expr::TypeLit { ty, span } => {
+                let _ = self.resolve_type(ty);
+                self.error(
+                    code::TYPE_MISMATCH,
+                    "a type is only welcome after `new` or `make`",
+                    *span,
+                );
+                Ty::Opaque
+            }
             Expr::Call { callee, args, span } => self.call(callee, args, *span, expected),
             Expr::Field { base, name, .. } => {
                 if let Some(shared) = self.global_of(base, &name.name) {
@@ -3187,6 +3198,7 @@ impl<'a> Checker<'a> {
                 // whether a name means anything at all.
                 self.resolve_type(&written)
             }
+            Some(Expr::TypeLit { ty, .. }) => self.resolve_type(ty),
             Some(argument) => {
                 self.report(
                     argument.span(),

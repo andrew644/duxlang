@@ -484,6 +484,9 @@ impl<'a> Resolver<'a> {
                 self.expr(rhs);
             }
             Expr::Cast { value, .. } => self.expr(value),
+            // A type literal names types, and the resolver decides nothing
+            // about types: `make(Option<rawptr>, 4)` binds nothing.
+            Expr::TypeLit { .. } => {}
             Expr::Paren { inner, .. } => self.expr(inner),
             Expr::Int { .. }
             | Expr::Float { .. }

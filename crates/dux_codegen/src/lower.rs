@@ -30,11 +30,11 @@ use inkwell::targets::TargetData;
 use inkwell::types::{
     BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FloatType, FunctionType, IntType, StructType,
 };
-use inkwell::values::{AsValueRef, BasicValue, FunctionValue, ValueKind};
 use inkwell::values::{
     ArrayValue, BasicMetadataValueEnum, BasicValueEnum, CallSiteValue, FloatValue, GlobalValue,
     IntValue, PointerValue, StructValue,
 };
+use inkwell::values::{AsValueRef, BasicValue, FunctionValue, ValueKind};
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 const DW_ATE_BOOLEAN: u32 = 0x02;
@@ -2449,6 +2449,22 @@ impl Emitter {
 
     /// The type named as a builtin's first argument, as in `new(Vec3)`.
     fn type_argument(&mut self, argument: Option<&Expr>, name: &str) -> Option<DuxType> {
+        if let Some(Expr::TypeLit { ty, span }) = argument {
+            return match self.type_of(ty) {
+                Some(ty) => Some(ty),
+                None => {
+                    let written = match ty {
+                        Type::Named { name, .. } => name.clone(),
+                        other => format!("{other:?}"),
+                    };
+                    self.unsupported(
+                        *span,
+                        &format!("`{name}` cannot see a type named `{written}`"),
+                    );
+                    None
+                }
+            };
+        }
         let Some(Expr::Ident {
             name: type_name,
             span,
@@ -2755,9 +2771,11 @@ impl Emitter {
         let key = unit.key.as_str();
         let function = unit.decl;
         if self.skipped.contains(key) || function.body.stmts.is_empty() {
+            self.home = saved_home;
             return;
         }
         let Some(fn_value) = self.functions.get(key).copied() else {
+            self.home = saved_home;
             return;
         };
         let hidden_context = self
@@ -9308,12 +9326,13 @@ impl Emitter {
         }
         // `p.offset(n)` is `p + n` wearing its C name: the same step, by
         // whole targets, and the same refusal for a `rawptr`.
-        if name.name == "offset" && args.len() == 1 {
-            if matches!(base_ty, DuxType::Pointer(_) | DuxType::Ptr) {
-                let pointer = self.load(base_ty, base_at?)?;
-                let count = self.expr(module, &args[0], None)?;
-                return self.step(pointer, count, false, span);
-            }
+        if name.name == "offset"
+            && args.len() == 1
+            && matches!(base_ty, DuxType::Pointer(_) | DuxType::Ptr)
+        {
+            let pointer = self.load(base_ty, base_at?)?;
+            let count = self.expr(module, &args[0], None)?;
+            return self.step(pointer, count, false, span);
         }
         // A receiver is a record or a sum type, and either may be the one an
         // `impl` extends.
@@ -10277,11 +10296,7 @@ impl Emitter {
 impl Emitter {
     fn declare_const(&mut self, module: &Module<'static>, decl: &ConstDecl) {
         let name = decl.name.name.clone();
-        let Some(ty) = decl
-            .ty
-            .as_ref()
-            .and_then(|ty| self.type_of(ty))
-        else {
+        let Some(ty) = decl.ty.as_ref().and_then(|ty| self.type_of(ty)) else {
             self.unsupported(
                 decl.span,
                 "a `const` whose type is not a primitive, a record or an array yet",
@@ -10320,11 +10335,7 @@ impl Emitter {
 
     fn declare_global(&mut self, module: &Module<'static>, decl: &GlobalDecl) {
         let name = decl.name.name.clone();
-        let Some(ty) = decl
-            .ty
-            .as_ref()
-            .and_then(|ty| self.type_of(ty))
-        else {
+        let Some(ty) = decl.ty.as_ref().and_then(|ty| self.type_of(ty)) else {
             self.unsupported(
                 decl.span,
                 "a `global` whose type is not a primitive, a record or an array yet",
@@ -10999,6 +11010,7 @@ impl Scan {
 
     fn expr(&mut self, expr: &Expr) {
         match expr {
+            Expr::TypeLit { .. } => {}
             Expr::Call { callee, args, .. } => {
                 // `print`/`println` format their holes where they stand, which
                 // builds nothing; the walk must not mistake the two.

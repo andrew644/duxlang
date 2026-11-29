@@ -1607,6 +1607,34 @@ impl<'a> Parser<'a> {
                 TokenKind::Punct(Punct::LParen) => {
                     self.bump();
                     let mut args = Vec::new();
+                    // `new(T)` and `make(T, n)` name a type in the first
+                    // argument: when the call is to the prelude's word — no
+                    // member path in front of it — and the argument wears
+                    // type clothing (`Option<rawptr>`, `vk.Handle`) past a
+                    // plain name, read it as a type. A program that declares
+                    // its own `make`, or writes `new(x)` of a binding, keeps
+                    // the expression reading.
+                    if matches!(
+                        &expr,
+                        Expr::Ident { name, .. } if name == "new" || name == "make"
+                    ) && self.peek().kind == TokenKind::Ident
+                    {
+                        let mark = self.cursor;
+                        let written = self.ty();
+                        let named = matches!(&written, Type::Named { name, args, .. } if !args.is_empty() || name.contains('.'));
+                        let followed = self.at_punct(Punct::Comma) || self.at_punct(Punct::RParen);
+                        if named && followed {
+                            args.push(Expr::TypeLit {
+                                span: written.span(),
+                                ty: written,
+                            });
+                            if self.at_punct(Punct::Comma) {
+                                self.bump();
+                            }
+                        } else {
+                            self.cursor = mark;
+                        }
+                    }
                     self.within_brackets(|parser| {
                         while !parser.at_punct(Punct::RParen) && !parser.at_end() {
                             args.push(parser.expr());
@@ -1835,46 +1863,42 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 }
             }
-            TokenKind::Punct(Punct::LBracket) => {
-                self.bump();
-                let built = self.within_brackets(|parser| {
-                    if parser.at_punct(Punct::RBracket) {
-                        let end = parser.peek().span;
-                        parser.bump();
-                        return Expr::ArrayLiteral {
-                            elements: Vec::new(),
-                            span: token.span.merge(end),
-                        };
-                    }
-                    let first = parser.expr();
-                    if parser.at_punct(Punct::Semicolon) {
-                        parser.bump();
-                        let len = parser.expr();
-                        let end = parser
-                            .expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                        return Expr::RepeatedArray {
-                            value: Box::new(first),
-                            len: Box::new(len),
-                            span: token.span.merge(end),
-                        };
-                    }
-                    let mut elements = vec![first];
-                    while parser.at_punct(Punct::Comma) {
-                        parser.bump();
-                        if parser.at_punct(Punct::RBracket) {
-                            break;
-                        }
-                        elements.push(parser.expr());
-                    }
+            TokenKind::Punct(Punct::LBracket) => self.within_brackets(|parser| {
+                if parser.at_punct(Punct::RBracket) {
+                    let end = parser.peek().span;
+                    parser.bump();
+                    return Expr::ArrayLiteral {
+                        elements: Vec::new(),
+                        span: token.span.merge(end),
+                    };
+                }
+                let first = parser.expr();
+                if parser.at_punct(Punct::Semicolon) {
+                    parser.bump();
+                    let len = parser.expr();
                     let end = parser
                         .expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                    Expr::ArrayLiteral {
-                        elements,
+                    return Expr::RepeatedArray {
+                        value: Box::new(first),
+                        len: Box::new(len),
                         span: token.span.merge(end),
+                    };
+                }
+                let mut elements = vec![first];
+                while parser.at_punct(Punct::Comma) {
+                    parser.bump();
+                    if parser.at_punct(Punct::RBracket) {
+                        break;
                     }
-                });
-                return built;
-            }
+                    elements.push(parser.expr());
+                }
+                let end =
+                    parser.expect_punct(Punct::RBracket, "expected `]` to close the array value");
+                Expr::ArrayLiteral {
+                    elements,
+                    span: token.span.merge(end),
+                }
+            }),
             TokenKind::Keyword(Keyword::Match) => self.match_expression(),
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
@@ -2000,7 +2024,7 @@ impl<'a> Parser<'a> {
 
     fn struct_literal(&mut self, name: String, start: Span) -> Expr {
         self.expect_punct(Punct::LBrace, "expected `{` to open the struct value");
-        let mut fields = self.within_brackets(|parser| parser.struct_fields());
+        let fields = self.within_brackets(|parser| parser.struct_fields());
         let end = self.expect_punct(Punct::RBrace, "expected `}` to close the struct value");
         Expr::StructLiteral {
             name,
@@ -3228,7 +3252,13 @@ mod tests {
             panic!("the cast is the whole expression: {:?}", main.body.stmts[0]);
         };
         assert!(
-            matches!(**value, Expr::Unary { op: UnaryOp::AddressOf, .. }),
+            matches!(
+                **value,
+                Expr::Unary {
+                    op: UnaryOp::AddressOf,
+                    ..
+                }
+            ),
             "`&x as T` casts the address: {value:?}"
         );
     }

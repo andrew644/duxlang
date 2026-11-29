@@ -810,6 +810,7 @@ impl Printer {
                 format!("{} as {}", self.expr(value, level), self.ty(target))
             }
             Expr::Try { operand, .. } => format!("{}?", self.expr(operand, level)),
+            Expr::TypeLit { ty, .. } => self.ty(ty),
             Expr::Paren { inner, .. } => format!("({})", self.expr(inner, level)),
             Expr::Error { .. } => "<error>".to_string(),
         }

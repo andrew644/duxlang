@@ -333,13 +333,23 @@ fn spell_typedef(ctx: &Ctx, definition: &CTypedef) -> Option<String> {
     // — the shape every `PFN_*` hides behind a pointer-to-function. An alias
     // whose name clang guards with `__` stays transparent, so nothing dangles.
     let underlying = resolve(&definition.underlying);
-    let callable = fn_typedef(underlying);
-    if is_primitive(underlying) || ctx.has_record(underlying) || callable.is_some() {
-        let spelled = spelling(ctx, callable.unwrap_or(underlying))?;
-        Some(format!("type {} = {spelled}", safe(&definition.name)))
-    } else {
-        None
+    if !typedef_shape(ctx, underlying) {
+        return None;
     }
+    let callable = fn_typedef(underlying);
+    let spelled = spelling(ctx, callable.unwrap_or(underlying))?;
+    Some(format!("type {} = {spelled}", safe(&definition.name)))
+}
+
+/// Whether a typedef names something Dux can hold a name for: a primitive,
+/// a record the table emitted, a function pointer — and every pointer,
+/// which is the shape a Vulkan handle wears: a name for an address no Dux
+/// record stands behind, crossing as `rawptr` under the handle's own name.
+fn typedef_shape(ctx: &Ctx, underlying: &CType) -> bool {
+    is_primitive(underlying)
+        || ctx.has_record(underlying)
+        || fn_typedef(underlying).is_some()
+        || (matches!(underlying, CType::Pointer(_)) && spelling(ctx, underlying).is_some())
 }
 
 /// C spells a function-pointer typedef as a pointer to a function; Dux names
@@ -351,7 +361,14 @@ fn fn_typedef(underlying: &CType) -> Option<&CType> {
         CType::Pointer(target) => resolve(target),
         other => other,
     };
-    matches!(pointed, CType::FuncPtr { variadic: false, .. }).then_some(pointed)
+    matches!(
+        pointed,
+        CType::FuncPtr {
+            variadic: false,
+            ..
+        }
+    )
+    .then_some(pointed)
 }
 
 /// Walk typedef aliases to the thing they finally mean.
@@ -458,16 +475,12 @@ fn field_crosses(
             }
             true
         }
-        CType::Array(element, _) => {
-            field_crosses(ctx, element, bodies, underlying, decided, trail)
-        }
+        CType::Array(element, _) => field_crosses(ctx, element, bodies, underlying, decided, trail),
         CType::Struct(name) | CType::Union(name) => {
             bodies.contains_key(name.as_str())
                 && record_crosses(ctx, name, bodies, underlying, decided, trail)
         }
-        CType::Typedef(_, target) => {
-            field_crosses(ctx, target, bodies, underlying, decided, trail)
-        }
+        CType::Typedef(_, target) => field_crosses(ctx, target, bodies, underlying, decided, trail),
         CType::Opaque(_) | CType::Void => false,
         _ => true,
     }
@@ -486,7 +499,7 @@ fn union_storage(size: u64, align: u64) -> Option<(&'static str, u64)> {
         16 => ("c_long_double", 16),
         _ => return None,
     };
-    (size % width == 0).then_some((unit, size / width))
+    size.is_multiple_of(width).then_some((unit, size / width))
 }
 
 /// A union as Dux writes it: one field of exact C layout, and an
@@ -767,8 +780,7 @@ impl Ctx {
         for decl in decls {
             if let CDecl::Typedef(definition) = decl {
                 if is_plain_name(&definition.name) && !is_exact_width(&definition.name) && {
-                    let base = resolve(&definition.underlying);
-                    is_primitive(base) || ctx.has_record(base) || fn_typedef(base).is_some()
+                    typedef_shape(&ctx, resolve(&definition.underlying))
                 } {
                     ctx.typedefs.insert(definition.name.clone());
                 }
@@ -870,7 +882,11 @@ fn spelling(ctx: &Ctx, ty: &CType) -> Option<String> {
             if !is_plain_name(name) {
                 return None;
             }
-            return Some(name.clone());
+            // The name means a record only where the record was written
+            // down: a struct a macro named without ever declaring it has no
+            // Dux body, and a pointer to one is the address it pretends to
+            // be — which is how a Vulkan handle crosses.
+            return ctx.has_record(ty).then(|| name.clone());
         }
         CType::Enum(name) => {
             return spelling(ctx, ctx.enum_int(name)?);

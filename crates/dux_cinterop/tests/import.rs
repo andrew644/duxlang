@@ -215,6 +215,22 @@ fn a_macro_of_bits_crosses_as_an_expression_of_bits() {
         text.contains("const DUX_TURNED: i32 = -1"),
         "`~` folds over the bits:\n{text}"
     );
+    assert!(
+        text.contains("const DUX_V: i32 = 773"),
+        "a macro spelled through a function-like macro and other macros folds to one number:\n{text}"
+    );
+    assert!(
+        text.contains("const DUX_VPLUS: i32 = 776"),
+        "a folded name inside an expression is that expression's number:\n{text}"
+    );
+    assert!(
+        text.contains("struct unseen {}") && text.contains("type unseen_t = Option<*unseen>"),
+        "a handle the header names but never declares crosses as a name and a pointer:\n{text}"
+    );
+    assert!(
+        text.contains("type valve = rawptr"),
+        "a handle minted by a macro, with its record tag never spelled out, crosses as `rawptr`:\n{text}"
+    );
 }
 
 #[test]
@@ -282,9 +298,7 @@ fn a_union_member_of_a_record_crosses_with_it() {
         "the typedef names the union record:\n{text}"
     );
     assert!(
-        text.contains(
-            "#[c_name(\"__duxw_mini_pixel_red\")] fn pixel_red(p: pixel) -> c_uint"
-        ),
+        text.contains("#[c_name(\"__duxw_mini_pixel_red\")] fn pixel_red(p: pixel) -> c_uint"),
         "a union by value travels through a wrapper, like any record:\n{text}"
     );
     let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);

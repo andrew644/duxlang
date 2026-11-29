@@ -629,6 +629,7 @@ fn dump_expr(expr: &Expr) -> String {
             format!("({} as {})", dump_expr(value), dump_type(target))
         }
         Expr::Try { operand, .. } => format!("{}?", dump_expr(operand)),
+        Expr::TypeLit { ty, .. } => dump_type(ty),
         Expr::Paren { inner, .. } => dump_expr(inner),
         Expr::Error { .. } => "<error>".to_string(),
     }

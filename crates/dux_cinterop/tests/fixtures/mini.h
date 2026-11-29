@@ -86,3 +86,14 @@ union counter {
 };
 
 long double dux_wide(long double x, long double *spare);
+
+typedef struct unseen *unseen_t;
+
+#define DUX_BASE 3
+#define DUX_SHIFT 8
+#define DUX_MAKE_V(major, minor) (((major) << DUX_SHIFT) | (minor))
+#define DUX_V DUX_MAKE_V(DUX_BASE, 5)
+#define DUX_VPLUS (DUX_V + DUX_BASE)
+
+#define DUX_DEFINE_HANDLE(object) typedef struct object##_T *object;
+DUX_DEFINE_HANDLE(valve)

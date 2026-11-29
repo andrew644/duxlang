@@ -90,11 +90,13 @@ pub fn import(what: &Import) -> Result<Seen, Vec<Diagnostic>> {
         let root = clang::clang_getTranslationUnitCursor(unit);
         let mut seen: Vec<CDecl> = Vec::new();
         let mut missed: Vec<Skipped> = Vec::new();
+        let mut macros: Vec<(String, MacroValue)> = Vec::new();
         let mut carry = Carry {
             unit,
             main_file,
             seen: &mut seen,
             missed: &mut missed,
+            macros: &mut macros,
         };
         clang::clang_visitChildren(root, visit, &mut carry as *mut Carry as CXClientData);
         clang::clang_disposeTranslationUnit(unit);
@@ -111,6 +113,10 @@ struct Carry<'a> {
     main_file: CXFile,
     seen: &'a mut Vec<CDecl>,
     missed: &'a mut Vec<Skipped>,
+    /// The macros read so far, newest last. A macro body may name one of
+    /// them — `VK_API_VERSION_1_3` is spelled through `VK_MAKE_API_VERSION` —
+    /// and a name read earlier is a fact a later body can fold.
+    macros: &'a mut Vec<(String, MacroValue)>,
 }
 
 extern "C" fn visit(cursor: CXCursor, _parent: CXCursor, data: CXClientData) -> CXChildVisitResult {
@@ -148,8 +154,11 @@ extern "C" fn visit(cursor: CXCursor, _parent: CXCursor, data: CXClientData) -> 
             ty: from_type(unsafe { clang::clang_getCursorType(cursor) }),
         })),
         k if k == clang::CXCursor_MacroDefinition => {
-            match macro_value(carry.unit, cursor, &named) {
-                Some(value) => Some(CDecl::Macro(CMacro { name: named, value })),
+            match macro_value(carry.unit, cursor, carry.macros) {
+                Some(value) => {
+                    carry.macros.push((named.clone(), value.clone()));
+                    Some(CDecl::Macro(CMacro { name: named, value }))
+                }
                 None => {
                     let why = if unsafe { clang::clang_Cursor_isMacroFunctionLike(cursor) } != 0 {
                         "its parameter list is not a list of names"
@@ -342,13 +351,17 @@ extern "C" fn collect_constants(
     clang::CXChildVisit_Continue
 }
 
-fn macro_value(unit: CXTranslationUnit, cursor: CXCursor, _named: &str) -> Option<MacroValue> {
+fn macro_value(
+    unit: CXTranslationUnit,
+    cursor: CXCursor,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
     let extent = unsafe { clang::clang_getCursorExtent(cursor) };
     let tokens = tokenize(unit, extent);
     if (unsafe { clang::clang_Cursor_isMacroFunctionLike(cursor) }) != 0 {
         return function_macro_shape(&tokens);
     }
-    fold(tokens.iter().map(String::as_str).skip(1))
+    fold(tokens.iter().map(String::as_str).skip(1), macros)
 }
 
 /// A function-like macro definition reads `NAME ( params ) body`; the
@@ -424,29 +437,36 @@ fn tokenize(unit: CXTranslationUnit, extent: clang::CXSourceRange) -> Vec<String
 }
 
 /// Fold a token sequence over integer and float literals, `+ - * /`, the
-/// bitwise operators, parentheses and string literals. Anything else is not
-/// a constant.
-fn fold<'a>(tokens: impl Iterator<Item = &'a str>) -> Option<MacroValue> {
+/// bitwise operators, parentheses, string literals, and the names folded
+/// before it — a macro spelled through earlier macros folds to the same
+/// number C would compute. Anything else is not a constant.
+fn fold<'a>(
+    tokens: impl Iterator<Item = &'a str>,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
     let pieces: Vec<&str> = tokens.filter(|piece| *piece != "\u{0}").collect();
     let mut peek = pieces.iter().peekable();
-    let value = sum(&mut peek)?;
+    let value = sum(&mut peek, macros)?;
     if peek.peek().is_some() {
         return None;
     }
     Some(value)
 }
 
-fn sum<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
-    let mut left = bit_or(peek)?;
+fn sum<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
+    let mut left = bit_or(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("+") => {
                 peek.next()?;
-                left = combine(left, bit_or(peek)?, |a, b| a + b, |a, b| a + b)?;
+                left = combine(left, bit_or(peek, macros)?, |a, b| a + b, |a, b| a + b)?;
             }
             Some("-") => {
                 peek.next()?;
-                left = combine(left, bit_or(peek)?, |a, b| a - b, |a, b| a - b)?;
+                left = combine(left, bit_or(peek, macros)?, |a, b| a - b, |a, b| a - b)?;
             }
             _ => return Some(left),
         }
@@ -455,13 +475,16 @@ fn sum<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Opt
 
 /// C's ladder again, loosest first: a join, then a differ, then a meet, then
 /// the steps. Written in that order so the order cannot be mis-stated.
-fn bit_or<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
-    let mut left = bit_xor(peek)?;
+fn bit_or<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
+    let mut left = bit_xor(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("|") => {
                 peek.next()?;
-                left = bits(left, bit_xor(peek)?, |a, b| a | b)?;
+                left = bits(left, bit_xor(peek, macros)?, |a, b| a | b)?;
             }
             _ => return Some(left),
         }
@@ -470,13 +493,14 @@ fn bit_or<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> 
 
 fn bit_xor<'a>(
     peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
 ) -> Option<MacroValue> {
-    let mut left = bit_and(peek)?;
+    let mut left = bit_and(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("^") => {
                 peek.next()?;
-                left = bits(left, bit_and(peek)?, |a, b| a ^ b)?;
+                left = bits(left, bit_and(peek, macros)?, |a, b| a ^ b)?;
             }
             _ => return Some(left),
         }
@@ -485,30 +509,34 @@ fn bit_xor<'a>(
 
 fn bit_and<'a>(
     peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
 ) -> Option<MacroValue> {
-    let mut left = shift(peek)?;
+    let mut left = shift(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("&") => {
                 peek.next()?;
-                left = bits(left, shift(peek)?, |a, b| a & b)?;
+                left = bits(left, shift(peek, macros)?, |a, b| a & b)?;
             }
             _ => return Some(left),
         }
     }
 }
 
-fn shift<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
-    let mut left = product(peek)?;
+fn shift<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
+    let mut left = product(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("<<") => {
                 peek.next()?;
-                left = step(left, product(peek)?, Step::Back)?;
+                left = step(left, product(peek, macros)?, Step::Back)?;
             }
             Some(">>") => {
                 peek.next()?;
-                left = step(left, product(peek)?, Step::Forward)?;
+                left = step(left, product(peek, macros)?, Step::Forward)?;
             }
             _ => return Some(left),
         }
@@ -551,17 +579,23 @@ fn bits(
 
 fn product<'a>(
     peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
 ) -> Option<MacroValue> {
-    let mut left = atom(peek)?;
+    let mut left = atom(peek, macros)?;
     loop {
         match peek.peek().map(|piece| **piece) {
             Some("*") => {
                 peek.next()?;
-                left = combine(left, atom(peek)?, |a, b| a.wrapping_mul(b), |a, b| a * b)?;
+                left = combine(
+                    left,
+                    atom(peek, macros)?,
+                    |a, b| a.wrapping_mul(b),
+                    |a, b| a * b,
+                )?;
             }
             Some("/") => {
                 peek.next()?;
-                let right = atom(peek)?;
+                let right = atom(peek, macros)?;
                 match (left, right) {
                     (MacroValue::Int(a), MacroValue::Int(b)) if b != 0 => {
                         left = MacroValue::Int(a.wrapping_div(b));
@@ -592,11 +626,19 @@ fn combine(
     }
 }
 
-fn atom<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Option<MacroValue> {
+fn atom<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
+) -> Option<MacroValue> {
     let piece = peek.next()?;
     match *piece {
         "(" => {
-            let inside = sum(peek)?;
+            if at_cast(peek, macros) {
+                peek.next();
+                peek.next();
+                return atom(peek, macros);
+            }
+            let inside = sum(peek, macros)?;
             if peek.next().copied() == Some(")") {
                 Some(inside)
             } else {
@@ -604,23 +646,97 @@ fn atom<'a>(peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>) -> Op
             }
         }
         "-" => {
-            let inner = atom(peek)?;
+            let inner = atom(peek, macros)?;
             match inner {
                 MacroValue::Int(value) => Some(MacroValue::Int(value.checked_neg()?)),
                 MacroValue::Float(value) => Some(MacroValue::Float(-value)),
                 _ => None,
             }
         }
-        "+" => atom(peek),
+        "+" => atom(peek, macros),
         "~" => {
-            let inner = atom(peek)?;
+            let inner = atom(peek, macros)?;
             match inner {
                 MacroValue::Int(value) => Some(MacroValue::Int(!value)),
                 _ => None,
             }
         }
+        other if is_identifier(other) => named_value(peek, macros, other),
         other => literal(other),
     }
+}
+
+/// `( uint32_t )` in front of more tokens is a cast, and a cast of a
+/// constant is that constant: Dux has no `uint32_t` to cast to, and none is
+/// needed when the value is already known. A name the fold can read is no
+/// cast — `( major )` with `major` bound is that value in parentheses.
+fn at_cast(
+    peek: &std::iter::Peekable<std::slice::Iter<'_, &'_ str>>,
+    macros: &[(String, MacroValue)],
+) -> bool {
+    let mut probe = peek.clone();
+    match probe.next() {
+        Some(name) if is_identifier(name) && value_of(macros, name).is_none() => {
+            probe.next().is_some_and(|piece| *piece == ")")
+        }
+        _ => false,
+    }
+}
+
+/// A name in a macro body: a constant read from an earlier definition, or a
+/// call of a function-like macro whose arguments fold — `VK_API_VERSION_1_3`
+/// is `VK_MAKE_API_VERSION(0, 1, 3, 0)`, and the answer is one number.
+fn named_value<'a>(
+    peek: &mut std::iter::Peekable<std::slice::Iter<'a, &'a str>>,
+    macros: &[(String, MacroValue)],
+    name: &str,
+) -> Option<MacroValue> {
+    if !matches!(peek.peek().map(|piece| **piece), Some("(")) {
+        return value_of(macros, name);
+    }
+    peek.next()?;
+    let mut args = Vec::new();
+    loop {
+        if peek.peek().map(|piece| **piece) == Some(")") {
+            peek.next()?;
+            break;
+        }
+        if !args.is_empty() {
+            if peek.peek().map(|piece| **piece) != Some(",") {
+                return None;
+            }
+            peek.next()?;
+        }
+        args.push(sum(peek, macros)?);
+    }
+    let shape = macros
+        .iter()
+        .rev()
+        .find_map(|(at, value)| (at == name).then(|| value.clone()))?;
+    let MacroValue::Function { params, body } = shape else {
+        return None;
+    };
+    if params.len() != args.len() {
+        return None;
+    }
+    let mut inner: Vec<(String, MacroValue)> = macros.to_vec();
+    inner.extend(params.iter().cloned().zip(args));
+    let pieces: Vec<&str> = body
+        .iter()
+        .map(String::as_str)
+        .filter(|p| *p != "\u{0}")
+        .collect();
+    fold(pieces.into_iter(), &inner)
+}
+
+fn value_of(macros: &[(String, MacroValue)], name: &str) -> Option<MacroValue> {
+    macros.iter().rev().find_map(|(at, value)| {
+        (at == name).then_some(match value {
+            MacroValue::Int(value) => Some(MacroValue::Int(*value)),
+            MacroValue::Float(value) => Some(MacroValue::Float(*value)),
+            MacroValue::Text(_) | MacroValue::Function { .. } => None,
+        })?
+    })
 }
 
 pub(crate) fn literal(piece: &str) -> Option<MacroValue> {
