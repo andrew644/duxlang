@@ -1,0 +1,40 @@
+// `std/threads`. A worker is a function the machine runs alongside the one
+// that made it. `spawn` says which function, `join` waits for the worker to
+// finish; between them, the program's own discipline says who may touch
+// what. The handoff carries the function's own address — no allocation
+// between a thread's first instruction and the runtime's first chance to
+// matter.
+
+pub type Thread = u64
+
+type Entry = fn(rawptr) -> rawptr
+type Work = fn()
+
+pub extern "C" {
+    fn pthread_create(id: *u64, attrs: rawptr, start: Entry, where_: rawptr) -> i32
+    fn pthread_join(id: u64, result: rawptr) -> i32
+}
+
+// The worker's first steps: the argument is the function's address, put
+// there by `spawn`; run it, and answer the join with nothing.
+fn wake(where_: rawptr) -> rawptr {
+    work := where_ as Work
+    work()
+    return 0 as rawptr
+}
+
+// Start `work` alongside here. `None` says the machine would not make the
+// thread; nothing started and nothing to join.
+pub fn spawn(work: fn()) -> Option<Thread> {
+    id: u64 = 0
+    if pthread_create(&id, 0 as rawptr, &wake, work as rawptr) != 0 {
+        return None
+    }
+    return Some(id)
+}
+
+// Wait for the worker to finish. The worker's writes are visible here
+// afterward — the join is the promise.
+pub fn join(worker: Thread) {
+    pthread_join(worker, 0 as rawptr)
+}

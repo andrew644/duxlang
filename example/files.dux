@@ -1,0 +1,28 @@
+package main
+
+// The directory tree, through `std/fs`: say where things are, read a file
+// whole, write one back. Everything the module does is the C boundary —
+// the point of the module is that a program asks in Dux.
+
+import "std/fs"
+
+fn main() {
+    path := fs.join("/tmp", "dux_files_example.txt")
+    if !fs.write(path, "line one\nline two\n") {
+        println($"could not write {path}")
+        return
+    }
+
+    match fs.read(path) {
+        Some(text) => {
+            println($"read {} bytes", text.len())
+            del(text)
+        }
+        None => {
+            println($"could not read {path}")
+        }
+    }
+
+    println($"missing: {}", fs.exists("/no/such/file"))
+    println($"here: {fs.cwd()}")
+}

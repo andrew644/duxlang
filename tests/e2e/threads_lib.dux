@@ -1,0 +1,25 @@
+package main
+
+import "std/threads"
+
+global counted: i32 = 0
+
+fn tally() {
+    at: i32 = 0
+    while at < 1000 {
+        counted += 1
+        at += 1
+    }
+}
+
+fn main() {
+    match threads.spawn(&tally) {
+        Some(worker) => {
+            threads.join(worker)
+        }
+        None => {
+            println($"no worker spawned")
+        }
+    }
+    println($"{counted}")
+}

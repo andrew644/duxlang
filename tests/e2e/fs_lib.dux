@@ -1,0 +1,23 @@
+//@stderr dux: leaked 3 allocation(s)
+package main
+
+import "std/fs"
+
+fn main() {
+    where_ := fs.join("/tmp", "dux_fs_lib_check.txt")
+    println($"{}", fs.write(where_, "fs roundtrip"))
+    println($"{}", fs.exists(where_))
+    match fs.read(where_) {
+        Some(text) => {
+            println($"{text} len={}", text.len())
+            del(text)
+        }
+        None => {
+            println($"read failed")
+        }
+    }
+    println($"{}", fs.exists("/definitely/not/here"))
+    println($"{}", fs.read("/definitely/not/here").is_some())
+    println($"{} {}", fs.cwd().len() > 0, fs.exe_dir().len() > 0)
+    del(where_)
+}

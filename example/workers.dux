@@ -1,0 +1,43 @@
+package main
+
+// `std/threads`: a worker running alongside, and the join that waits for
+// it. Between spawn and join the two threads are two programs at once;
+// the discipline that keeps them off each other's bytes is the program's
+// own. Here each worker has a counter of its own and main reads them only
+// after both joins — which is the promise the join makes.
+
+import "std/threads"
+
+global first: i32 = 0
+global second: i32 = 0
+
+fn to_hundred(where_: *i32) {
+    at: i32 = 0
+    while at < 100 {
+        *where_ += 1
+        at += 1
+    }
+}
+
+fn first_worker() {
+    to_hundred(&first)
+}
+
+fn second_worker() {
+    to_hundred(&second)
+}
+
+fn main() {
+    match threads.spawn(&first_worker) {
+        Some(worker) => {
+            if Some(other) := threads.spawn(&second_worker) {
+                threads.join(other)
+            }
+            threads.join(worker)
+        }
+        None => {
+            println($"no worker spawned")
+        }
+    }
+    println($"first={} second={}", first, second)
+}

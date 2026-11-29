@@ -51,7 +51,7 @@ pub fn read(path: string) -> Option<string> {
     seen := fread(room.data() as *u8, 1, size as usize, stream)
     room[seen] = 0
     fclose(stream)
-    return Some(room as string)
+    return Some(room.data() as string)
 }
 
 // Text out to a file, replacing whatever was there. `true` says every byte
@@ -105,7 +105,7 @@ pub fn exe_dir() -> string {
         return ""
     }
     room[seen as usize] = 0
-    path := room as string
+    path := room.data() as string
     at := path.len()
     while at > 0 {
         if path[at - 1] == SLASH {

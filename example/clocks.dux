@@ -1,0 +1,19 @@
+package main
+
+// The two clocks of `std/time`: the monotonic one, which only moves
+// forward and answers how long, and the wall clock, which is the calendar
+// and answers what time. A frame budget is measured on the first; a log
+// line is stamped with the second.
+
+import "std/time"
+
+fn main() {
+    before := time.monotonic_ns()
+    time.sleep_ms(10)
+    after := time.monotonic_ns()
+
+    elapsed := after - before
+    println($"slept at least 10 ms: {}", elapsed >= 10000000)
+    println($"the clock only moves forward: {}", after > before)
+    println($"some time after the millennium: {}", time.wall_ms() > 946684800000)
+}

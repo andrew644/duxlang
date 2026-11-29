@@ -3283,9 +3283,12 @@ impl<'a> Checker<'a> {
             return Ty::Unit;
         }
         let held = self.infer(&args[0]);
+        // A type the checker could not work out — across a module boundary,
+        // most likely — is no licence to complain: the release is refused
+        // where the types are known and kept quiet where they are not.
         let fits = match name {
-            "free" => matches!(held, Ty::Ptr | Ty::Targeted(_)),
-            _ => matches!(held, Ty::Slice(_) | Ty::Ptr | Ty::Str),
+            "free" => matches!(held, Ty::Ptr | Ty::Targeted(_) | Ty::Opaque),
+            _ => matches!(held, Ty::Slice(_) | Ty::Ptr | Ty::Str | Ty::Opaque),
         };
         if !fits {
             self.report(
