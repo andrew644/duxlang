@@ -8036,7 +8036,7 @@ impl Emitter {
                 return Some(self.constant_integer(value, expected, span));
             }
         }
-        let (left, right) = self.operands(module, lhs, rhs)?;
+        let (left, right) = self.operands(module, lhs, rhs, expected)?;
         if left.ty == DuxType::Error || right.ty == DuxType::Error {
             return Some(Typed::error());
         }
@@ -8133,16 +8133,30 @@ impl Emitter {
         module: &Module<'static>,
         lhs: &Expr,
         rhs: &Expr,
+        expected: Option<DuxType>,
     ) -> Option<(Typed, Typed)> {
-        if matches!(lhs, Expr::Float { .. }) && !matches!(rhs, Expr::Float { .. }) {
+        let wants = expected.filter(|ty| ty.is_float());
+        let both_literals = is_float_constant(lhs) && is_float_constant(rhs);
+        if both_literals {
+            // `2.0 * 3.0` written where an `f32` is wanted is one literal in
+            // disguise: the arithmetic between literals changes nothing about
+            // what it is, so the whole tree takes the type the context asked
+            // for rather than defaulting to `f64` and failing to fit.
+            if let Some(to) = wants {
+                let left = self.expr(module, lhs, Some(to))?;
+                let right = self.expr(module, rhs, Some(to))?;
+                return Some((left, right));
+            }
+        }
+        if is_float_constant(lhs) && !is_float_constant(rhs) {
             let right = self.expr(module, rhs, None)?;
-            let hint = right.ty.is_float().then_some(right.ty);
+            let hint = right.ty.is_float().then_some(right.ty).or(wants);
             let left = self.expr(module, lhs, hint)?;
             return Some((left, right));
         }
-        if matches!(rhs, Expr::Float { .. }) && !matches!(lhs, Expr::Float { .. }) {
+        if is_float_constant(rhs) && !is_float_constant(lhs) {
             let left = self.expr(module, lhs, None)?;
-            let hint = left.ty.is_float().then_some(left.ty);
+            let hint = left.ty.is_float().then_some(left.ty).or(wants);
             let right = self.expr(module, rhs, hint)?;
             return Some((left, right));
         }
@@ -8916,8 +8930,21 @@ impl Emitter {
                 // module's functions are known by where they live.
                 if let Expr::Ident { name: place, .. } = base.as_ref() {
                     let named = format!("{place}.{}", name.name);
-                    if self.functions.contains_key(&named) || self.generic_fns.contains_key(&named)
+                    // From inside the module that declares the record, its own
+                    // methods are written bare and kept under where they live.
+                    let at_home = format!("{}{place}.{}", self.home, name.name);
+                    let spelled = if self.functions.contains_key(&named)
+                        || self.generic_fns.contains_key(&named)
                     {
+                        Some(named)
+                    } else if self.functions.contains_key(&at_home)
+                        || self.generic_fns.contains_key(&at_home)
+                    {
+                        Some(at_home)
+                    } else {
+                        None
+                    };
+                    if let Some(named) = spelled {
                         return self.call_named(module, &named, args, callee, span, expected);
                     }
                 }
@@ -10687,6 +10714,19 @@ fn float_predicate(op: BinaryOp) -> Option<FloatPredicate> {
 /// What an untyped constant folds to (D17): arithmetic and bitwise operators
 /// over two numbers. A shift whose count an `i128` cannot name is not a
 /// constant, so it falls through to the path that reads its own type.
+/// Whether an expression is made only of float literals and the arithmetic
+/// between them: `-1.0`, `(1.0 / 3.0)`, `2.0 * 3.0`. Such a tree carries no
+/// type of its own, so wherever it is written says what it is.
+fn is_float_constant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Float { .. } => true,
+        Expr::Paren { inner, .. } => is_float_constant(inner),
+        Expr::Unary { operand, .. } => is_float_constant(operand),
+        Expr::Binary { lhs, rhs, .. } => is_float_constant(lhs) && is_float_constant(rhs),
+        _ => false,
+    }
+}
+
 fn constant_fold(op: dux_ast::BinaryOp, left: i128, right: i128) -> Option<i128> {
     use dux_ast::BinaryOp;
     match op {
