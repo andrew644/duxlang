@@ -1,0 +1,9 @@
+package main
+
+import "home/kind"
+
+fn main() {
+    quiet := kind.Kind.missing()
+    println($"{quiet.code} {}", kind.blank().code)
+    println($"{quiet.labelled()}")
+}

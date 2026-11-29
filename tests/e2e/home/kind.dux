@@ -1,0 +1,23 @@
+struct Kind {
+    code: u32,
+}
+
+impl Kind {
+    /// A record's own module writes its name bare, so an associated function
+    /// reaching for a sibling has to be read at home.
+    fn none() -> Kind {
+        return Kind { code: 0 }
+    }
+
+    fn missing() -> Kind {
+        return Kind.none()
+    }
+
+    fn labelled(self) -> u32 {
+        return self.code + Kind.none().code
+    }
+}
+
+fn blank() -> Kind {
+    return Kind.missing()
+}

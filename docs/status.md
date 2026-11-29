@@ -226,6 +226,41 @@ expression, and none of them parsed.
   same flag expression computed by clang in a `static inline` and by Dux, and
   the fixture pins that the two answers are equal.
 
+## What changed this session — what a float constant knows
+
+`x * -1.0` in a function that results in `f32` said *a `f64` does not fit a
+`f32` for free*, while `x * (-1.0)` and `x * 0.5` were fine. The checker had
+the rule right — an untyped literal takes the type the place asks for (D17) —
+and code generation had it in a shape narrow enough to miss the common
+spellings: it looked through the operator for a **bare** `Expr::Float` and
+handed that the other side's type, so a tree of literals (`-1.0`,
+`1.0 / 3.0`, `2.0 * 3.0`) reached LLVM as `f64` and then failed to fit.
+
+Code generation now asks the same question the checker asks — is this
+expression *made only* of float literals and the arithmetic between them — and
+if it is, the whole tree is built in the type the context asked for. A float
+literal that has met another float literal is still a literal: `128.0 / 255.0`
+written in an `f32` place is an `f32`, and `same(f32, f32)` takes it.
+
+What did not change is the default. `half := 0.5` has no place to learn a type
+from, so it is `f64` (D23) and a function that wants `f32` asks for
+`half: f32 = 0.5`. `tests/e2e/float_constant_admits_the_type_wanted.dux` pins
+both halves.
+
+## What changed this session — a record's own module writes it bare
+
+`V.zero()` from inside the module that declares `V` said *`V` is not declared
+in this scope*. A module's declarations are stored under where they live
+(`g.V`, `g.V.zero`) and the bare name is only how the module writes them, so
+the lookup for a call on a *type* never went home: it tried `V.zero` in the
+free functions, missed, and then read `V` as a value. The record case is now
+resolved at home in the checker and in code generation, which is what makes an
+associated function able to call its own record's siblings — the shape
+`xud/math`'s `Vec3.zero()` inside `Vec3.normalized()` is built from.
+
+From outside, `mod.V.zero()` worked before and works now.
+`tests/e2e/associated_from_home.dux` is the probe.
+
 ## What changed this session — a bracket ends the ambiguity
 
 A struct value is an identifier followed by `{`, and a control-flow head is

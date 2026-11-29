@@ -3409,6 +3409,24 @@ impl<'a> Checker<'a> {
                         return self.call_signature(&signature, args, span);
                     }
                 }
+                // `V.zero()` written from the module that declares `V`. The
+                // name before the dot is a record and the method lives under
+                // where the record lives, so the bare name has to be read at
+                // home before it is taken for a value that isn't there.
+                if self.lookup(qualifier).is_none() {
+                    let owner = self.at_home(qualifier, |spelling| {
+                        self.structs.contains_key(spelling)
+                            || self.generic_structs.contains_key(spelling)
+                    });
+                    let known = self.structs.contains_key(&owner)
+                        || self.generic_structs.contains_key(&owner);
+                    if known {
+                        let key = (owner.clone(), name.name.clone());
+                        if let Some(signature) = self.methods.get(&key).cloned() {
+                            return self.call_signature(&signature, args, span);
+                        }
+                    }
+                }
             }
             let base = self.infer(base);
             if name.name == "len" && args.is_empty() {
