@@ -5499,6 +5499,15 @@ impl Emitter {
                 let ty = DuxType::Array(info);
                 return Some(Typed::pointer(self.alloca(ty, "arr"), ty));
             }
+            if let Some(element) = expected.and_then(DuxType::slice_element) {
+                let empty = self.alloca(DuxType::array(element, 0), "empty");
+                let zero = self.context.i64_type().const_int(0, false);
+                return Some(self.view_as(
+                    DuxType::Slice(Box::leak(Box::new(element))),
+                    empty,
+                    zero,
+                ));
+            }
             let message = declared.map_or(
                 "an empty array literal with no annotation to give it a type".to_string(),
                 |info| {
@@ -9823,15 +9832,21 @@ impl Emitter {
         match &args[0] {
             Expr::Str {
                 text,
+                kind,
                 span: arg_span,
-                ..
             } => {
                 if args.len() > 1 {
-                    self.unsupported(
-                        span,
-                        "extra arguments to a plain string (holes `$\"{}\"` take them)",
-                    );
-                    return None;
+                    if !matches!(kind, dux_ast::StrKind::Utf8) || !text.contains("{}") {
+                        self.unsupported(
+                            span,
+                            "extra arguments to a plain string (holes `$\"{}\"` take them)",
+                        );
+                        return None;
+                    }
+                    let parts = plain_holes(text, *arg_span);
+                    return self
+                        .write_interpolation(module, &parts, &args[1..], name == "println", span)
+                        .map(|_| Typed::void());
                 }
                 let literal = self.string_literal(text, dux_ast::StrKind::Utf8, *arg_span);
                 self.write_text(module, literal, name == "println")
@@ -12088,6 +12103,28 @@ fn spelled_without_arguments(key: &str) -> String {
 /// A declaration renamed to the name it is known by from outside the module it
 /// lives in. An `extern` block is left exactly as it was written: those names
 /// are the C symbols they bind.
+/// A plain string read as a format: every `{}` becomes a hole, and the
+/// text between them says what stands around the values. This is what
+/// `println("n={}", 42)` sees.
+fn plain_holes(text: &str, span: dux_source::Span) -> Vec<dux_ast::InterpolationPart> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{}") {
+        if at > 0 {
+            parts.push(dux_ast::InterpolationPart::Text(rest[..at].to_string()));
+        }
+        parts.push(dux_ast::InterpolationPart::Hole {
+            written: None,
+            span,
+        });
+        rest = &rest[at + 2..];
+    }
+    if !rest.is_empty() || parts.is_empty() {
+        parts.push(dux_ast::InterpolationPart::Text(rest.to_string()));
+    }
+    parts
+}
+
 fn named_in(home: &str, decl: &Decl) -> Decl {
     let mut decl = decl.clone();
     match &mut decl {

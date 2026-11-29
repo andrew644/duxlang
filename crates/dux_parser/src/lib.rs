@@ -973,7 +973,19 @@ impl<'a> Parser<'a> {
                 self.bump();
             } else if !self.at_statement_end() {
                 let token = self.peek().clone();
-                self.diagnostics.push(
+                let stray = match token.kind {
+                    TokenKind::Punct(punct @ (Punct::Bang | Punct::Tilde | Punct::Hash)) => {
+                        Some(punct)
+                    }
+                    _ => None,
+                };
+                let mut diagnostic = if let Some(punct) = stray {
+                    Diagnostic::error(
+                        CODE_EXPECTED_SEMICOLON,
+                        format!("Dux has no infix `{}`", punct.as_str()),
+                    )
+                    .with_span(token.span)
+                } else {
                     Diagnostic::error(
                         CODE_EXPECTED_SEMICOLON,
                         format!(
@@ -982,8 +994,17 @@ impl<'a> Parser<'a> {
                         ),
                     )
                     .with_span(token.span)
-                    .with_note("statements end at a newline or a `;`"),
-                );
+                    .with_note("statements end at a newline or a `;`")
+                };
+                if stray == Some(Punct::Bang) {
+                    diagnostic = diagnostic
+                        .with_note("Dux has no macros: Rust's `println!(..)` is `println(..)`");
+                }
+                if stray == Some(Punct::Tilde) {
+                    diagnostic = diagnostic
+                        .with_note("`~x` inverts the bits of x, and there is no infix `~`");
+                }
+                self.diagnostics.push(diagnostic);
                 self.recover_to_next_line();
             }
         }
@@ -2916,6 +2937,32 @@ mod tests {
         assert!(
             block.functions[0].body.stmts.is_empty(),
             "an extern declaration has no body"
+        );
+    }
+
+    #[test]
+    fn a_stray_operator_names_itself_instead_of_blaming_the_line() {
+        let (_, diagnostics) = parse_text("fn main() {\n    x := 1 ~ 2\n}\n");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(
+            diagnostics[0].message.contains("Dux has no infix `~`"),
+            "{:?}",
+            diagnostics[0]
+        );
+        let (_, diagnostics) = parse_text("fn main() {\n    println!(\"x\")\n}\n");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(
+            diagnostics[0].message.contains("Dux has no infix `!`"),
+            "{:?}",
+            diagnostics[0]
+        );
+        assert!(
+            diagnostics[0]
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains("is `println(..)`")),
+            "{:?}",
+            diagnostics[0]
         );
     }
 

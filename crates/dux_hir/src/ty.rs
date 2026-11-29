@@ -3076,7 +3076,7 @@ impl<'a> Checker<'a> {
 
     fn array_literal(&mut self, elements: &[Expr], span: Span, expected: Option<&Ty>) -> Ty {
         let element = match expected {
-            Some(Ty::Array(inner)) => Some((**inner).clone()),
+            Some(Ty::Array(inner)) | Some(Ty::Slice(inner)) => Some((**inner).clone()),
             _ => None,
         };
         let mut known: Option<Ty> = element.clone();

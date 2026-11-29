@@ -1,0 +1,24 @@
+package main
+
+// The three L-10 gaps, closed: a plain string can take arguments, an
+// empty array literal takes its element type from what is expected of
+// it, and a stray operator names itself instead of blaming the line.
+
+fn gather() -> Result<[]u8, i32> {
+    if 1 == 2 {
+        return Err(1)
+    }
+    return Ok([])
+}
+
+fn main() {
+    println("plain says n={} and flag={}", 42, true)
+    print("no trailing newline: {}\n", 7)
+    println("")
+    empty: []u8 = []
+    println("empty literal typed: {} bytes", empty.len())
+    match gather() {
+        Ok(b) => println("gathered {} bytes", b.len()),
+        Err(_e) => println("bad"),
+    }
+}

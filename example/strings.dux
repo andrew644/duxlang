@@ -34,5 +34,8 @@ fn main() {
 
     println($"path={} head={} raw={} escaped={} cstr_len={}",
             path, head, raw, escaped, cstr.len())
+    println("a plain string takes arguments too: n={}", n)
+    empty: []u8 = []                       // the annotation names the element
+    println("an empty literal knows its type: {} bytes", empty.len())
     fmt.println("std/fmt also exports println, for when you want the import")
 }
