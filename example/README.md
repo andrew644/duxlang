@@ -22,6 +22,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `control_flow.dux` | all loop forms, `loop`, ranges, `if`/`match` as expressions, `defer` order |
 | `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
+| `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s, `flags & MASK != 0`, an untyped `1 << 40` |
 
 ## The rules these files assume
 
@@ -56,6 +57,12 @@ Decided across two review rounds, written down so a disagreement is easy to poin
     forbidden: `;` also ends a statement, and it is *required* between clauses that share one
     line (`for i := 1, i <= 100, i += 1`). A line that ends mid-expression continues on the next
     line (`x := 1 +` newline `2` is one statement), so wrapping long expressions is fine.
+
+17. **Bitwise operators bind tighter than the comparisons** — `|` loosest, then `^`, then `&`,
+    then the comparisons, then `<<` `>>`, then `+` `-`, and `~` with `!` and `-`. That is Rust's
+    ladder, not C's: in C `flags & MASK != 0` compares `MASK != 0` first. A shift keeps the type
+    of the value it steps, the count is only ever a count, and a count that reaches the width is
+    a trap in the debug build and the low bits of the count in the release one.
 
 ## What the M0 compiler already does
 

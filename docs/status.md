@@ -16,6 +16,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std/prelude` hands every program `unwrap_or`, `is_some` and `is_none` | `.trim()`, and `unwrap`, which stops the program (the panic runtime); file reading waits on `std/fs`, so the example reads text handed to it |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
 | `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `mod` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
+| `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 
 ## Deliberate runtime gaps today
 
@@ -109,8 +110,8 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   the header kept back — a `static` variable, a nonconstant macro, a macro
   body that is more than an expression — with a reason each. A function-like
   macro whose body *is* an expression over its parameters — arithmetic,
-  comparisons, `?:`, literals — crosses as a generic Dux function, the same
-  duck-typed call the macro gave its users. An `extern` variable crosses as a
+  bitwise, comparisons, `?:`, literals — crosses as a generic Dux function,
+  the same duck-typed call the macro gave its users. An `extern` variable crosses as a
   `#[c_name]` global: a window on the C definition, read and written in
   place through the namespace that imports it. What waits on later passes:
   the `std/fs`-style conveniences built on top.
@@ -181,6 +182,48 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   and `(Point) p = { x = 3, y = 4 }` straight out of the running program.
   and an `lldb -batch` smoke test stops the running program and reads
   those variables.
+
+## What changed this session — the bitwise operators (D30)
+
+`&`, `|`, `^`, `<<`, `>>` and `~` are in the language, with the compound
+forms they assign. They were the first thing `xudlib` needed (its `L-1`):
+every `Vk*Flags` argument in a generated Vulkan binding is a bitwise
+expression, and none of them parsed.
+
+- **The ladder.** `|` is loosest of them, then `^`, then `&`, then the
+  comparisons, then the shifts. That is Rust's order, not C's: C puts the
+  bitwise operators *below* the comparisons, which makes `flags & MASK != 0`
+  a comparison against zero rather than a question about a bit. Dux's ladder
+  makes it the question, and `~` sits with `!` and `-` at unary precedence.
+- **A shift keeps the type it was handed.** `word << 1` is `word`'s width, and
+  the count is read as a count and never converted: it must be a whole number,
+  and the sign of the value decides whether the step shifts in sign bits or
+  brings in zeroes.
+- **A step off the end of the value is a trap, not a zero.** In the debug
+  build a count that reaches the width of the value stops the program and
+  names the `file:line`, in the same voice as the bounds check; the release
+  build takes the low `log2(width)` bits of the count, which is what the
+  hardware does. `tests/e2e/shift_out_of_bounds.dux` pins both halves.
+- **Untyped constants shift mathematically.** `const M: u64 = 1 << 40` folds,
+  `const T: u8 = 1 << 12` says its number does not fit, and a `const` may now
+  be built out of another `const` — which is how a flag set is written down.
+- **Whole numbers only.** `bool` joins with `&&` and `||` and has no bits to
+  meet, and a float has no bits either; both say so with `E0201`.
+- **`>>` closes two type-argument lists at once.** `Option<Option<i32>>` needs
+  the token split, so the parser owns its token stream now and splits a shift
+  into the two angles it is spelled from when a `<` is still open; the
+  condition-position rule counts a shift as those two `>` too, so
+  `if x := f<T> {}` still reads the `{}` as a block.
+- **The importer spells macros with bits in them.** `#define F(b) (1 << (b))`
+  crosses as a generic `fn` instead of being reported as "more than an
+  expression over its parameters", `#define FLAG (1u << 4)` folds to its
+  number, and every pair comes back parenthesised so the text keeps C's
+  grouping whatever Dux's ladder says. While that was open `strip_suffix` was
+  reading the `f` of `0xff` as a float suffix and folding the literal to
+  nothing — C puts `u` and `l` on integers and `f` on floats, and a hex digit
+  spelled `f` is no suffix at all. `tests/e2e/c_flags.dux` is the probe: the
+  same flag expression computed by clang in a `static inline` and by Dux, and
+  the fixture pins that the two answers are equal.
 
 ## The editor's road
 

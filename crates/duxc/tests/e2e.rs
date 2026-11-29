@@ -464,6 +464,29 @@ fn the_generics_example_is_the_m5_proof_that_runs() {
 }
 
 #[test]
+fn the_bitwise_example_runs_the_flag_set_in_both_builds() {
+    let path = Path::new(EXAMPLE_DIR).join("bitwise.dux");
+    let scratch = Path::new(SCRATCH_DIR).join("bitwise-example");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let expected = "join=3 meet=1 differ=1\nturned over=4294967292\nset=17\ncleared=16\nsampled\ntoggled=0\nstepped=128 back=16\nuntyped=1099511627776\nimage=640x480 usage=544\nplain usage=8\nreadback=17 wide=4294967313\nseen=255 bits=15\n";
+    for release in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_duxc"));
+        command.arg("run").arg(&path).arg("--out-dir").arg(&scratch);
+        if release {
+            command.arg("--release");
+        }
+        let output = command.output().expect("duxc is runnable");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    }
+}
+
+#[test]
 fn no_example_hangs_or_panics_the_compiler() {
     for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
         let path = entry.expect("readable entry").path();

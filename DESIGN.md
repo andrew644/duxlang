@@ -153,6 +153,7 @@ Summary of the surface (details and rationale in `example/README.md`):
 | aggregates | `[T; N]` array (value), `[]T` slice `{ ptr, len }`, `&arr`, `&arr[a..b]`, `(A, B)` tuple |
 | control flow | `if`/`else if`, `while`, `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for _ in 0..n`, `for _ in 0..=n`, `loop`, `break`, `continue`, `defer` |
 | expressions | `match` and `if … else` are expressions in value position, statements elsewhere |
+| bitwise | `a & b` meet · `a \| b` join · `a ^ b` differ · `~a` turn over · `a << n` / `a >> n` step — whole numbers only, and tighter than the comparisons (D30) |
 | sum types | `match v { E::A => …, E::B(x) => …, 1..=3 => …, x if x < 0 => …, _ => … }` |
 | strings | `"…"`, `r"…"`, `c"…"` (NUL-terminated), `$"…{}…{name}…"` interpolation, `+` allocates |
 | conversion | implicit iff lossless; otherwise `expr as T`, always written |
@@ -425,7 +426,7 @@ fn main() {
 | `union U { … }` | `#[c_union] union U` | C overlapping members need a spelling `[OPEN-9]` |
 | `enum E` | distinct integer newtype of clang's width + named constants | C enums are not type-safe; we do not pretend otherwise |
 | `#define MAX 42` | `MAX: <inferred constant type>` | integer / float / string / simple arithmetic macros; the rest are skipped and listed by `dux cimports` |
-| `#define f(x) …` | a generic `fn`, when the body is an expression over its parameters | arithmetic, comparisons, `?:`, literals; a body that calls, casts, or reaches beyond its parameters is skipped and named by `dux cimports` |
+| `#define f(x) …` | a generic `fn`, when the body is an expression over its parameters | arithmetic, bitwise, comparisons, `?:`, literals; a body that calls, casts, or reaches beyond its parameters is skipped and named by `dux cimports` |
 | `static inline` | imported, via the cached bitcode archive (D19) | |
 | `typedef void (*cb)(void *, int)` | `fn(*rawptr, c_int)` | usable with `#[no_context]` procs only |
 | `extern` variables | `#[c_name("x")] global x: T` in `ns` | the Dux name is a window on the C definition; `static` variables, arrays and function-pointer-typed variables stay behind, all named by `dux cimports` |
@@ -742,6 +743,7 @@ registry, hot reload.
 | D27 | Pattern conditions `if P := e` / `while P := e` instead of `if let` / `while let` | decided (owner, round 2) |
 | D28 | Statements end at a newline, `;` or `}` — no semicolon required, none forbidden; `;` is mandatory only between clauses on one line. The lexer flags "newline preceded this token", the parser applies it at statement boundaries | decided (implemented in M0) |
 | D29 | `println(s)` lowers to `puts(s)`, `print(s)` to `fputs(s, stdout)` — the compiler never appends a newline to a literal it is already emitting | decided (M0) |
+| D30 | **Bitwise operators** `& \| ^ << >> ~` and their compound forms, on whole numbers only. They bind **tighter than the comparisons** (Rust's ladder, not C's), so `flags & MASK != 0` asks about a bit. A shift keeps the type of the value it steps and reads the other side only as a count; a count that reaches the width is a step off the end of the value — the debug build stops where it happened, the release build steps by the low bits of the count. An untyped constant shifts mathematically and still has to fit what it is poured into. `~` turns a whole number over; `bool` keeps `!` | decided (xudlib prerequisite L-1) |
 
 ---
 
