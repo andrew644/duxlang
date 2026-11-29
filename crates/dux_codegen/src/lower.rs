@@ -7758,6 +7758,25 @@ impl Emitter {
                 let flipped = self.builder.build_not(value.int_value()?, "nottmp").ok()?;
                 Some(Typed::int(flipped, DuxType::Bool))
             }
+            UnaryOp::BitNot => {
+                let value = self.expr(module, operand, expected)?;
+                if !value.ty.is_integral() || value.ty == DuxType::Bool {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            code::TYPE_MISMATCH,
+                            format!("`~` needs a whole number, found `{}`", value.ty.name()),
+                        )
+                        .with_span(span),
+                    );
+                    return None;
+                }
+                let all_ones = value.ty.int_type(self.context).const_all_ones();
+                let flipped = self
+                    .builder
+                    .build_xor(value.int_value()?, all_ones, "invtmp")
+                    .ok()?;
+                Some(Typed::int(flipped, value.ty))
+            }
             UnaryOp::Neg => {
                 if let Expr::Int {
                     value,
@@ -7988,15 +8007,7 @@ impl Emitter {
         // so `4 * 1024` handed to a `usize` is still the number, not an `i32`
         // the conversion has to forgive.
         if let (Some(left), Some(right)) = (self.literal_integer(lhs), self.literal_integer(rhs)) {
-            let folded = match op {
-                BinaryOp::Add => left.checked_add(right),
-                BinaryOp::Sub => left.checked_sub(right),
-                BinaryOp::Mul => left.checked_mul(right),
-                BinaryOp::Div => left.checked_div(right),
-                BinaryOp::Mod => left.checked_rem(right),
-                _ => None,
-            };
-            if let Some(value) = folded {
+            if let Some(value) = constant_fold(op, left, right) {
                 return Some(self.constant_integer(value, expected, span));
             }
         }
@@ -8034,17 +8045,15 @@ impl Emitter {
                 operand,
                 ..
             } => self.literal_integer(operand)?.checked_neg(),
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } => Some(!self.literal_integer(operand)?),
             Expr::Binary { op, lhs, rhs, .. } => {
                 let left = self.literal_integer(lhs)?;
                 let right = self.literal_integer(rhs)?;
-                match op {
-                    BinaryOp::Add => left.checked_add(right),
-                    BinaryOp::Sub => left.checked_sub(right),
-                    BinaryOp::Mul => left.checked_mul(right),
-                    BinaryOp::Div => left.checked_div(right),
-                    BinaryOp::Mod => left.checked_rem(right),
-                    _ => None,
-                }
+                constant_fold(*op, left, right)
             }
             _ => None,
         }
@@ -8122,15 +8131,21 @@ impl Emitter {
 
     fn binary_typed(
         &mut self,
-        _module: &Module<'static>,
+        module: &Module<'static>,
         op: BinaryOp,
         left: Typed,
         right: Typed,
         span: Span,
     ) -> Option<Typed> {
+        if op.is_shift() {
+            return self.shift(module, op, left, right, span);
+        }
         let common = self.common_type(left.ty, right.ty, span)?;
         let left = self.convert(left, common)?;
         let right = self.convert(right, common)?;
+        if op.is_bitwise() && (common == DuxType::Bool || common.is_float()) {
+            return self.no_bits(op, common, span);
+        }
         if common == DuxType::Bool {
             if !op.is_comparison() {
                 self.unsupported(span, "arithmetic on `bool` values");
@@ -8193,12 +8208,112 @@ impl Emitter {
             BinaryOp::Div => self.builder.build_int_unsigned_div(l, r, "divtmp").ok()?,
             BinaryOp::Mod if signed => self.builder.build_int_signed_rem(l, r, "modtmp").ok()?,
             BinaryOp::Mod => self.builder.build_int_unsigned_rem(l, r, "modtmp").ok()?,
+            BinaryOp::BitOr => self.builder.build_or(l, r, "ortmp").ok()?,
+            BinaryOp::BitAnd => self.builder.build_and(l, r, "andtmp").ok()?,
+            BinaryOp::BitXor => self.builder.build_xor(l, r, "xortmp").ok()?,
             _ => {
                 self.unsupported(span, "this operator");
                 return None;
             }
         };
         Some(Typed::int(value, common))
+    }
+
+    /// `x << n` and `x >> n`. The value being stepped keeps its own type — a
+    /// shift does not meet two operands in a common one — and the count is
+    /// read in that type only to say how far. A count that reaches the width
+    /// stops the debug build where it was written; the release build steps by
+    /// the low bits of the count, which is what the machine does anyway.
+    fn shift(
+        &mut self,
+        module: &Module<'static>,
+        op: BinaryOp,
+        value: Typed,
+        count: Typed,
+        span: Span,
+    ) -> Option<Typed> {
+        if !value.ty.is_integral() || value.ty == DuxType::Bool {
+            return self.no_bits(op, value.ty, span);
+        }
+        if !count.ty.is_integral() || count.ty == DuxType::Bool {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "a shift counts with a whole number, not a `{}`",
+                        count.ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return None;
+        }
+        let width = value.ty.width();
+        let stepped = value.int_value()?;
+        let steps = self.convert(count, value.ty)?.int_value()?;
+        let distance = match steps.get_zero_extended_constant() {
+            Some(far) if far < width as u64 => steps,
+            _ => {
+                self.shift_guard(module, steps, value.ty, width, span);
+                let wrap = value
+                    .ty
+                    .int_type(self.context)
+                    .const_int((width - 1) as u64, false);
+                self.builder.build_and(steps, wrap, "shift.wrap").ok()?
+            }
+        };
+        let moved = match op {
+            BinaryOp::Shl => self
+                .builder
+                .build_left_shift(stepped, distance, "shltmp")
+                .ok()?,
+            BinaryOp::Shr => self
+                .builder
+                .build_right_shift(stepped, distance, value.ty.is_signed(), "shrtmp")
+                .ok()?,
+            _ => {
+                self.unsupported(span, "this operator");
+                return None;
+            }
+        };
+        Some(Typed::int(moved, value.ty))
+    }
+
+    /// The debug shift check: a count that reaches the width is a step off the
+    /// end of the value, and the program stops where it took it.
+    fn shift_guard(
+        &mut self,
+        module: &Module<'static>,
+        count: IntValue<'static>,
+        ty: DuxType,
+        width: u32,
+        span: Span,
+    ) {
+        if !self.bounds_checks {
+            return;
+        }
+        let limit = ty.int_type(self.context).const_int(width as u64, false);
+        let Ok(within) =
+            self.builder
+                .build_int_compare(IntPredicate::ULT, count, limit, "shift.in")
+        else {
+            return;
+        };
+        self.bounds_guard(module, within, span, "shift");
+    }
+
+    /// A bitwise operator asked for the bits of something that has none. The
+    /// checker says this first; the wording is shared so a codegen driven
+    /// without it says the same thing.
+    fn no_bits(&mut self, op: BinaryOp, bad: DuxType, span: Span) -> Option<Typed> {
+        self.diagnostics.push(
+            Diagnostic::error(
+                code::TYPE_MISMATCH,
+                format!("there is no `{}` on `{}` values", op.symbol(), bad.name()),
+            )
+            .with_span(span),
+        );
+        None
     }
 
     /// `p + n`, `p - n` and pointer comparisons. Arithmetic is scaled by the
@@ -10255,6 +10370,7 @@ impl Emitter {
                 Some(ConstValue::Struct(values))
             }
             Expr::Paren { inner, .. } => self.const_expr(inner),
+            Expr::Ident { name, .. } => self.consts.get(name).map(|found| found.value.clone()),
             Expr::Unary {
                 op: UnaryOp::Neg,
                 operand,
@@ -10279,13 +10395,24 @@ impl Emitter {
                     None
                 }
             },
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } => match self.const_expr(operand)? {
+                ConstValue::Int(v) => Some(ConstValue::Int(!v)),
+                _ => {
+                    self.unsupported(operand.span(), "inverting this constant");
+                    None
+                }
+            },
             Expr::Binary {
                 op, lhs, rhs, span, ..
             } => self.const_binary(*op, lhs, rhs, *span),
             other => {
                 self.unsupported(
                     other.span(),
-                    "this `const` initialiser (literals and constant arithmetic today)",
+                    "this `const` initialiser (literals, named constants and constant arithmetic today)",
                 );
                 None
             }
@@ -10343,6 +10470,11 @@ impl Emitter {
                 BinaryOp::Mul => Some(ConstValue::Int(l.checked_mul(r)?)),
                 BinaryOp::Div if r != 0 => Some(ConstValue::Int(l.wrapping_div(r))),
                 BinaryOp::Mod if r != 0 => Some(ConstValue::Int(l.wrapping_rem(r))),
+                BinaryOp::BitOr => Some(ConstValue::Int(l | r)),
+                BinaryOp::BitAnd => Some(ConstValue::Int(l & r)),
+                BinaryOp::BitXor => Some(ConstValue::Int(l ^ r)),
+                BinaryOp::Shl => Some(ConstValue::Int(constant_fold(op, l, r)?)),
+                BinaryOp::Shr => Some(ConstValue::Int(constant_fold(op, l, r)?)),
                 BinaryOp::Eq => Some(ConstValue::Bool(l == r)),
                 BinaryOp::NotEq => Some(ConstValue::Bool(l != r)),
                 BinaryOp::Lt => Some(ConstValue::Bool(l < r)),
@@ -10494,6 +10626,30 @@ fn float_predicate(op: BinaryOp) -> Option<FloatPredicate> {
     })
 }
 
+/// What an untyped constant folds to (D17): arithmetic and bitwise operators
+/// over two numbers. A shift whose count an `i128` cannot name is not a
+/// constant, so it falls through to the path that reads its own type.
+fn constant_fold(op: dux_ast::BinaryOp, left: i128, right: i128) -> Option<i128> {
+    use dux_ast::BinaryOp;
+    match op {
+        BinaryOp::Add => left.checked_add(right),
+        BinaryOp::Sub => left.checked_sub(right),
+        BinaryOp::Mul => left.checked_mul(right),
+        BinaryOp::Div => left.checked_div(right),
+        BinaryOp::Mod => left.checked_rem(right),
+        BinaryOp::BitOr => Some(left | right),
+        BinaryOp::BitAnd => Some(left & right),
+        BinaryOp::BitXor => Some(left ^ right),
+        BinaryOp::Shl => u32::try_from(right)
+            .ok()
+            .and_then(|far| left.checked_shl(far)),
+        BinaryOp::Shr => u32::try_from(right)
+            .ok()
+            .and_then(|far| left.checked_shr(far)),
+        _ => None,
+    }
+}
+
 fn compound_op(op: dux_ast::AssignOp) -> Option<BinaryOp> {
     use dux_ast::AssignOp;
     Some(match op {
@@ -10502,6 +10658,11 @@ fn compound_op(op: dux_ast::AssignOp) -> Option<BinaryOp> {
         AssignOp::Mul => BinaryOp::Mul,
         AssignOp::Div => BinaryOp::Div,
         AssignOp::Mod => BinaryOp::Mod,
+        AssignOp::BitOr => BinaryOp::BitOr,
+        AssignOp::BitAnd => BinaryOp::BitAnd,
+        AssignOp::BitXor => BinaryOp::BitXor,
+        AssignOp::Shl => BinaryOp::Shl,
+        AssignOp::Shr => BinaryOp::Shr,
         AssignOp::Set => return None,
     })
 }

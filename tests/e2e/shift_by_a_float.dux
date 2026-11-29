@@ -1,0 +1,8 @@
+//@expect-error E0201
+package main
+
+fn main() {
+    word: u32 = 0x10
+    half := 0.5
+    println($"{word << half}")
+}

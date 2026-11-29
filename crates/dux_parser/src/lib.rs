@@ -30,7 +30,9 @@ struct Parser<'a> {
     /// struct value, so `if ready { .. }` cannot read `ready { .. }`.
     in_condition: usize,
     sources: &'a SourceMap,
-    tokens: &'a [Token],
+    /// Owned because a `>>` that closes two type-argument lists is split into
+    /// two `>`s in the stream, where a borrowed slice could only be read.
+    tokens: Vec<Token>,
     cursor: usize,
     last_span: Span,
     diagnostics: Vec<Diagnostic>,
@@ -40,7 +42,7 @@ pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
     let mut parser = Parser {
         in_condition: 0,
         sources,
-        tokens,
+        tokens: tokens.to_vec(),
         cursor: 0,
         last_span: tokens.first().map(|token| token.span).unwrap_or_default(),
         diagnostics: Vec::new(),
@@ -108,6 +110,11 @@ fn compound_assign(punct: Punct) -> Option<AssignOp> {
         Punct::StarEq => AssignOp::Mul,
         Punct::SlashEq => AssignOp::Div,
         Punct::PercentEq => AssignOp::Mod,
+        Punct::PipeEq => AssignOp::BitOr,
+        Punct::AmpEq => AssignOp::BitAnd,
+        Punct::CaretEq => AssignOp::BitXor,
+        Punct::ShlEq => AssignOp::Shl,
+        Punct::ShrEq => AssignOp::Shr,
         _ => return None,
     })
 }
@@ -366,7 +373,7 @@ impl<'a> Parser<'a> {
             return params;
         }
         self.bump();
-        while !self.at_punct(Punct::Gt) && !self.at_end() {
+        while !self.at_angle_close() && !self.at_end() {
             let before = self.cursor;
             let start = self.peek().span;
             let is_const = self.at_keyword(Keyword::Const);
@@ -403,7 +410,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        self.expect_punct(Punct::Gt, "expected `>` to close the type parameter list");
+        self.last_span = self.close_angle("expected `>` to close the type parameter list");
         params
     }
 
@@ -855,7 +862,7 @@ impl<'a> Parser<'a> {
         let mut args = Vec::new();
         if self.at_punct(Punct::Lt) {
             self.bump();
-            while !self.at_punct(Punct::Gt) && !self.at_end() {
+            while !self.at_angle_close() && !self.at_end() {
                 args.push(self.ty());
                 if self.at_punct(Punct::Comma) {
                     self.bump();
@@ -863,7 +870,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            self.expect_punct(Punct::Gt, "expected `>` to close the type argument list");
+            self.last_span = self.close_angle("expected `>` to close the type argument list");
         }
         Type::Named {
             name,
@@ -1191,6 +1198,11 @@ impl<'a> Parser<'a> {
                                 | Punct::StarEq
                                 | Punct::SlashEq
                                 | Punct::PercentEq
+                                | Punct::PipeEq
+                                | Punct::AmpEq
+                                | Punct::CaretEq
+                                | Punct::ShlEq
+                                | Punct::ShrEq
                         ) =>
                 {
                     assigned = true;
@@ -1433,6 +1445,11 @@ impl<'a> Parser<'a> {
                 TokenKind::Punct(Punct::Star) => BinaryOp::Mul,
                 TokenKind::Punct(Punct::Slash) => BinaryOp::Div,
                 TokenKind::Punct(Punct::Percent) => BinaryOp::Mod,
+                TokenKind::Punct(Punct::Pipe) => BinaryOp::BitOr,
+                TokenKind::Punct(Punct::Caret) => BinaryOp::BitXor,
+                TokenKind::Punct(Punct::Amp) => BinaryOp::BitAnd,
+                TokenKind::Punct(Punct::Shl) => BinaryOp::Shl,
+                TokenKind::Punct(Punct::Shr) => BinaryOp::Shr,
                 TokenKind::Punct(Punct::EqEq) => BinaryOp::Eq,
                 TokenKind::Punct(Punct::NotEq) => BinaryOp::NotEq,
                 TokenKind::Punct(Punct::Lt) => BinaryOp::Lt,
@@ -1468,6 +1485,7 @@ impl<'a> Parser<'a> {
         let op = match token.kind {
             TokenKind::Punct(Punct::Minus) => Some(UnaryOp::Neg),
             TokenKind::Punct(Punct::Bang) => Some(UnaryOp::Not),
+            TokenKind::Punct(Punct::Tilde) => Some(UnaryOp::BitNot),
             TokenKind::Punct(Punct::Amp) => Some(UnaryOp::AddressOf),
             TokenKind::Punct(Punct::Star) => Some(UnaryOp::Load),
             _ => None,
@@ -1826,8 +1844,10 @@ impl<'a> Parser<'a> {
             };
             match token.kind {
                 TokenKind::Punct(Punct::Lt) => depth += 1,
-                TokenKind::Punct(Punct::Gt) => {
-                    depth -= 1;
+                TokenKind::Punct(Punct::Shl) => depth += 2,
+                TokenKind::Punct(Punct::Gt) | TokenKind::Punct(Punct::Shr) => {
+                    let closed = if token.is_punct(Punct::Shr) { 2 } else { 1 };
+                    depth = depth.saturating_sub(closed);
                     if depth == 0 {
                         return matches!(
                             self.tokens.get(index + 1).map(|token| token.kind),
@@ -1852,7 +1872,7 @@ impl<'a> Parser<'a> {
     fn type_argument_list(&mut self) -> Vec<Type> {
         self.bump();
         let mut args = Vec::new();
-        while !self.at_punct(Punct::Gt) && !self.at_end() {
+        while !self.at_angle_close() && !self.at_end() {
             args.push(self.type_or_const_argument());
             if self.at_punct(Punct::Comma) {
                 self.bump();
@@ -1860,7 +1880,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.last_span = self.expect_punct(Punct::Gt, "expected `>` to close the type arguments");
+        self.last_span = self.close_angle("expected `>` to close the type arguments");
         args
     }
 
@@ -2341,6 +2361,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Punct(Punct::LParen)
                 | TokenKind::Punct(Punct::Minus)
                 | TokenKind::Punct(Punct::Bang)
+                | TokenKind::Punct(Punct::Tilde)
                 | TokenKind::Punct(Punct::Amp)
                 | TokenKind::Punct(Punct::Star)
                 | TokenKind::Punct(Punct::LBracket)
@@ -2353,12 +2374,13 @@ impl<'a> Parser<'a> {
     /// a `$"{..}"` hole. Spans stay absolute because the lexer was handed a byte
     /// range of the same file.
     pub fn expression_from(tokens: Vec<Token>, sources: &SourceMap) -> (Expr, Vec<Diagnostic>) {
+        let last_span = tokens.first().map(|token| token.span).unwrap_or_default();
         let mut parser = Parser {
             in_condition: 0,
             sources,
-            tokens: &tokens,
+            tokens,
             cursor: 0,
-            last_span: tokens.first().map(|token| token.span).unwrap_or_default(),
+            last_span,
             diagnostics: Vec::new(),
         };
         let expr = parser.expr();
@@ -2449,6 +2471,41 @@ impl<'a> Parser<'a> {
         }
         self.error(&token, message);
         token.span
+    }
+
+    /// A type-argument list ends at `>`, and at the first `>` of a `>>` that
+    /// closes two of them at once.
+    fn at_angle_close(&self) -> bool {
+        self.at_punct(Punct::Gt) || self.at_punct(Punct::Shr)
+    }
+
+    /// Close a type-argument list. `Option<Option<i32>>` writes both closing
+    /// angle brackets as one `>>` token, so the token is split in the stream
+    /// first: this list consumes the `>` it was waiting for and the list
+    /// around it finds the other `>` where it expects to see it.
+    fn close_angle(&mut self, message: &str) -> Span {
+        self.split_double_angle();
+        self.expect_punct(Punct::Gt, message)
+    }
+
+    fn split_double_angle(&mut self) {
+        if !self.at_punct(Punct::Shr) {
+            return;
+        }
+        let token = self.tokens[self.cursor].clone();
+        let file = token.span.file;
+        let start = token.span.start;
+        let angle = |at: u32| Token {
+            kind: TokenKind::Punct(Punct::Gt),
+            span: Span::new(file, at, 1),
+            literal: None,
+            newline_before: false,
+        };
+        self.tokens[self.cursor] = Token {
+            newline_before: token.newline_before,
+            ..angle(start)
+        };
+        self.tokens.insert(self.cursor + 1, angle(start + 1));
     }
 
     fn error(&mut self, token: &Token, message: impl Into<String>) {
@@ -3051,6 +3108,178 @@ mod tests {
         assert!(
             matches!(**inner, Expr::Cast { .. }),
             "`as` must bind tightest"
+        );
+    }
+
+    #[test]
+    fn bitwise_operators_stand_between_arithmetic_and_their_own_kind() {
+        let (program, diagnostics) = parse_text("fn f() { x := 1 | 2 ^ 3 & 4 << 5 + 6 }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        let Stmt::Binding {
+            value:
+                Some(Expr::Binary {
+                    op: BinaryOp::BitOr,
+                    rhs,
+                    ..
+                }),
+            ..
+        } = &f.body.stmts[0]
+        else {
+            panic!("`|` joins loosest of the five: {:?}", f.body.stmts[0]);
+        };
+        let ladder = [
+            BinaryOp::BitXor,
+            BinaryOp::BitAnd,
+            BinaryOp::Shl,
+            BinaryOp::Add,
+        ];
+        let mut node = rhs.as_ref();
+        for expect in ladder {
+            let Expr::Binary { op, rhs, .. } = node else {
+                panic!("expected a `{}` in the ladder: {node:?}", expect.symbol());
+            };
+            assert_eq!(*op, expect);
+            node = rhs;
+        }
+        assert!(
+            matches!(node, Expr::Int { value, .. } if *value == 6),
+            "`+` binds tighter than `<<`, so the step is 5 + 6: {node:?}"
+        );
+    }
+
+    #[test]
+    fn a_bitwise_operator_binds_tighter_than_a_comparison() {
+        let (program, diagnostics) = parse_text("fn f() { x := flags & 0xf == 0 }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        let Stmt::Binding {
+            value:
+                Some(Expr::Binary {
+                    op: BinaryOp::Eq,
+                    lhs,
+                    ..
+                }),
+            ..
+        } = &f.body.stmts[0]
+        else {
+            panic!(
+                "`&` binds tighter than `==`, so this asks about a bit: {:?}",
+                f.body.stmts[0]
+            );
+        };
+        assert!(
+            matches!(
+                **lhs,
+                Expr::Binary {
+                    op: BinaryOp::BitAnd,
+                    ..
+                }
+            ),
+            "the mask is what gets compared: {lhs:?}"
+        );
+    }
+
+    #[test]
+    fn bitwise_operators_step_left_to_right_as_written() {
+        let (program, diagnostics) = parse_text("fn f() { x := 1 | 2 | 3 }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        let Stmt::Binding {
+            value:
+                Some(Expr::Binary {
+                    op: BinaryOp::BitOr,
+                    lhs,
+                    ..
+                }),
+            ..
+        } = &f.body.stmts[0]
+        else {
+            panic!("expected one join: {:?}", f.body.stmts[0]);
+        };
+        assert!(
+            matches!(
+                **lhs,
+                Expr::Binary {
+                    op: BinaryOp::BitOr,
+                    ..
+                }
+            ),
+            "the first two are joined before the third: {lhs:?}"
+        );
+    }
+
+    #[test]
+    fn tilde_turns_a_value_over_and_the_compound_forms_assign() {
+        let (program, diagnostics) =
+            parse_text("fn f() { x := ~1; x |= 1; x &= 2; x ^= 4; x <<= 8; x >>= 8 }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        let Stmt::Binding {
+            value:
+                Some(Expr::Unary {
+                    op: UnaryOp::BitNot,
+                    operand,
+                    ..
+                }),
+            ..
+        } = &f.body.stmts[0]
+        else {
+            panic!("expected `~1`: {:?}", f.body.stmts[0]);
+        };
+        assert!(
+            matches!(**operand, Expr::Int { value, .. } if value == 1),
+            "`~` reads its own value: {operand:?}"
+        );
+        let compounds = [
+            AssignOp::BitOr,
+            AssignOp::BitAnd,
+            AssignOp::BitXor,
+            AssignOp::Shl,
+            AssignOp::Shr,
+        ];
+        for (statement, expect) in f.body.stmts[1..].iter().zip(compounds) {
+            assert!(
+                matches!(statement, Stmt::Assign { op, .. } if *op == expect),
+                "expected a `{}` statement: {statement:?}",
+                expect.symbol()
+            );
+        }
+    }
+
+    #[test]
+    fn a_double_angle_closes_the_two_type_lists_it_covers() {
+        let (program, diagnostics) = parse_text("fn f(deep: Option<Option<i32>>) {}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        let Type::Named { name, args, .. } = &f.params[0].ty else {
+            panic!("expected a named type: {:?}", f.params[0].ty);
+        };
+        assert_eq!(name, "Option");
+        let Type::Named { args: inner, .. } = &args[0] else {
+            panic!("the outer list holds a list: {:?}", args[0]);
+        };
+        assert_eq!(inner.len(), 1);
+    }
+
+    #[test]
+    fn a_stepped_comparison_still_reads_as_a_shift() {
+        let (program, diagnostics) = parse_text("fn f() { x := word >> 2 & 3 }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let f = program.find_function("f").unwrap();
+        assert!(
+            matches!(
+                &f.body.stmts[0],
+                Stmt::Binding {
+                    value: Some(Expr::Binary {
+                        op: BinaryOp::BitAnd,
+                        ..
+                    }),
+                    ..
+                }
+            ),
+            "`>>` steps before `&` meets: {:?}",
+            f.body.stmts[0]
         );
     }
 

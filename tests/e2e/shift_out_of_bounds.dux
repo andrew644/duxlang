@@ -1,0 +1,15 @@
+//@exit 2
+//@stderr shift out of bounds
+//@debug_only
+// Stepping past the end of a value is the debug build's to complain about,
+// like an index that lands outside its view. The release build reads the low
+// bits of the count, which is what the machine does with them anyway.
+
+package main
+
+fn main() {
+    word: u32 = 0x8000_0000
+    far := 40
+    println($"{word >> far}")
+    println("unreachable")
+}

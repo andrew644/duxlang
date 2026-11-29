@@ -96,6 +96,11 @@ pub enum AssignOp {
     Div,
     Mul,
     Mod,
+    BitOr,
+    BitAnd,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 impl AssignOp {
@@ -107,7 +112,26 @@ impl AssignOp {
             AssignOp::Mul => "*=",
             AssignOp::Div => "/=",
             AssignOp::Mod => "%=",
+            AssignOp::BitOr => "|=",
+            AssignOp::BitAnd => "&=",
+            AssignOp::BitXor => "^=",
+            AssignOp::Shl => "<<=",
+            AssignOp::Shr => ">>=",
         }
+    }
+
+    /// The compound forms of `&`, `|`, `^`, `<<` and `>>`.
+    pub fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            AssignOp::BitOr | AssignOp::BitAnd | AssignOp::BitXor | AssignOp::Shl | AssignOp::Shr
+        )
+    }
+
+    /// `<<=` and `>>=` read their right-hand side as a count, not as a value
+    /// of the type being stepped.
+    pub fn is_shift(self) -> bool {
+        matches!(self, AssignOp::Shl | AssignOp::Shr)
     }
 }
 
@@ -115,6 +139,7 @@ impl AssignOp {
 pub enum UnaryOp {
     Neg,
     Not,
+    BitNot,
     AddressOf,
     Load,
 }
@@ -124,6 +149,7 @@ impl UnaryOp {
         match self {
             UnaryOp::Neg => "-",
             UnaryOp::Not => "!",
+            UnaryOp::BitNot => "~",
             UnaryOp::AddressOf => "&",
             UnaryOp::Load => "*",
         }
@@ -137,6 +163,11 @@ pub enum BinaryOp {
     Mul,
     Div,
     Mod,
+    BitOr,
+    BitAnd,
+    BitXor,
+    Shl,
+    Shr,
     Eq,
     NotEq,
     Lt,
@@ -148,15 +179,38 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// The ladder a game reads: `&&` and `||` join conditions below the
+    /// comparisons, the bitwise operators join bits above them — so
+    /// `flags & MASK != 0` means what it says, the way Rust orders it and not
+    /// the way C does — a shift steps, and arithmetic binds tightest.
     pub fn precedence(self) -> u8 {
         match self {
             BinaryOp::Or => 1,
             BinaryOp::And => 2,
             BinaryOp::Eq | BinaryOp::NotEq => 3,
             BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge => 4,
-            BinaryOp::Add | BinaryOp::Sub => 5,
-            BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 6,
+            BinaryOp::BitOr => 5,
+            BinaryOp::BitXor => 6,
+            BinaryOp::BitAnd => 7,
+            BinaryOp::Shl | BinaryOp::Shr => 8,
+            BinaryOp::Add | BinaryOp::Sub => 9,
+            BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => 10,
         }
+    }
+
+    /// `&`, `|`, `^`, `<<` and `>>`: they need whole numbers, not text, not
+    /// pointers, not `bool`s (which have `&&` and `||` for joining).
+    pub fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            BinaryOp::BitOr | BinaryOp::BitAnd | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
+        )
+    }
+
+    /// A shift keeps the type it was handed and reads the other side only as
+    /// a count, so it does not meet the two operands in a common type.
+    pub fn is_shift(self) -> bool {
+        matches!(self, BinaryOp::Shl | BinaryOp::Shr)
     }
 
     pub fn is_comparison(self) -> bool {
@@ -178,6 +232,11 @@ impl BinaryOp {
             BinaryOp::Mul => "*",
             BinaryOp::Div => "/",
             BinaryOp::Mod => "%",
+            BinaryOp::BitOr => "|",
+            BinaryOp::BitAnd => "&",
+            BinaryOp::BitXor => "^",
+            BinaryOp::Shl => "<<",
+            BinaryOp::Shr => ">>",
             BinaryOp::Eq => "==",
             BinaryOp::NotEq => "!=",
             BinaryOp::Lt => "<",

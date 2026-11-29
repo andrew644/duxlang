@@ -1685,6 +1685,9 @@ impl<'a> Checker<'a> {
             self.mismatch(span, &left, &right);
             return Ty::Opaque;
         }
+        if op.is_bitwise() {
+            return self.bitwise_types(op, left, right, span);
+        }
         if !left.is_numeric() || !right.is_numeric() {
             let bad = if !left.is_numeric() { left } else { right };
             self.error(
@@ -1718,6 +1721,59 @@ impl<'a> Checker<'a> {
             return common;
         }
         common
+    }
+
+    /// `&`, `|` and `^` join the bits of two whole numbers; `<<` and `>>` step
+    /// one whole number by a count, so they keep the type of the value being
+    /// stepped and never meet the two operands in a common type.
+    fn bitwise_types(&mut self, op: BinaryOp, left: Ty, right: Ty, span: Span) -> Ty {
+        if op.is_shift() {
+            self.shift_count(right, span);
+            if !left.is_integral() {
+                return self.bitwise_on(op, &left, span);
+            }
+            return left;
+        }
+        if !left.is_integral() {
+            return self.bitwise_on(op, &left, span);
+        }
+        if !right.is_integral() {
+            return self.bitwise_on(op, &right, span);
+        }
+        self.common_type(&left, &right)
+    }
+
+    /// The count side of a shift: any whole number will do, and its width
+    /// says nothing about the value being stepped.
+    fn shift_count(&mut self, count: Ty, span: Span) {
+        if count.is_integral() {
+            return;
+        }
+        self.error(
+            code::TYPE_MISMATCH,
+            format!(
+                "a shift counts with a whole number, not a `{}`",
+                count.name()
+            ),
+            span,
+        );
+    }
+
+    /// A bitwise operator asked for the bits of something that has no bits to
+    /// join. A `bool` gets pointed at the operator that joins conditions.
+    fn bitwise_on(&mut self, op: BinaryOp, bad: &Ty, span: Span) -> Ty {
+        let message = format!("there is no `{}` on `{}` values", symbol(op), bad.name());
+        let mut error = Diagnostic::error(code::TYPE_MISMATCH, message);
+        if *bad == Ty::Bool {
+            let note = match op {
+                BinaryOp::BitAnd => "`&&` joins two conditions",
+                BinaryOp::BitOr => "`||` joins two conditions",
+                _ => "a `bool` has no bits for this operator to join",
+            };
+            error = error.with_note(note);
+        }
+        self.report(span, error);
+        Ty::Opaque
     }
 
     fn string_binary(&mut self, op: BinaryOp, left: Ty, right: Ty, span: Span) -> Ty {
@@ -1896,6 +1952,26 @@ impl<'a> Checker<'a> {
                             self.error(
                                 code::TYPE_MISMATCH,
                                 format!("`-` needs a number, found `{}`", concrete.name()),
+                                span,
+                            );
+                            Ty::Opaque
+                        }
+                    }
+                }
+            }
+            UnaryOp::BitNot => {
+                let ty = self.infer(operand);
+                match ty {
+                    Ty::IntConst(value) => Ty::IntConst(!value),
+                    Ty::Opaque => Ty::Opaque,
+                    concrete => {
+                        let concrete = concrete.defaulted();
+                        if concrete.is_integral() {
+                            concrete
+                        } else {
+                            self.error(
+                                code::TYPE_MISMATCH,
+                                format!("`~` needs a whole number, found `{}`", concrete.name()),
                                 span,
                             );
                             Ty::Opaque
@@ -3837,11 +3913,7 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 Some((to, false)) => {
-                    if to.is_pointer() && matches!(op, AssignOp::Add | AssignOp::Sub) {
-                        self.expect(value, &Ty::I64);
-                    } else {
-                        self.expect(value, &to);
-                    }
+                    self.assigned_value(op, value, &to);
                     if op != AssignOp::Set {
                         self.compound(op, &to, span);
                     }
@@ -3866,7 +3938,7 @@ impl<'a> Checker<'a> {
             let base = self.infer(base);
             let field = self.field_type(&base, &name.name, name.span);
             if field != Ty::Opaque {
-                self.expect(value, &field);
+                self.assigned_value(op, value, &field);
                 if op != AssignOp::Set {
                     self.compound(op, &field, span);
                 }
@@ -3886,7 +3958,7 @@ impl<'a> Checker<'a> {
             } => {
                 let pointer = self.infer(operand);
                 if let Some(target) = pointer.target().cloned() {
-                    self.expect(value, &target);
+                    self.assigned_value(op, value, &target);
                     if op != AssignOp::Set {
                         self.compound(op, &target, span);
                     }
@@ -3901,27 +3973,52 @@ impl<'a> Checker<'a> {
         let _ = self.infer(value);
     }
 
+    /// What the right-hand side of an assignment has to be: the type of the
+    /// place it lands in, except where the operator reads it differently. A
+    /// pointer steps by a whole number of targets, and a shift counts with any
+    /// whole number.
+    fn assigned_value(&mut self, op: AssignOp, value: &Expr, place: &Ty) {
+        if place.is_pointer() && matches!(op, AssignOp::Add | AssignOp::Sub) {
+            self.expect(value, &Ty::I64);
+            return;
+        }
+        if op.is_shift() {
+            let count = self.infer(value).defaulted();
+            self.shift_count(count, value.span());
+            return;
+        }
+        self.expect(value, place);
+    }
+
     fn compound(&mut self, op: AssignOp, target: &Ty, span: Span) {
-        if *target == Ty::Opaque
-            || target.is_numeric()
-            || target.is_pointer()
-            || *target == Ty::Str
-            || matches!(target, Ty::Slice(_))
-        {
+        if *target == Ty::Opaque {
+            return;
+        }
+        if op.is_bitwise() {
+            if !target.is_integral() {
+                self.error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`{}` needs whole numbers, not a `{}`",
+                        op.symbol(),
+                        target.name()
+                    ),
+                    span,
+                );
+            }
+            return;
+        }
+        if target.is_numeric() || target.is_pointer() || *target == Ty::Str {
+            return;
+        }
+        if matches!(target, Ty::Slice(_)) {
             return;
         }
         self.error(
             code::TYPE_MISMATCH,
             format!(
-                "`{}=` needs a number, not a `{}`",
-                match op {
-                    AssignOp::Add => "+",
-                    AssignOp::Sub => "-",
-                    AssignOp::Mul => "*",
-                    AssignOp::Div => "/",
-                    AssignOp::Mod => "%",
-                    AssignOp::Set => "",
-                },
+                "`{}` needs a number, not a `{}`",
+                op.symbol(),
                 target.name()
             ),
             span,
@@ -4080,6 +4177,11 @@ fn fold_constants(op: BinaryOp, left: &Ty, right: &Ty) -> Option<Ty> {
                 BinaryOp::Mul => a.checked_mul(*b),
                 BinaryOp::Div => a.checked_div(*b),
                 BinaryOp::Mod => a.checked_rem(*b),
+                BinaryOp::BitOr => Some(a | b),
+                BinaryOp::BitAnd => Some(a & b),
+                BinaryOp::BitXor => Some(a ^ b),
+                BinaryOp::Shl => shift_count_of(*b).and_then(|count| a.checked_shl(count)),
+                BinaryOp::Shr => shift_count_of(*b).and_then(|count| a.checked_shr(count)),
                 _ => None,
             }?;
             Some(Ty::IntConst(value))
@@ -4089,6 +4191,13 @@ fn fold_constants(op: BinaryOp, left: &Ty, right: &Ty) -> Option<Ty> {
         (Ty::FloatConst(a), Ty::IntConst(b)) => float_fold(op, *a, *b as f64),
         _ => None,
     }
+}
+
+/// An untyped shift is the mathematical one: the count has to be a whole
+/// number the machine can name, and a count beyond the width of an untyped
+/// constant is no constant at all, so it falls through to the typed path.
+fn shift_count_of(count: i128) -> Option<u32> {
+    u32::try_from(count).ok()
 }
 
 fn float_fold(op: BinaryOp, a: f64, b: f64) -> Option<Ty> {
@@ -4130,21 +4239,7 @@ fn place_root(expr: &Expr) -> Option<String> {
 }
 
 fn symbol(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Mod => "%",
-        BinaryOp::Eq => "==",
-        BinaryOp::NotEq => "!=",
-        BinaryOp::Lt => "<",
-        BinaryOp::Gt => ">",
-        BinaryOp::Le => "<=",
-        BinaryOp::Ge => ">=",
-        BinaryOp::And => "&&",
-        BinaryOp::Or => "||",
-    }
+    op.symbol()
 }
 
 /// Check one program whose names have already resolved. Silence is the

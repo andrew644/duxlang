@@ -1901,3 +1901,57 @@ fn main() {
         "the method as written is code, not a function: {ir}"
     );
 }
+
+#[test]
+fn bitwise_operators_lower_to_the_machines_own_instructions() {
+    let ir = build(
+        "package main\nfn meet(a: u32, b: u32) -> u32 { return a & b }\nfn join(a: u32, b: u32) -> u32 { return a | b }\nfn differ(a: u32, b: u32) -> u32 { return a ^ b }\nfn turn(a: u32) -> u32 { return ~a }\nfn main() { }",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("and i32 "),
+        "the meet is one instruction:\n{ir}"
+    );
+    assert!(ir.contains("or i32 "), "the join is one instruction:\n{ir}");
+    assert!(
+        ir.contains("xor i32 "),
+        "the difference is one instruction:\n{ir}"
+    );
+    assert!(
+        ir.contains("%invtmp = xor i32 %load, -1"),
+        "`~` turns every bit over with an all-ones xor:\n{ir}"
+    );
+}
+
+#[test]
+fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
+    let unsigned =
+        build("package main\nfn back(a: u32, n: u32) -> u32 { return a >> n }\nfn main() { }")
+            .expect("builds")
+            .ir_text();
+    assert!(
+        unsigned.contains("lshr i32 "),
+        "an unsigned value shifts in zeroes:\n{unsigned}"
+    );
+    let signed =
+        build("package main\nfn back(a: i32, n: i32) -> i32 { return a >> n }\nfn main() { }")
+            .expect("builds")
+            .ir_text();
+    assert!(
+        signed.contains("ashr i32 "),
+        "a signed value shifts in its own sign:\n{signed}"
+    );
+    let forward =
+        build("package main\nfn step(a: u8, n: u8) -> u8 { return a << n }\nfn main() { }")
+            .expect("builds")
+            .ir_text();
+    assert!(
+        forward.contains("shl i8 "),
+        "a step left is one instruction:\n{forward}"
+    );
+    assert!(
+        forward.contains("and i8 "),
+        "a count that reaches the width steps by its low bits:\n{forward}"
+    );
+}

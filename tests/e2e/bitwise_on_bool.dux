@@ -1,0 +1,9 @@
+//@expect-error E0201
+package main
+
+fn main() {
+    left := true
+    right := false
+    both := left & right
+    println($"{both}")
+}

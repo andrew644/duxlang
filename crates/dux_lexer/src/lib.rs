@@ -120,6 +120,11 @@ pub enum Punct {
     StarEq,
     SlashEq,
     PercentEq,
+    PipeEq,
+    AmpEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
     AndAnd,
     OrOr,
     Colon,
@@ -129,6 +134,10 @@ pub enum Punct {
     Dot,
     Pipe,
     Amp,
+    Caret,
+    Shl,
+    Shr,
+    Tilde,
     Star,
     Plus,
     Minus,
@@ -165,6 +174,11 @@ impl Punct {
             Punct::StarEq => "*=",
             Punct::SlashEq => "/=",
             Punct::PercentEq => "%=",
+            Punct::PipeEq => "|=",
+            Punct::AmpEq => "&=",
+            Punct::CaretEq => "^=",
+            Punct::ShlEq => "<<=",
+            Punct::ShrEq => ">>=",
             Punct::AndAnd => "&&",
             Punct::OrOr => "||",
             Punct::Colon => ":",
@@ -174,6 +188,10 @@ impl Punct {
             Punct::Dot => ".",
             Punct::Pipe => "|",
             Punct::Amp => "&",
+            Punct::Caret => "^",
+            Punct::Shl => "<<",
+            Punct::Shr => ">>",
+            Punct::Tilde => "~",
             Punct::Star => "*",
             Punct::Plus => "+",
             Punct::Minus => "-",
@@ -201,6 +219,11 @@ impl Punct {
             Punct::StarEq => Punct::Star,
             Punct::SlashEq => Punct::Slash,
             Punct::PercentEq => Punct::Percent,
+            Punct::PipeEq => Punct::Pipe,
+            Punct::AmpEq => Punct::Amp,
+            Punct::CaretEq => Punct::Caret,
+            Punct::ShlEq => Punct::Shl,
+            Punct::ShrEq => Punct::Shr,
             _ => return None,
         })
     }
@@ -682,8 +705,14 @@ impl<'a> Lexer<'a> {
     }
 
     fn longest_punct(&self) -> Option<(Punct, usize)> {
-        const LONG: [(&str, Punct); 14] = [
+        const THREE: [(&str, Punct); 3] = [
             ("..=", Punct::DotDotEq),
+            ("<<=", Punct::ShlEq),
+            (">>=", Punct::ShrEq),
+        ];
+        const TWO: [(&str, Punct); 21] = [
+            ("..", Punct::DotDot),
+            ("::", Punct::ColonColon),
             (":=", Punct::ColonEq),
             ("=>", Punct::FatArrow),
             ("->", Punct::Arrow),
@@ -691,19 +720,27 @@ impl<'a> Lexer<'a> {
             ("!=", Punct::NotEq),
             ("<=", Punct::Le),
             (">=", Punct::Ge),
+            ("<<", Punct::Shl),
+            (">>", Punct::Shr),
+            ("&&", Punct::AndAnd),
+            ("||", Punct::OrOr),
             ("+=", Punct::PlusEq),
             ("-=", Punct::MinusEq),
             ("*=", Punct::StarEq),
             ("/=", Punct::SlashEq),
-            ("&&", Punct::AndAnd),
-            ("||", Punct::OrOr),
+            ("%=", Punct::PercentEq),
+            ("|=", Punct::PipeEq),
+            ("&=", Punct::AmpEq),
+            ("^=", Punct::CaretEq),
         ];
-        const SHORT: [(char, Punct); 18] = [
+        const SHORT: [(char, Punct); 20] = [
             (';', Punct::Semicolon),
             (',', Punct::Comma),
             (':', Punct::Colon),
             ('|', Punct::Pipe),
             ('&', Punct::Amp),
+            ('^', Punct::Caret),
+            ('~', Punct::Tilde),
             ('*', Punct::Star),
             ('+', Punct::Plus),
             ('-', Punct::Minus),
@@ -720,19 +757,12 @@ impl<'a> Lexer<'a> {
         ];
         let three = self.slice(3);
         let two = self.slice(2);
-        if three == "..=" {
-            return Some((Punct::DotDotEq, 3));
+        for (text, punct) in THREE {
+            if three == text {
+                return Some((punct, 3));
+            }
         }
-        if two == ".." {
-            return Some((Punct::DotDot, 2));
-        }
-        if two == "::" {
-            return Some((Punct::ColonColon, 2));
-        }
-        if two == "%=" {
-            return Some((Punct::PercentEq, 2));
-        }
-        for (text, punct) in LONG {
+        for (text, punct) in TWO {
             if two == text {
                 return Some((punct, 2));
             }
@@ -918,6 +948,74 @@ mod tests {
                 TokenKind::Punct(Punct::DotDotEq),
                 TokenKind::Ident,
                 TokenKind::Punct(Punct::DotDot),
+                TokenKind::Ident,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn bitwise_punctuators_are_longest_match() {
+        assert_eq!(
+            kinds("a | b & c ^ d << e >> f ~g h |= i &= j ^= k <<= l >>= m"),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Pipe),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Amp),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Caret),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Shl),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Shr),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Tilde),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::PipeEq),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::AmpEq),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::CaretEq),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ShlEq),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ShrEq),
+                TokenKind::Ident,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shift_beats_a_comparison_and_its_compound_form() {
+        assert_eq!(
+            kinds("a<<b a>>b a<=b a>=b a<<=b a>>=b a&&b a||b"),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Shl),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Shr),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Le),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Ge),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ShlEq),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ShrEq),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::AndAnd),
+                TokenKind::Ident,
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::OrOr),
                 TokenKind::Ident,
                 TokenKind::Eof,
             ]

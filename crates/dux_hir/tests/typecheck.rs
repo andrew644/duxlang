@@ -1676,3 +1676,172 @@ fn main() {
         "only a pointer points somewhere to write through"
     );
 }
+
+#[test]
+fn bitwise_operators_join_whole_numbers_without_a_word() {
+    assert_eq!(
+        codes(
+            "package main
+const READ: u32 = 1 << 1
+const WRITE: u32 = 1 << 3
+const BOTH: u32 = READ | WRITE
+
+fn main() {
+    usage := BOTH
+    usage &= ~READ
+    usage |= 0x10
+    usage ^= WRITE
+    usage <<= 1
+    usage >>= 5
+    wide: u64 = usage as u64
+    turned := ~usage
+    count: i64 = 2
+    stepped := usage << count
+    println($\"{} {} {} {}\", usage, wide, turned, stepped)
+}"
+        ),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn a_shift_keeps_the_type_of_the_value_it_steps() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    word: u32 = 8
+    count: i64 = 2
+    small: u16 = word << count
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0200"]);
+    assert!(
+        diagnostics[0].message.contains("`u32`"),
+        "the step keeps the width it was given, not the count's: {}",
+        diagnostics[0].message
+    );
+}
+
+#[test]
+fn a_bitwise_operator_refuses_a_float() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    half := 0.5
+    whole := half | 1
+    println($\"{whole}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert_eq!(
+        diagnostics[0].message, "there is no `|` on `f64` values",
+        "the message names the operator and the type that has no bits"
+    );
+}
+
+#[test]
+fn a_bitwise_operator_on_bool_points_at_the_condition_operators() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    left := true
+    right := false
+    both := left & right
+    println($\"{both}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert_eq!(diagnostics[0].message, "there is no `&` on `bool` values");
+    assert_eq!(
+        diagnostics[0].note.as_deref(),
+        Some("`&&` joins two conditions"),
+        "`&` is the shape a condition joiner wears by mistake"
+    );
+}
+
+#[test]
+fn a_shift_counts_with_a_whole_number() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    word: u32 = 0x10
+    half := 0.5
+    println($\"{word << half}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert!(diagnostics[0]
+        .message
+        .contains("counts with a whole number"));
+    assert!(diagnostics[0].message.contains("`f64`"));
+}
+
+#[test]
+fn tilde_needs_a_whole_number_and_folds_over_a_constant() {
+    assert_eq!(
+        codes(
+            "package main
+const ALL: u8 = 0xff
+const NOT: u8 = ~ALL
+
+fn main() {
+    println($\"{NOT}\")
+}"
+        ),
+        Vec::<&str>::new()
+    );
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    half := 0.5
+    println($\"{~half}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert!(diagnostics[0].message.contains("`~` needs a whole number"));
+}
+
+#[test]
+fn an_untyped_shift_folds_and_the_answer_still_has_to_fit() {
+    assert_eq!(
+        codes(
+            "package main
+const BIT: u64 = 1 << 40
+
+fn main() {
+    println($\"{BIT}\")
+}"
+        ),
+        Vec::<&str>::new()
+    );
+    let diagnostics = diagnose(
+        "package main
+const TIGHT: u8 = 1 << 12
+
+fn main() {
+    println($\"{TIGHT}\")
+}",
+    );
+    assert!(
+        !diagnostics.is_empty(),
+        "an untyped shift is the mathematical one, so 4096 does not fit a `u8`"
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0204"]);
+    assert!(diagnostics[0].message.contains("4096"));
+}
+
+#[test]
+fn a_compound_bitwise_operator_needs_the_bits_of_a_whole_number() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    name := \"dux\"
+    name |= \"!\"
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert_eq!(
+        diagnostics[0].message,
+        "`|=` needs whole numbers, not a `string`"
+    );
+}

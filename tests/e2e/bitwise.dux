@@ -1,0 +1,51 @@
+package main
+
+// The bitwise operators a flag set is written with. `&`, `|` and `^` join the
+// bits of two whole numbers, `<<` and `>>` step one whole number by a count,
+// and `~` turns every bit over. They bind tighter than the comparisons, so
+// `flags & BIT != 0` asks about one bit of the flags.
+
+const READ: u32 = 1 << 1
+const WRITE: u32 = 1 << 3
+const BOTH: u32 = READ | WRITE
+
+fn main() {
+    println($"both={BOTH}")
+    if BOTH & READ != 0 {
+        println("readable")
+    }
+    if BOTH & 0x10 == 0 {
+        println("bit four is nobody's")
+    }
+
+    usage := BOTH
+    usage &= ~READ
+    println($"cleared read: {usage}")
+    usage ^= WRITE
+    println($"toggled write: {usage}")
+    usage |= 0x10
+    println($"set bit four: {usage}")
+    usage <<= 1
+    println($"stepped left: {usage}")
+    usage >>= 5
+    println($"stepped back: {usage}")
+
+    mask := 0xff
+    println($"join={mask | 0xf00} meet={mask & 0x0f} differ={mask ^ 0x0f}")
+    println($"turned over={~mask}")
+
+    signed := -8
+    println($"signed step={signed << 2} signed count={signed >> 1}")
+
+    wide: u64 = 1
+    for i in 0..4 {
+        wide <<= 8
+    }
+    println($"wide={wide}")
+
+    bits: u8 = 0
+    for i in 0..8 {
+        bits |= (1 << i) as u8
+    }
+    println($"bits={bits}")
+}
