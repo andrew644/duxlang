@@ -9289,6 +9289,27 @@ impl Emitter {
         if name.name == "runes" && args.is_empty() && base_ty == DuxType::Str {
             return self.decode_runes(base_at?, span);
         }
+        // `xs.data()` is the address the view looks at: the pointer part of
+        // a view, with the count left behind.
+        if name.name == "data" && args.is_empty() {
+            if let DuxType::Slice(element) = base_ty {
+                let view = self.load(base_ty, base_at?)?;
+                let (data, _) = self.slice_parts(view)?;
+                return Some(Typed {
+                    core: Core::Ptr(data),
+                    ty: DuxType::Pointer(element),
+                });
+            }
+        }
+        // `p.offset(n)` is `p + n` wearing its C name: the same step, by
+        // whole targets, and the same refusal for a `rawptr`.
+        if name.name == "offset" && args.len() == 1 {
+            if matches!(base_ty, DuxType::Pointer(_) | DuxType::Ptr) {
+                let pointer = self.load(base_ty, base_at?)?;
+                let count = self.expr(module, &args[0], None)?;
+                return self.step(pointer, count, false, span);
+            }
+        }
         // A receiver is a record or a sum type, and either may be the one an
         // `impl` extends.
         let owner = match (self.record_of(base_ty), self.enum_of(base_ty)) {

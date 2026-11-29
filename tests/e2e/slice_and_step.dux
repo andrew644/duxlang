@@ -1,0 +1,21 @@
+package main
+
+// xudlib's probe for its prerequisite L-9: the address of a thing casts
+// without naming it first, a slice says where it looks, and a pointer steps
+// by method as well as by `+`.
+
+fn main() {
+    dims: [i32; 4] = [10, 20, 30, 40]
+    window: []i32 = &dims
+
+    first := window.data()
+    println($"data={} step={} plus={}", *first, *first.offset(2), *(first + 3))
+
+    middle := &dims[1]
+    println($"middle={} back={}", *middle, *middle.offset(-1))
+
+    mark := 7
+    bits := &mark as rawptr
+    again := bits as *i32
+    println($"roundtrip={}", *again)
+}

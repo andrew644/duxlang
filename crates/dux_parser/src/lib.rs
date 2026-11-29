@@ -29,6 +29,10 @@ struct Parser<'a> {
     /// While nonzero, an identifier followed by `{` opens a block rather than a
     /// struct value, so `if ready { .. }` cannot read `ready { .. }`.
     in_condition: usize,
+    /// While nonzero, the operand of an `&` is being read: a cast belongs to
+    /// the address, not to the thing addressed, so the operand stops short of
+    /// a following `as`.
+    in_address: usize,
     sources: &'a SourceMap,
     /// Owned because a `>>` that closes two type-argument lists is split into
     /// two `>`s in the stream, where a borrowed slice could only be read.
@@ -41,6 +45,7 @@ struct Parser<'a> {
 pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
     let mut parser = Parser {
         in_condition: 0,
+        in_address: 0,
         sources,
         tokens: tokens.to_vec(),
         cursor: 0,
@@ -1534,16 +1539,47 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.bump();
+            if op == UnaryOp::AddressOf {
+                self.in_address += 1;
+                let operand = self.unary();
+                self.in_address -= 1;
+                let span = token.span.merge(operand.span());
+                // `&x as T` takes the address and casts it. The alternative —
+                // casting the pointee and taking the address of the cast —
+                // has no temporary to point at, so the cast can only ever
+                // mean this one thing.
+                return self.trailing_casts(Expr::Unary {
+                    op,
+                    operand: Box::new(operand),
+                    span,
+                });
+            }
             let operand = self.unary();
             let span = token.span.merge(operand.span());
-            return Expr::Unary {
+            let expr = Expr::Unary {
                 op,
                 operand: Box::new(operand),
                 span,
             };
+            return expr;
         }
         let head = self.primary();
         self.postfix(head)
+    }
+
+    fn trailing_casts(&mut self, mut expr: Expr) -> Expr {
+        while self.peek().kind == TokenKind::Keyword(Keyword::As) {
+            let op_span = self.peek().span;
+            self.bump();
+            let target = self.ty();
+            let span = expr.span().merge(target.span()).merge(op_span);
+            expr = Expr::Cast {
+                value: Box::new(expr),
+                target,
+                span,
+            };
+        }
+        expr
     }
 
     /// Inside a bracket, a `{` opens a value and not a block: the closing
@@ -1679,7 +1715,7 @@ impl<'a> Parser<'a> {
                         span,
                     };
                 }
-                TokenKind::Keyword(Keyword::As) => {
+                TokenKind::Keyword(Keyword::As) if self.in_address == 0 => {
                     self.bump();
                     let target = self.ty();
                     let span = expr.span().merge(target.span());
@@ -2444,6 +2480,7 @@ impl<'a> Parser<'a> {
         let last_span = tokens.first().map(|token| token.span).unwrap_or_default();
         let mut parser = Parser {
             in_condition: 0,
+            in_address: 0,
             sources,
             tokens,
             cursor: 0,
@@ -3175,6 +3212,24 @@ mod tests {
         assert!(
             matches!(**inner, Expr::Cast { .. }),
             "`as` must bind tightest"
+        );
+    }
+
+    #[test]
+    fn an_address_casts_rather_than_the_thing_addressed() {
+        let (program, diagnostics) = parse_text("fn f() { p := &x as rawptr }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let main = program.find_function("f").unwrap();
+        let Stmt::Binding {
+            value: Some(Expr::Cast { value, .. }),
+            ..
+        } = &main.body.stmts[0]
+        else {
+            panic!("the cast is the whole expression: {:?}", main.body.stmts[0]);
+        };
+        assert!(
+            matches!(**value, Expr::Unary { op: UnaryOp::AddressOf, .. }),
+            "`&x as T` casts the address: {value:?}"
         );
     }
 

@@ -3435,6 +3435,26 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
+            // `xs.data()` is the view's address: a `*T` for a `[]T`.
+            if name.name == "data" && args.is_empty() {
+                if let Ty::Slice(element) = &base {
+                    return Ty::Targeted(element.clone());
+                }
+            }
+            // `p.offset(n)` is `p + n`; the target travels with it.
+            if name.name == "offset" && args.len() == 1 {
+                match &base {
+                    Ty::Targeted(target) => {
+                        let _ = self.infer(&args[0]);
+                        return Ty::Targeted(target.clone());
+                    }
+                    Ty::Ptr => {
+                        let _ = self.infer(&args[0]);
+                        return Ty::Ptr;
+                    }
+                    _ => {}
+                }
+            }
             // A `string` is a view over bytes already: `.bytes()` says what it
             // is a view of.
             if name.name == "bytes" && args.is_empty() && matches!(&base, Ty::Str) {
