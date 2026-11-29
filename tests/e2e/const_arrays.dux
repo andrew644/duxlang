@@ -1,0 +1,27 @@
+package main
+
+import "tables/words"
+
+fn count(words: []u32) -> u64 {
+    return words.len()
+}
+
+fn main() {
+    small: [u32; 3] = [1, 2, 3]
+    println($"{small[0]} {} {}", small[1], small[2])
+    println($"len={} sum={}", words.count(), words.total())
+    println($"{words.MAGIC[0]} {} {}", words.MAGIC[1], words.first())
+    println($"scaled={} {}", words.SCALED[0], words.SCALED[2])
+    println($"count={}", count(&words.MAGIC))
+    words.WRITTEN[0] = 0xde
+    words.WRITTEN[3] = 0xad
+    println($"{words.WRITTEN[0]} {} {}", words.WRITTEN[1], words.WRITTEN[3])
+
+    blank: [i16; 4] = [0; 4]
+    blank[2] = 7
+    println($"{blank[0]} {} {}", blank[1], blank[2])
+
+    keep := small
+    keep[0] = 99
+    println($"{keep[0]} {}", small[0])
+}

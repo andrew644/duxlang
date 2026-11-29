@@ -1,0 +1,23 @@
+const MAGIC: [u32; 3] = [0x07230203, 0x00010000, 0x00000000]
+const SCALED: [f32; 3] = [0.25, 0.5, 1.0]
+global WRITTEN: [u8; 4] = [0; 4]
+
+fn first() -> u32 {
+    return MAGIC[0]
+}
+
+fn count() -> u64 {
+    return MAGIC.len()
+}
+
+fn sum(words: []u32) -> u32 {
+    total: u32 = 0
+    for w in words {
+        total += w
+    }
+    return total
+}
+
+fn total() -> u32 {
+    return sum(&MAGIC)
+}

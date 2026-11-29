@@ -32,8 +32,8 @@ use inkwell::types::{
 };
 use inkwell::values::{AsValueRef, BasicValue, FunctionValue, ValueKind};
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValueEnum, CallSiteValue, FloatValue, GlobalValue, IntValue,
-    PointerValue, StructValue,
+    ArrayValue, BasicMetadataValueEnum, BasicValueEnum, CallSiteValue, FloatValue, GlobalValue,
+    IntValue, PointerValue, StructValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
@@ -660,6 +660,7 @@ enum ConstValue {
     Bool(bool),
     Str(String),
     Struct(Vec<(&'static str, ConstValue)>),
+    Array(Vec<ConstValue>),
 }
 
 #[derive(Clone)]
@@ -684,6 +685,30 @@ impl ConstValue {
                     );
                     None
                 }
+            }
+            ConstValue::Array(values) => {
+                let Some(info) = ty.array_info() else {
+                    return Some(ConstValue::Array(values));
+                };
+                if values.len() as u64 > info.len {
+                    emitter.diagnostics.push(
+                        Diagnostic::error(
+                            code::TYPE_MISMATCH,
+                            format!(
+                                "this array literal has {} values; the annotation wants {}",
+                                values.len(),
+                                info.len
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                    return None;
+                }
+                let mut filled = Vec::new();
+                for value in values {
+                    filled.push(value.checked(info.elem, span, emitter)?);
+                }
+                Some(ConstValue::Array(filled))
             }
             other => Some(other),
         }
@@ -10203,11 +10228,10 @@ impl Emitter {
             .ty
             .as_ref()
             .and_then(|ty| self.type_of(ty))
-            .filter(|ty| ty.array_info().is_none())
         else {
             self.unsupported(
                 decl.span,
-                "a `const` whose type is not a primitive or a record yet",
+                "a `const` whose type is not a primitive, a record or an array yet",
             );
             return;
         };
@@ -10217,7 +10241,7 @@ impl Emitter {
         let Some(value) = value.checked(ty, decl.span, self) else {
             return;
         };
-        if self.struct_of(ty).is_none() {
+        if self.struct_of(ty).is_none() && ty.array_info().is_none() {
             self.consts.insert(name, Const { ty, value });
             return;
         }
@@ -10247,11 +10271,10 @@ impl Emitter {
             .ty
             .as_ref()
             .and_then(|ty| self.type_of(ty))
-            .filter(|ty| ty.array_info().is_none())
         else {
             self.unsupported(
                 decl.span,
-                "a `global` whose type is not a primitive or a record yet",
+                "a `global` whose type is not a primitive, a record or an array yet",
             );
             return;
         };
@@ -10338,6 +10361,20 @@ impl Emitter {
                 }
                 info.llvm.const_named_struct(&fields).into()
             }
+            ConstValue::Array(values) => {
+                let Some(info) = ty.array_info() else {
+                    return ty.llvm(self.context).const_zero();
+                };
+                let element = info.elem.llvm(self.context);
+                let mut filled = Vec::new();
+                for value in values {
+                    filled.push(self.const_initializer(value, info.elem));
+                }
+                while filled.len() < info.len as usize {
+                    filled.push(element.const_zero());
+                }
+                unsafe { ArrayValue::new_const_array(&element, &filled) }.as_basic_value_enum()
+            }
         }
     }
 
@@ -10370,6 +10407,24 @@ impl Emitter {
                 Some(ConstValue::Struct(values))
             }
             Expr::Paren { inner, .. } => self.const_expr(inner),
+            Expr::ArrayLiteral { elements, .. } => {
+                let mut values = Vec::new();
+                for element in elements {
+                    values.push(self.const_expr(element)?);
+                }
+                Some(ConstValue::Array(values))
+            }
+            Expr::RepeatedArray { value, len, .. } => {
+                let Some(count) = self.const_length(len) else {
+                    self.unsupported(
+                        len.span(),
+                        "a repeated array length that is not a literal or a `const`",
+                    );
+                    return None;
+                };
+                let fill = self.const_expr(value)?;
+                Some(ConstValue::Array(vec![fill; count as usize]))
+            }
             Expr::Ident { name, .. } => self.consts.get(name).map(|found| found.value.clone()),
             Expr::Unary {
                 op: UnaryOp::Neg,
@@ -10539,10 +10594,13 @@ impl Emitter {
                 DuxType::Bool,
             ),
             ConstValue::Str(text) => self.string_literal(text, dux_ast::StrKind::Utf8, span),
-            ConstValue::Struct(_) => {
+            ConstValue::Struct(_) | ConstValue::Array(_) => {
                 self.diagnostics.push(
-                    Diagnostic::error(code::CODEGEN_FAILED, "a record constant lost its storage")
-                        .with_span(span),
+                    Diagnostic::error(
+                        code::CODEGEN_FAILED,
+                        "a record or array constant lost its storage",
+                    )
+                    .with_span(span),
                 );
                 Typed::error()
             }

@@ -1256,6 +1256,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `shapes.LIMIT`: a `const` or `global` that lives in another module. A
+    /// name that means a local, or a field of a value, is not this.
+    fn global_of(&self, base: &Expr, name: &str) -> Option<Ty> {
+        let holder = match base {
+            Expr::Ident { name, .. } => name,
+            _ => return None,
+        };
+        if self.lookup(holder).is_some() {
+            return None;
+        }
+        [
+            format!("{}{holder}.{name}", self.home),
+            format!("{holder}.{name}"),
+        ]
+        .into_iter()
+        .find_map(|key| self.globals.get(&key))
+        .map(|found| found.ty.clone())
+    }
+
     fn lookup(&self, name: &str) -> Option<&Context> {
         self.scopes
             .iter()
@@ -2787,6 +2806,9 @@ impl<'a> Checker<'a> {
             }
             Expr::Call { callee, args, span } => self.call(callee, args, *span, expected),
             Expr::Field { base, name, .. } => {
+                if let Some(shared) = self.global_of(base, &name.name) {
+                    return shared;
+                }
                 let base = self.infer(base);
                 self.field_type(&base, &name.name, name.span)
             }

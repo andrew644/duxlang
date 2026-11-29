@@ -1,0 +1,8 @@
+//@expect-error E0201
+package main
+
+const TRI: [u32; 3] = [1, 2, 3, 4]
+
+fn main() {
+    println($"{TRI[0]}")
+}
