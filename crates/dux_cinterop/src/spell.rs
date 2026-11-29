@@ -328,16 +328,30 @@ fn spell_typedef(ctx: &Ctx, definition: &CTypedef) -> Option<String> {
         return None;
     }
     // A typedef gets a line when the name is writable and what it names can
-    // cross: primitives, and records the table emitted (a forward declaration
-    // included, which is all `FILE` ever needs to be). An alias whose name
-    // clang guards with `__` stays transparent, so nothing dangles.
+    // cross: primitives, records the table emitted (a forward declaration
+    // included, which is all `FILE` ever needs to be), and function pointers
+    // — the shape every `PFN_*` hides behind a pointer-to-function. An alias
+    // whose name clang guards with `__` stays transparent, so nothing dangles.
     let underlying = resolve(&definition.underlying);
-    if is_primitive(underlying) || ctx.has_record(underlying) {
-        let spelled = spelling(ctx, &definition.underlying)?;
+    let callable = fn_typedef(underlying);
+    if is_primitive(underlying) || ctx.has_record(underlying) || callable.is_some() {
+        let spelled = spelling(ctx, callable.unwrap_or(underlying))?;
         Some(format!("type {} = {spelled}", safe(&definition.name)))
     } else {
         None
     }
+}
+
+/// C spells a function-pointer typedef as a pointer to a function; Dux names
+/// the same word by the function itself. Peeling the pointer is what lets a
+/// `PFN_vk*` arrive as a callable `fn` type. A variadic signature has no Dux
+/// spelling, so it is no function shape at all.
+fn fn_typedef(underlying: &CType) -> Option<&CType> {
+    let pointed = match resolve(underlying) {
+        CType::Pointer(target) => resolve(target),
+        other => other,
+    };
+    matches!(pointed, CType::FuncPtr { variadic: false, .. }).then_some(pointed)
 }
 
 /// Walk typedef aliases to the thing they finally mean.
@@ -434,11 +448,16 @@ fn field_crosses(
     trail: &mut Vec<String>,
 ) -> bool {
     match ty {
-        // A pointer needs no shape from what it points at, unless what it
-        // points at is a function: no Dux type names one yet, so no field
-        // may hold one.
-        CType::FuncPtr { .. } => false,
-        CType::Pointer(target) => !matches!(resolve(target), CType::FuncPtr { .. }),
+        // A pointer needs no shape from what it points at. A function pointer
+        // crosses when its signature can be spelled: a Dux `fn` type names
+        // one, and that is the whole of what a field or a parameter needs.
+        CType::FuncPtr { .. } => spelling(ctx, ty).is_some(),
+        CType::Pointer(target) => {
+            if matches!(resolve(target), CType::FuncPtr { .. }) {
+                return spelling(ctx, target).is_some();
+            }
+            true
+        }
         CType::Array(element, _) => {
             field_crosses(ctx, element, bodies, underlying, decided, trail)
         }
@@ -749,7 +768,7 @@ impl Ctx {
             if let CDecl::Typedef(definition) = decl {
                 if is_plain_name(&definition.name) && !is_exact_width(&definition.name) && {
                     let base = resolve(&definition.underlying);
-                    is_primitive(base) || ctx.has_record(base)
+                    is_primitive(base) || ctx.has_record(base) || fn_typedef(base).is_some()
                 } {
                     ctx.typedefs.insert(definition.name.clone());
                 }
@@ -825,7 +844,11 @@ fn spelling(ctx: &Ctx, ty: &CType) -> Option<String> {
                 return Some("rawptr".to_string());
             }
             if matches!(resolve(target), CType::FuncPtr { .. }) {
-                return None;
+                // A pointer to a function pointer is an address that holds
+                // an address — the slot a loaded table writes into. The fn
+                // on the other side of it is a question of how the program
+                // uses the slot, not of what the slot is.
+                return Some("rawptr".to_string());
             }
             // A pointer to something with no Dux body (an opaque struct, a
             // clang-internal record) is still a pointer: it crosses as a

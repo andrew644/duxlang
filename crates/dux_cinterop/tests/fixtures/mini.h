@@ -35,6 +35,16 @@ struct cover {
 static inline unsigned pixel_red(union pixel p) { return p.rgba[0]; }
 static inline void pixel_paint(union pixel *p, unsigned int v) { p->rgba[0] = v; }
 
+typedef int (*dux_cb)(int);
+
+typedef struct dux_messenger {
+    dux_cb announce;
+    int volume;
+} dux_messenger;
+
+static inline int dux_call_it(dux_cb f, int x) { return f(x) + 1; }
+static inline int dux_shout(dux_messenger m, int x) { return m.announce(x) * m.volume; }
+
 struct hidden;
 typedef struct hidden hidden_t;
 

@@ -8730,8 +8730,13 @@ impl Emitter {
             return Some(value);
         }
         // Every pointer is the same word; a target is something the program
-        // says *about* the address, not a different address.
-        if from.is_pointer_like() && to.is_address_word() {
+        // says *about* the address, not a different address. A `fn` value is
+        // the same word too: C's function pointer and Dux's are one address,
+        // which is what lets a loaded table hand out addresses and take back
+        // functions.
+        if (from.is_pointer_like() || matches!(from, DuxType::Fn(_)))
+            && (to.is_address_word() || matches!(to, DuxType::Fn(_)))
+        {
             return Some(Typed {
                 core: value.core,
                 ty: to,

@@ -1,0 +1,30 @@
+package main
+
+// xudlib's probes for its prerequisite L-3, in the shapes the engine needs:
+// a Dux function installed as a C callback (the debug messenger), a record
+// holding one (the create info), and a function address returned by C and
+// called here (the loaded entry-point table).
+
+#[c_include("cback.h")]
+mod cb;
+
+#[no_context]
+fn add_one(x: c_int) -> c_int {
+    return x + 1
+}
+
+fn main() {
+    through := cb.cb_call_it(&add_one, 41)
+    println($"through={}", through)
+
+    m := cb.cb_messenger { announce: &add_one, volume: 3 }
+    println($"shout={}", cb.cb_shout(m, 4))
+
+    bits := &add_one as rawptr
+    back := bits as cb.cb_int
+    println($"roundtrip={}", back(1))
+
+    cb.cb_remember(&add_one)
+    recalled := cb.cb_recalled()
+    println($"recalled={}", recalled(9))
+}

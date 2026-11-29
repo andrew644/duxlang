@@ -308,6 +308,23 @@ fn an_anonymous_member_of_a_union_keeps_the_layout_and_loses_its_name() {
 }
 
 #[test]
+fn a_function_pointer_typedef_arrives_as_a_fn_type() {
+    let text = spell("mini", &mini());
+    assert!(
+        text.contains("type dux_cb = fn(c_int) -> c_int"),
+        "a `PFN_*` of the header arrives as a Dux `fn` type:\n{text}"
+    );
+    assert!(
+        text.contains("fn dux_call_it(f: dux_cb, x: c_int) -> c_int"),
+        "a signature taking the typedef crosses on the typedef's name:\n{text}"
+    );
+    assert!(
+        text.contains("announce: dux_cb,"),
+        "a record may hold a callback, as the debug messenger does:\n{text}"
+    );
+}
+
+#[test]
 fn a_real_header_walks() {
     let decls = dux_cinterop::import(&CImport {
         header: "time.h".to_string(),
