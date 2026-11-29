@@ -2958,8 +2958,12 @@ impl<'a> Checker<'a> {
                 fields,
                 span,
             } => {
-                if !self.structs.contains_key(name.as_str()) {
-                    if let Some(record) = self.generic_structs.get(name.as_str()).cloned() {
+                let name = self.at_home(name, |named| {
+                    self.structs.contains_key(named) || self.generic_structs.contains_key(named)
+                });
+                let name = name.as_str();
+                if !self.structs.contains_key(name) {
+                    if let Some(record) = self.generic_structs.get(name).cloned() {
                         return self
                             .generic_record_value(name, &record, args, fields, *span, expected);
                     }
@@ -2990,8 +2994,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let _ = span;
-                match self.structs.contains_key(name.as_str()) {
-                    true => Ty::Struct(name.clone()),
+                match self.structs.contains_key(name) {
+                    true => Ty::Struct(name.to_string()),
                     false => Ty::Opaque,
                 }
             }

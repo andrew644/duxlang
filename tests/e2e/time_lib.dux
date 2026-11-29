@@ -1,0 +1,11 @@
+package main
+
+import "std/time"
+
+fn main() {
+    before := time.monotonic_ns()
+    time.sleep_ms(5)
+    after := time.monotonic_ns()
+    println($"{} {}", after > before, after - before >= 4000000)
+    println($"{}", time.wall_ms() > 1700000000000)
+}

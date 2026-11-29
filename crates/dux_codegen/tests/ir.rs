@@ -1983,3 +1983,16 @@ fn a_private_name_still_answers_its_own_module() {
         "the opening reaches the helper it hides:\n{ir}"
     );
 }
+
+#[test]
+fn main_hands_its_context_down_to_an_allocating_module_function() {
+    let ir = build(
+        "package main\nmod bld {\n    pub fn build(n: usize) -> []u8 {\n        return make(u8, n)\n    }\n}\nfn main() {\n    p := bld.build(4)\n    println($\"{}\", p.len())\n}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("@bld.build(i64 %0, ptr %1)"),
+        "the module's allocating function is emitted, context and all:\n{ir}"
+    );
+}

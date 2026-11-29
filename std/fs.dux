@@ -1,0 +1,117 @@
+// `std/fs`. The few things a program asks of the directory tree: is it
+// there, read it, write it, and say where I am. Everything here is the C
+// boundary — the file is the feature, and the C library already speaks it.
+//
+// A `read` hands back a view of memory the context allocated; the caller's
+// `del` reclaims it, like every other string the language builds. Text is
+// what travels: bytes past an embedded zero are the file's own business,
+// and a program that wants them reads through the boundary itself.
+
+pub extern "C" {
+    fn fopen(path: *c_char, mode: *c_char) -> rawptr
+    fn fclose(stream: rawptr) -> i32
+    fn fseek(stream: rawptr, offset: c_long, whence: i32) -> i32
+    fn ftell(stream: rawptr) -> c_long
+    fn fread(dest: *u8, size: usize, count: usize, stream: rawptr) -> usize
+    fn fwrite(text: *c_char, size: usize, count: usize, stream: rawptr) -> usize
+    fn access(path: *c_char, mode: i32) -> i32
+    fn getcwd(where_: *c_char, size: usize) -> *c_char
+    fn readlink(path: *c_char, where_: *c_char, size: usize) -> c_long
+}
+
+const F_OK: i32 = 0
+const SEEK_END: i32 = 2
+const SLASH: u8 = 47
+
+// A name answers `true` when the directory holds it right now.
+pub fn exists(path: string) -> bool {
+    return access(path, F_OK) == 0
+}
+
+// The whole file as one string, or `None` when it cannot be read.
+pub fn read(path: string) -> Option<string> {
+    stream := fopen(path, "rb")
+    if stream == 0 as rawptr {
+        return None
+    }
+    if fseek(stream, 0, SEEK_END) != 0 {
+        fclose(stream)
+        return None
+    }
+    size := ftell(stream)
+    if fseek(stream, 0, 0) != 0 {
+        fclose(stream)
+        return None
+    }
+    room := make(u8, size as usize + 1)
+    if room.data() == 0 as rawptr {
+        fclose(stream)
+        return None
+    }
+    seen := fread(room.data() as *u8, 1, size as usize, stream)
+    room[seen] = 0
+    fclose(stream)
+    return Some(room as string)
+}
+
+// Text out to a file, replacing whatever was there. `true` says every byte
+// arrived.
+pub fn write(path: string, text: string) -> bool {
+    stream := fopen(path, "wb")
+    if stream == 0 as rawptr {
+        return false
+    }
+    seen := fwrite(text, 1, text.len(), stream)
+    fclose(stream)
+    return seen == text.len()
+}
+
+// Two names, one path. A slash between them is added only when neither
+// side already carries one.
+pub fn join(one: string, two: string) -> string {
+    if one.len() == 0 {
+        return two
+    }
+    if two.len() == 0 {
+        return one
+    }
+    if one[one.len() - 1] == SLASH || two[0] == SLASH {
+        return one + two
+    }
+    return one + "/" + two
+}
+
+// The directory the program is working in, as C says it.
+pub fn cwd() -> string {
+    room := make(u8, 4096)
+    if room.data() == 0 as rawptr {
+        return ""
+    }
+    if getcwd(room.data() as *c_char, 4096) == 0 as *c_char {
+        return ""
+    }
+    return room.data() as string
+}
+
+// The directory the running program lives in, read off the machine. This
+// is the Linux `/proc`; the promise is only as wide as the kernel's.
+pub fn exe_dir() -> string {
+    room := make(u8, 4096)
+    if room.data() == 0 as rawptr {
+        return ""
+    }
+    seen := readlink("/proc/self/exe", room.data() as *c_char, 4095)
+    if seen <= 0 {
+        return ""
+    }
+    room[seen as usize] = 0
+    path := room as string
+    at := path.len()
+    while at > 0 {
+        if path[at - 1] == SLASH {
+            return path[0..at - 1]
+        }
+        at -= 1
+    }
+    return ""
+}

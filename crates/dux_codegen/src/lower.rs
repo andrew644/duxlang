@@ -2874,7 +2874,10 @@ impl Emitter {
 
         self.running_function = Some(fn_value);
         self.context_slot = None;
-        if self.allocating.contains(key) {
+        if self.allocating.contains(key) || self.is_main {
+            // `main` owns the root context whether its own body allocates
+            // or not: an allocating function anywhere in the program needs
+            // a caller at the top that has one to hand down.
             let argument = if self.is_main || !hidden_context {
                 None
             } else {
