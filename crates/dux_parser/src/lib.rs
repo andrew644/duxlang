@@ -1670,7 +1670,8 @@ impl<'a> Parser<'a> {
                         self.at_struct_literal(),
                     ) {
                         let spelled = format!("{qualifier}.{}", name.name);
-                        return self.struct_literal(spelled, expr.span().merge(name.span));
+                        expr = self.struct_literal(spelled, expr.span().merge(name.span));
+                        continue;
                     }
                     expr = Expr::Field {
                         base: Box::new(expr),

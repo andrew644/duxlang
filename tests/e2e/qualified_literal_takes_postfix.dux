@@ -1,0 +1,14 @@
+package main
+
+import "gfx/shapes"
+
+fn main() {
+    println(
+        $"w={} doubled={} h={}",
+        shapes.Size { w: 6, h: 7 }.w,
+        shapes.Size { w: 6, h: 7 }.doubled(),
+        shapes.Size { w: 8, h: 1 }.h,
+    )
+    row: [i32; 2] = [shapes.Size { w: 3, h: 4 }.w, shapes.Size { w: 5, h: 2 }.doubled()]
+    println($"{row[0]} {}", row[1])
+}
