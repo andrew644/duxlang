@@ -196,7 +196,34 @@ impl<'a> Parser<'a> {
     /// One declaration. `None` says what follows is not one, which is for the
     /// caller to say: a file and a module body want different words.
     fn declaration(&mut self, attributes: Vec<Attribute>) -> Option<Decl> {
-        Some(match self.peek().kind {
+        // `pub` is a promise about who may say the name, and it stands in
+        // front of everything that has one.
+        let mut public = false;
+        if self.peek().kind == TokenKind::Keyword(Keyword::Pub) {
+            let declares = matches!(
+                self.tokens.get(self.cursor + 1).map(|token| token.kind),
+                Some(TokenKind::Keyword(
+                    Keyword::Fn
+                        | Keyword::Struct
+                        | Keyword::Enum
+                        | Keyword::Const
+                        | Keyword::Global
+                        | Keyword::Type
+                        | Keyword::Impl
+                        | Keyword::Mod
+                        | Keyword::Extern
+                ))
+            );
+            if declares {
+                self.bump();
+                public = true;
+            } else {
+                let token = self.peek().clone();
+                self.error(&token, "`pub` belongs in front of a declaration");
+                return None;
+            }
+        }
+        let mut decl = match self.peek().kind {
             TokenKind::Keyword(Keyword::Fn) => Decl::Fn(self.function(attributes)),
             TokenKind::Keyword(Keyword::Struct) => Decl::Struct(self.struct_decl(attributes)),
             TokenKind::Keyword(Keyword::Enum) => Decl::Enum(self.enum_decl(attributes)),
@@ -216,7 +243,22 @@ impl<'a> Parser<'a> {
                 return None;
             }
             _ => return None,
-        })
+        };
+        if public {
+            match &mut decl {
+                Decl::Fn(function) => function.public = true,
+                Decl::Struct(record) => record.public = true,
+                Decl::Enum(enumeration) => enumeration.public = true,
+                Decl::Const(definition) => definition.public = true,
+                Decl::Global(variable) => variable.public = true,
+                Decl::TypeAlias(alias) => alias.public = true,
+                Decl::Impl(impl_block) => impl_block.public = true,
+                Decl::Module(module) => module.public = true,
+                Decl::Extern(block) => block.public = true,
+                Decl::Error { .. } => {}
+            }
+        }
+        Some(decl)
     }
 
     fn recover_to_top_level(&mut self) {
@@ -231,7 +273,8 @@ impl<'a> Parser<'a> {
                 | TokenKind::Keyword(Keyword::Enum)
                 | TokenKind::Keyword(Keyword::Const)
                 | TokenKind::Keyword(Keyword::Global)
-                | TokenKind::Keyword(Keyword::Impl) => return,
+                | TokenKind::Keyword(Keyword::Impl)
+                | TokenKind::Keyword(Keyword::Pub) => return,
                 _ => self.bump(),
             }
         }
@@ -274,6 +317,7 @@ impl<'a> Parser<'a> {
         let span = start.merge(body.span);
         FnDecl {
             attributes,
+            public: false,
             name,
             type_params,
             params,
@@ -427,6 +471,7 @@ impl<'a> Parser<'a> {
         let (fields, end) = self.field_list();
         StructDecl {
             attributes,
+            public: false,
             name,
             type_params,
             fields,
@@ -506,6 +551,7 @@ impl<'a> Parser<'a> {
         let end = self.expect_punct(Punct::RBrace, "expected `}` to close the enum");
         EnumDecl {
             attributes,
+            public: false,
             name,
             type_params,
             variants,
@@ -524,6 +570,7 @@ impl<'a> Parser<'a> {
             .unwrap_or(start);
         ConstDecl {
             attributes,
+            public: false,
             name,
             ty,
             value: value.unwrap_or(Expr::Error { span }),
@@ -542,6 +589,7 @@ impl<'a> Parser<'a> {
             .unwrap_or(start);
         GlobalDecl {
             attributes,
+            public: false,
             name,
             ty,
             value,
@@ -585,6 +633,7 @@ impl<'a> Parser<'a> {
         let aliased = self.ty();
         let span = start.merge(aliased.span());
         TypeAliasDecl {
+            public: false,
             name,
             type_params,
             aliased,
@@ -624,6 +673,7 @@ impl<'a> Parser<'a> {
         }
         let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
         ImplDecl {
+            public: false,
             type_name,
             type_params,
             methods,
@@ -665,6 +715,7 @@ impl<'a> Parser<'a> {
         };
         ModuleDecl {
             attributes,
+            public: false,
             name,
             decls,
             span: start.merge(end),
@@ -709,6 +760,7 @@ impl<'a> Parser<'a> {
         ExternBlock {
             abi,
             attributes,
+            public: false,
             functions,
             span: start.merge(end),
         }
@@ -1863,42 +1915,47 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 }
             }
-            TokenKind::Punct(Punct::LBracket) => self.within_brackets(|parser| {
-                if parser.at_punct(Punct::RBracket) {
-                    let end = parser.peek().span;
-                    parser.bump();
-                    return Expr::ArrayLiteral {
-                        elements: Vec::new(),
-                        span: token.span.merge(end),
-                    };
-                }
-                let first = parser.expr();
-                if parser.at_punct(Punct::Semicolon) {
-                    parser.bump();
-                    let len = parser.expr();
+            TokenKind::Punct(Punct::LBracket) => {
+                self.bump();
+                self.within_brackets(|parser| {
+                    if parser.at_punct(Punct::RBracket) {
+                        let end = parser.peek().span;
+                        parser.bump();
+                        return Expr::ArrayLiteral {
+                            elements: Vec::new(),
+                            span: token.span.merge(end),
+                        };
+                    }
+                    let first = parser.expr();
+                    if parser.at_punct(Punct::Semicolon) {
+                        parser.bump();
+                        let len = parser.expr();
+                        let end = parser.expect_punct(
+                            Punct::RBracket,
+                            "expected `]` to close the array value",
+                        );
+                        return Expr::RepeatedArray {
+                            value: Box::new(first),
+                            len: Box::new(len),
+                            span: token.span.merge(end),
+                        };
+                    }
+                    let mut elements = vec![first];
+                    while parser.at_punct(Punct::Comma) {
+                        parser.bump();
+                        if parser.at_punct(Punct::RBracket) {
+                            break;
+                        }
+                        elements.push(parser.expr());
+                    }
                     let end = parser
                         .expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                    return Expr::RepeatedArray {
-                        value: Box::new(first),
-                        len: Box::new(len),
+                    Expr::ArrayLiteral {
+                        elements,
                         span: token.span.merge(end),
-                    };
-                }
-                let mut elements = vec![first];
-                while parser.at_punct(Punct::Comma) {
-                    parser.bump();
-                    if parser.at_punct(Punct::RBracket) {
-                        break;
                     }
-                    elements.push(parser.expr());
-                }
-                let end =
-                    parser.expect_punct(Punct::RBracket, "expected `]` to close the array value");
-                Expr::ArrayLiteral {
-                    elements,
-                    span: token.span.merge(end),
-                }
-            }),
+                })
+            }
             TokenKind::Keyword(Keyword::Match) => self.match_expression(),
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
