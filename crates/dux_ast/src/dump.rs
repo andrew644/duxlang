@@ -46,6 +46,14 @@ fn dump_attributes(attributes: &[Attribute]) -> String {
         + if attributes.is_empty() { "" } else { " " }
 }
 
+fn dump_public(public: bool) -> &'static str {
+    if public {
+        "pub "
+    } else {
+        ""
+    }
+}
+
 fn dump_decl(decl: &Decl, level: usize) -> String {
     let pad = indent(level);
     match decl {
@@ -53,8 +61,9 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Struct(decl) => {
             let params = dump_type_params(&decl.type_params);
             let mut out = format!(
-                "{pad}{}struct {}{params} {{\n",
+                "{pad}{}{}struct {}{params} {{\n",
                 dump_attributes(&decl.attributes),
+                dump_public(decl.public),
                 decl.name.name
             );
             for field in &decl.fields {
@@ -71,8 +80,9 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Enum(decl) => {
             let params = dump_type_params(&decl.type_params);
             let mut out = format!(
-                "{pad}{}enum {}{params} {{\n",
+                "{pad}{}{}enum {}{params} {{\n",
                 dump_attributes(&decl.attributes),
+                dump_public(decl.public),
                 decl.name.name
             );
             for variant in &decl.variants {
@@ -101,8 +111,9 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out
         }
         Decl::Const(decl) => format!(
-            "{pad}{}const {}{} = {}\n",
+            "{pad}{}{}const {}{} = {}\n",
             dump_attributes(&decl.attributes),
+            dump_public(decl.public),
             decl.name.name,
             decl.ty
                 .as_ref()
@@ -111,8 +122,9 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             dump_expr(&decl.value)
         ),
         Decl::Global(decl) => format!(
-            "{pad}{}global {}{}{}\n",
+            "{pad}{}{}global {}{}{}\n",
             dump_attributes(&decl.attributes),
+            dump_public(decl.public),
             decl.name.name,
             decl.ty
                 .as_ref()
@@ -124,14 +136,16 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 .unwrap_or_default()
         ),
         Decl::TypeAlias(decl) => format!(
-            "{pad}type {}{} = {}\n",
+            "{pad}{}type {}{} = {}\n",
+            dump_public(decl.public),
             decl.name.name,
             dump_type_params(&decl.type_params),
             dump_type(&decl.aliased)
         ),
         Decl::Impl(decl) => {
             let mut out = format!(
-                "{pad}impl {}{} {{\n",
+                "{pad}{}impl {}{} {{\n",
+                dump_public(decl.public),
                 decl.type_name.name,
                 dump_type_params(&decl.type_params)
             );
@@ -142,7 +156,11 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out
         }
         Decl::Module(decl) => {
-            let head = dump_attributes(&decl.attributes);
+            let head = format!(
+                "{}{}",
+                dump_attributes(&decl.attributes),
+                dump_public(decl.public)
+            );
             if decl.decls.is_empty() {
                 return format!("{pad}{head}mod {};\n", decl.name.name);
             }
@@ -154,7 +172,11 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out
         }
         Decl::Extern(block) => {
-            let mut out = format!("{pad}extern \"{}\" {{\n", block.abi);
+            let mut out = format!(
+                "{pad}{}extern \"{}\" {{\n",
+                dump_public(block.public),
+                block.abi
+            );
             for function in &block.functions {
                 let params = function
                     .params
@@ -198,8 +220,9 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{pad}{}fn {}{}({}){} {{\n{}{pad}}}\n",
+        "{pad}{}{}fn {}{}({}){} {{\n{}{pad}}}\n",
         dump_attributes(&function.attributes),
+        dump_public(function.public),
         function.name.name,
         dump_type_params(&function.type_params),
         params,

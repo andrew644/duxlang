@@ -9,13 +9,13 @@
 // arena cannot serve fall through to it, and so does any memory that was not
 // the arena's to keep.
 
-struct Context {
+pub struct Context {
     alloc: fn(rawptr, usize, usize, rawptr) -> rawptr,
     free: fn(rawptr, rawptr),
     label: rawptr,
 }
 
-struct Arena {
+pub struct Arena {
     context: Context,
     base: usize,
     cursor: usize,
@@ -26,7 +26,7 @@ struct Arena {
 // The arena's allocator: advance the cursor, or let the context that was
 // current when the arena was made serve the block instead.
 #[no_context]
-fn bump(ctx: rawptr, size: usize, align: usize, location: rawptr) -> rawptr {
+pub fn bump(ctx: rawptr, size: usize, align: usize, location: rawptr) -> rawptr {
     arena := ctx as *Arena
     at := arena.cursor
     pad := at % align
@@ -47,7 +47,7 @@ fn bump(ctx: rawptr, size: usize, align: usize, location: rawptr) -> rawptr {
 // do until `destroy`. Anything else belongs to the context behind the arena,
 // and goes back there.
 #[no_context]
-fn release(ctx: rawptr, memory: rawptr) {
+pub fn release(ctx: rawptr, memory: rawptr) {
     arena := ctx as *Arena
     at := memory as usize
     if at >= arena.base && at < arena.end {

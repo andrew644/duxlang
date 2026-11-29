@@ -193,16 +193,16 @@ fn spell_with(
     }
     for (name, text) in types {
         crossed.push(name);
-        out.push_str(&text);
+        out.push_str(&publish(&text));
         out.push('\n');
     }
     for (name, text) in globals {
         crossed.push(name);
-        out.push_str(&text);
+        out.push_str(&publish(&text));
         out.push('\n');
     }
     if !externals.is_empty() {
-        out.push_str("extern \"C\" {\n");
+        out.push_str("pub extern \"C\" {\n");
         for function in externals {
             let Some(text) = spell_function(&ctx, function) else {
                 missed.push(crate::Skipped {
@@ -247,10 +247,20 @@ fn spell_with(
     }
     for (name, text) in constants {
         crossed.push(name);
-        out.push_str(&text);
+        out.push_str(&publish(&text));
         out.push('\n');
     }
     out
+}
+
+/// A boundary module is an opening, not a hiding place: everything that
+/// crosses from C is said in public, and only the first line takes the
+/// marker — a spelled struct often walks into its own `impl`.
+fn publish(text: &str) -> String {
+    match text.split_once('\n') {
+        Some((head, rest)) => format!("pub {head}\n{rest}"),
+        None => format!("pub {text}"),
+    }
 }
 
 /// A global crosses when Dux can name its type and hold its storage: the

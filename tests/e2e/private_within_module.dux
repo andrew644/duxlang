@@ -1,0 +1,17 @@
+package main
+
+mod vault {
+    const MASK: i32 = 0xF
+
+    fn seed() -> i32 {
+        return 40
+    }
+
+    pub fn shown() -> i32 {
+        return seed() + MASK
+    }
+}
+
+pub fn main() {
+    println($"{}", vault.shown())
+}

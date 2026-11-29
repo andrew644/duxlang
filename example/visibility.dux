@@ -1,0 +1,28 @@
+package main
+
+// Visibility: a module keeps its helpers to itself and opens only what it
+// means to export. What is not written `pub` cannot be said from outside;
+// this is the door a game engine is built on — what is not `pub` in the
+// engine is not reachable by a game.
+
+mod ledger {
+    // Private to the ledger: nobody outside can say these names, and the
+    // ledger is free to change them.
+    const OPENED: i32 = 1
+
+    global taken: i32 = 0
+
+    fn stamp() -> i32 {
+        taken += 1
+        return taken + OPENED
+    }
+
+    // The opening: the only name the rest of the program may say.
+    pub fn entries() -> i32 {
+        return stamp()
+    }
+}
+
+pub fn main() {
+    println($"{} then {}", ledger.entries(), ledger.entries())
+}

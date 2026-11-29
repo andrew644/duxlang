@@ -292,7 +292,7 @@ fn a_string_crosses_the_boundary_as_its_bytes() {
 #[test]
 fn an_extern_inside_a_module_is_called_by_module_and_links_by_symbol() {
     let ir = build(
-        "package main\nmod c {\n    extern \"C\" {\n        fn strlen(s: *c_char) -> usize\n    }\n}\nfn main() {\n    text := \"dux\"\n    n := c.strlen(text)\n    println($\"{}\", n)\n}",
+        "package main\nmod c {\n    pub extern \"C\" {\n        fn strlen(s: *c_char) -> usize\n    }\n}\nfn main() {\n    text := \"dux\"\n    n := c.strlen(text)\n    println($\"{}\", n)\n}",
     )
     .expect("builds")
     .ir_text();
@@ -309,7 +309,7 @@ fn an_extern_inside_a_module_is_called_by_module_and_links_by_symbol() {
 #[test]
 fn an_alias_in_a_module_signature_reads_as_the_type_it_names() {
     let ir = build(
-        "package main\nmod c {\n    type byte = c_uchar\n    extern \"C\" {\n        fn give() -> Option<*byte>\n    }\n}\nfn main() {\n    p := c.give()\n    match p {\n        Some(q) => {\n            n := *q\n            println($\"{}\", n)\n        }\n    }\n}",
+        "package main\nmod c {\n    pub type byte = c_uchar\n    pub extern \"C\" {\n        fn give() -> Option<*byte>\n    }\n}\nfn main() {\n    p := c.give()\n    match p {\n        Some(q) => {\n            n := *q\n            println($\"{}\", n)\n        }\n    }\n}",
     )
     .expect("builds")
     .ir_text();
@@ -1953,5 +1953,33 @@ fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
     assert!(
         forward.contains("and i8 "),
         "a count that reaches the width steps by its low bits:\n{forward}"
+    );
+}
+
+#[test]
+fn a_name_a_module_keeps_is_refused_from_outside() {
+    let failure = build(
+        "package main\nmod vault {\n    fn secret() -> i32 {\n        return 42\n    }\n}\nfn main() {\n    println($\"{}\", vault.secret())\n}",
+    )
+    .expect_err("a name kept private is not sayable from outside");
+    assert!(
+        failure
+            .iter()
+            .any(|diagnostic| diagnostic.code == dux_diag::code::PRIVATE
+                && diagnostic.message.contains("`vault.secret`")),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_private_name_still_answers_its_own_module() {
+    let ir = build(
+        "package main\nmod vault {\n    fn secret() -> i32 {\n        return 42\n    }\n    pub fn shown() -> i32 {\n        return secret()\n    }\n}\nfn main() {\n    println($\"{}\", vault.shown())\n}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("@vault.shown()"),
+        "the opening reaches the helper it hides:\n{ir}"
     );
 }

@@ -5,13 +5,13 @@
 // the bytes to the terminator, which is all the length Dux undertakes to
 // know about memory it does not own (DESIGN 5.2).
 
-fn to_string(text: Option<*c_char>) -> Option<string> {
+pub fn to_string(text: Option<*c_char>) -> Option<string> {
     match text {
         Some(address) => return Some(address as string),
         None => return None,
     }
 }
 
-fn to_string_lossy(text: Option<*c_char>) -> string {
+pub fn to_string_lossy(text: Option<*c_char>) -> string {
     return to_string(text).unwrap_or("")
 }

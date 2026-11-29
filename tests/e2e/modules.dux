@@ -2,7 +2,7 @@ package main
 
 import "gfx/shapes"
 
-fn main() {
+pub fn main() {
     s := shapes.Size { w: 6, h: 7 }
     println(
         $"area={} doubled={} pick={} limit={}",

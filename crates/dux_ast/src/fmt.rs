@@ -111,14 +111,24 @@ fn type_arguments(args: &[Type]) -> String {
 }
 
 impl Printer {
+    /// `pub `, when the declaration promised to be reachable from outside.
+    fn public(&self, public: bool) -> String {
+        if public {
+            "pub ".to_string()
+        } else {
+            String::new()
+        }
+    }
+
     fn decl(&self, decl: &Decl, level: usize) -> String {
         let p = pad(level);
         match decl {
             Decl::Fn(function) => self.function(function, level, false),
             Decl::Struct(decl) => {
                 let head = format!(
-                    "{}struct {}{}",
+                    "{}{}struct {}{}",
                     self.attributes_inline(&decl.attributes),
+                    self.public(decl.public),
                     decl.name.name,
                     self.type_params(&decl.type_params)
                 );
@@ -141,8 +151,9 @@ impl Printer {
             }
             Decl::Enum(decl) => {
                 let head = format!(
-                    "{}enum {}{}",
+                    "{}{}enum {}{}",
                     self.attributes_inline(&decl.attributes),
+                    self.public(decl.public),
                     decl.name.name,
                     self.type_params(&decl.type_params)
                 );
@@ -178,15 +189,17 @@ impl Printer {
                 format!("{head} {{\n{body}{p}}}")
             }
             Decl::Const(decl) => format!(
-                "{}const {}{} = {}",
+                "{}{}const {}{} = {}",
                 self.attributes_inline(&decl.attributes),
+                self.public(decl.public),
                 decl.name.name,
                 self.ty_annotation(decl.ty.as_ref()),
                 self.expr(&decl.value, level)
             ),
             Decl::Global(decl) => format!(
-                "{}global {}{}{}",
+                "{}{}global {}{}{}",
                 self.attributes_inline(&decl.attributes),
+                self.public(decl.public),
                 decl.name.name,
                 self.ty_annotation(decl.ty.as_ref()),
                 decl.value
@@ -195,15 +208,17 @@ impl Printer {
                     .unwrap_or_default()
             ),
             Decl::TypeAlias(decl) => format!(
-                "type {}{} = {}",
+                "{}type {}{} = {}",
+                self.public(decl.public),
                 decl.name.name,
                 self.type_params(&decl.type_params),
                 self.ty(&decl.aliased)
             ),
             Decl::Impl(decl) => {
                 let params = self.type_params(&decl.type_params);
+                let public = self.public(decl.public);
                 if decl.methods.is_empty() {
-                    return format!("impl {}{params} {{ }}", decl.type_name.name);
+                    return format!("{public}impl {}{params} {{ }}", decl.type_name.name);
                 }
                 let body = decl
                     .methods
@@ -211,12 +226,16 @@ impl Printer {
                     .map(|method| self.function(method, level + 1, false))
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                format!("impl {}{params} {{\n{body}\n{p}}}", decl.type_name.name)
+                format!(
+                    "{public}impl {}{params} {{\n{body}\n{p}}}",
+                    decl.type_name.name
+                )
             }
             Decl::Module(decl) => {
                 let attributes = self.attributes_inline(&decl.attributes);
+                let public = self.public(decl.public);
                 if decl.decls.is_empty() {
-                    return format!("{attributes}mod {};", decl.name.name);
+                    return format!("{attributes}{public}mod {};", decl.name.name);
                 }
                 let body = decl
                     .decls
@@ -228,12 +247,16 @@ impl Printer {
 
 ",
                     );
-                format!("{attributes}mod {} {{\n{body}\n{p}}}", decl.name.name)
+                format!(
+                    "{attributes}{public}mod {} {{\n{body}\n{p}}}",
+                    decl.name.name
+                )
             }
             Decl::Extern(block) => {
                 let attributes = self.attributes_standalone(&block.attributes, level);
+                let public = self.public(block.public);
                 if block.functions.is_empty() {
-                    return format!("{p}{attributes}extern \"{}\" {{ }}", block.abi);
+                    return format!("{p}{attributes}{public}extern \"{}\" {{ }}", block.abi);
                 }
                 let body = block
                     .functions
@@ -241,7 +264,10 @@ impl Printer {
                     .map(|function| self.function(function, level + 1, true))
                     .collect::<Vec<_>>()
                     .join("\n");
-                format!("{p}{attributes}extern \"{}\" {{\n{body}\n{p}}}", block.abi)
+                format!(
+                    "{p}{attributes}{public}extern \"{}\" {{\n{body}\n{p}}}",
+                    block.abi
+                )
             }
             Decl::Error { .. } => format!("{p}<error>"),
         }
@@ -250,6 +276,7 @@ impl Printer {
     fn function(&self, function: &FnDecl, level: usize, signature_only: bool) -> String {
         let p = pad(level);
         let attributes = self.attributes_standalone(&function.attributes, level);
+        let public = self.public(function.public);
         let params = function
             .params
             .iter()
@@ -257,7 +284,7 @@ impl Printer {
             .collect::<Vec<_>>()
             .join(", ");
         let head = format!(
-            "{attributes}{p}fn {}{}({}){}",
+            "{attributes}{p}{public}fn {}{}({}){}",
             function.name.name,
             self.type_params(&function.type_params),
             params,

@@ -1,0 +1,17 @@
+//@expect-error E0113
+package main
+
+mod vault {
+    fn secret() -> i32 {
+        return 42
+    }
+
+    pub fn shown() -> i32 {
+        return secret()
+    }
+}
+
+fn main() {
+    println($"{}", vault.shown())
+    println($"{}", vault.secret())
+}

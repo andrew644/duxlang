@@ -10,6 +10,7 @@ pub use dux_diag::code::{
 pub enum Keyword {
     Package,
     Import,
+    Pub,
     Fn,
     Struct,
     Enum,
@@ -42,6 +43,7 @@ impl Keyword {
         Some(match text {
             "package" => Keyword::Package,
             "import" => Keyword::Import,
+            "pub" => Keyword::Pub,
             "fn" => Keyword::Fn,
             "struct" => Keyword::Struct,
             "enum" => Keyword::Enum,
@@ -75,6 +77,7 @@ impl Keyword {
         match self {
             Keyword::Package => "package",
             Keyword::Import => "import",
+            Keyword::Pub => "pub",
             Keyword::Fn => "fn",
             Keyword::Struct => "struct",
             Keyword::Enum => "enum",

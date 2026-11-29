@@ -6,10 +6,10 @@
 // name, and `#[c_name]` — which lets a declaration keep a C name while the
 // namespace writes another — is M6.
 #[link(name = "m")]
-extern "C" {
+pub extern "C" {
     fn sqrtf(x: f32) -> f32
 }
 
-fn sqrt(x: f32) -> f32 {
+pub fn sqrt(x: f32) -> f32 {
     return sqrtf(x);
 }

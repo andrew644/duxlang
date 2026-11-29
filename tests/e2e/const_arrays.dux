@@ -2,11 +2,11 @@ package main
 
 import "tables/words"
 
-fn count(words: []u32) -> u64 {
+pub fn count(words: []u32) -> u64 {
     return words.len()
 }
 
-fn main() {
+pub fn main() {
     small: [u32; 3] = [1, 2, 3]
     println($"{small[0]} {} {}", small[1], small[2])
     println($"len={} sum={}", words.count(), words.total())

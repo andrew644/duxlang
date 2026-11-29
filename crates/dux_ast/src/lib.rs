@@ -706,6 +706,9 @@ pub struct Param {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnDecl {
     pub attributes: Vec<Attribute>,
+    /// What `pub` says about this declaration: whether a name written in
+    /// another module may reach it.
+    pub public: bool,
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
@@ -760,6 +763,7 @@ pub struct Field {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StructDecl {
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
     pub fields: Vec<Field>,
@@ -783,6 +787,7 @@ pub enum VariantBody {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnumDecl {
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
     pub variants: Vec<Variant>,
@@ -792,6 +797,7 @@ pub struct EnumDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstDecl {
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub name: Ident,
     pub ty: Option<Type>,
     pub value: Expr,
@@ -801,6 +807,7 @@ pub struct ConstDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlobalDecl {
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub name: Ident,
     pub ty: Option<Type>,
     pub value: Option<Expr>,
@@ -809,6 +816,7 @@ pub struct GlobalDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeAliasDecl {
+    pub public: bool,
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
     pub aliased: Type,
@@ -817,6 +825,7 @@ pub struct TypeAliasDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImplDecl {
+    pub public: bool,
     pub type_name: Ident,
     /// The parameters of the type being extended: `impl Pair<A, B>`. A method
     /// of such an impl is code that means something once a record says what
@@ -829,6 +838,7 @@ pub struct ImplDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModuleDecl {
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub name: Ident,
     /// A `mod ns;` says the namespace exists and nothing else. The body of an
     /// imported file arrives filled in: a `package`'s declarations, under the
@@ -841,6 +851,7 @@ pub struct ModuleDecl {
 pub struct ExternBlock {
     pub abi: String,
     pub attributes: Vec<Attribute>,
+    pub public: bool,
     pub functions: Vec<FnDecl>,
     pub span: Span,
 }

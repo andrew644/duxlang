@@ -195,13 +195,14 @@ impl<'a> Parser<'a> {
 
     /// One declaration. `None` says what follows is not one, which is for the
     /// caller to say: a file and a module body want different words.
-    fn declaration(&mut self, attributes: Vec<Attribute>) -> Option<Decl> {
+    fn declaration(&mut self, mut attributes: Vec<Attribute>) -> Option<Decl> {
         // `pub` is a promise about who may say the name, and it stands in
         // front of everything that has one.
         let mut public = false;
         if self.peek().kind == TokenKind::Keyword(Keyword::Pub) {
+            let next = self.tokens.get(self.cursor + 1).map(|token| token.kind);
             let declares = matches!(
-                self.tokens.get(self.cursor + 1).map(|token| token.kind),
+                next,
                 Some(TokenKind::Keyword(
                     Keyword::Fn
                         | Keyword::Struct
@@ -212,11 +213,12 @@ impl<'a> Parser<'a> {
                         | Keyword::Impl
                         | Keyword::Mod
                         | Keyword::Extern
-                ))
+                )) | Some(TokenKind::Punct(Punct::Hash))
             );
             if declares {
                 self.bump();
                 public = true;
+                attributes.extend(self.attributes());
             } else {
                 let token = self.peek().clone();
                 self.error(&token, "`pub` belongs in front of a declaration");
@@ -1930,10 +1932,8 @@ impl<'a> Parser<'a> {
                     if parser.at_punct(Punct::Semicolon) {
                         parser.bump();
                         let len = parser.expr();
-                        let end = parser.expect_punct(
-                            Punct::RBracket,
-                            "expected `]` to close the array value",
-                        );
+                        let end = parser
+                            .expect_punct(Punct::RBracket, "expected `]` to close the array value");
                         return Expr::RepeatedArray {
                             value: Box::new(first),
                             len: Box::new(len),
@@ -2822,6 +2822,62 @@ mod tests {
         assert!(
             scratch.value.is_none(),
             "a bare `global` is zero-initialised"
+        );
+    }
+
+    #[test]
+    fn pub_marks_a_declaration_visible_from_other_modules() {
+        let (program, diagnostics) = parse_text(
+            "pub fn shown() -> i32 {\n    return 1\n}\npub struct Hold {\n    v: i32,\n}\npub enum Side {\n    A,\n}\npub const K: i32 = 2\npub global g: i32 = 0\npub type Word = i32\npub mod inner {\n}\npub extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] pub fn attributed() -> i32 {\n    return 2\n}\npub #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn plain() {\n}\n",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let publics = program
+            .decls
+            .iter()
+            .map(|decl| match decl {
+                Decl::Fn(function) => function.public,
+                Decl::Struct(record) => record.public,
+                Decl::Enum(enumeration) => enumeration.public,
+                Decl::Const(definition) => definition.public,
+                Decl::Global(variable) => variable.public,
+                Decl::TypeAlias(alias) => alias.public,
+                Decl::Module(module) => module.public,
+                Decl::Extern(block) => block.public,
+                Decl::Impl(_) | Decl::Error { .. } => false,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            publics,
+            vec![true, true, true, true, true, true, true, true, true, true, false],
+            "every kind carries its own promise, and the last one made none"
+        );
+    }
+
+    #[test]
+    fn pub_survives_the_formatter_and_the_dump() {
+        let (program, diagnostics) =
+            parse_text("pub fn shown() -> i32 {\n    return 1\n}\nfn plain() {\n}\n");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let text = dux_ast::fmt::format(&program);
+        assert!(text.contains("pub fn shown"), "{text}");
+        assert!(
+            !text.contains("pub fn plain"),
+            "a promise is not printed where none was made:\n{text}"
+        );
+        let again = parse_text(&text);
+        assert!(again.1.is_empty(), "the formatted text re-reads: {again:?}");
+        let dump = dux_ast::dump::dump(&program);
+        assert!(dump.contains("pub fn shown"), "{dump}");
+    }
+
+    #[test]
+    fn pub_before_a_non_declaration_is_refused() {
+        let (_, diagnostics) = parse_text("pub 5\n");
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .contains("`pub` belongs in front of a declaration")),
+            "{diagnostics:?}"
         );
     }
 

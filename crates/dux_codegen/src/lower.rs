@@ -898,6 +898,9 @@ pub(crate) struct Emitter {
     /// Where each function was declared, so lowering its body knows the module
     /// it was written in.
     home_of: HashMap<String, String>,
+    /// The names a module keeps to itself — declared without `pub` — by the
+    /// qualified name a use would write, to the module that owns them.
+    private: HashMap<String, String>,
     /// Which flattened slot holds each module's `extern` block, and where
     /// that block was written. A bare `fopen` in two namespaces is two
     /// declarations — `cs.fopen` and `stb.fopen` — and each must be read
@@ -1031,6 +1034,7 @@ impl Emitter {
             generic_fns: HashMap::new(),
             home: String::new(),
             home_of: HashMap::new(),
+            private: HashMap::new(),
             extern_block: HashMap::new(),
             aliases: HashMap::new(),
             alias_depth: 0,
@@ -1277,6 +1281,7 @@ impl Emitter {
                 continue;
             }
             self.remember_home(&entry.home, entry.decl);
+            self.remember_privacy(&entry.home, entry.decl);
             if let Decl::TypeAlias(alias) = entry.decl {
                 if alias.type_params.is_empty() {
                     let stood = Box::leak(Box::new(alias.aliased.clone()));
@@ -1293,6 +1298,60 @@ impl Emitter {
             decls.push(named_in(&entry.home, entry.decl));
         }
         decls
+    }
+
+    /// A declaration written without `pub` belongs to its module alone, and
+    /// the names it holds are recorded so a use from elsewhere is refused.
+    /// Methods ride the visibility of their type, and a module's own name is
+    /// the import path's business, so neither is kept here.
+    fn remember_privacy(&mut self, home: &str, decl: &Decl) {
+        let keep = |name: String, emitter: &mut Self| {
+            emitter.private.insert(name, home.to_string());
+        };
+        match decl {
+            Decl::Fn(function) if !function.public => {
+                keep(format!("{home}{}", function.name.name), self);
+            }
+            Decl::Struct(record) if !record.public => {
+                keep(format!("{home}{}", record.name.name), self);
+            }
+            Decl::Enum(enumeration) if !enumeration.public => {
+                keep(format!("{home}{}", enumeration.name.name), self);
+            }
+            Decl::Const(definition) if !definition.public => {
+                keep(format!("{home}{}", definition.name.name), self);
+            }
+            Decl::Global(variable) if !variable.public => {
+                keep(format!("{home}{}", variable.name.name), self);
+            }
+            Decl::TypeAlias(alias) if !alias.public => {
+                keep(format!("{home}{}", alias.name.name), self);
+            }
+            Decl::Extern(block) if !block.public => {
+                for function in &block.functions {
+                    keep(format!("{home}{}", function.name.name), self);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A name a module keeps to itself, said from somewhere else: the
+    /// refusal is one diagnostic, wherever the lookup found it.
+    fn reachable(&mut self, name: &str, span: Span) -> bool {
+        let owner = match self.private.get(name) {
+            Some(owner) if *owner != self.home => owner.clone(),
+            _ => return true,
+        };
+        let door = owner.trim_end_matches('.').replace('.', "/");
+        self.diagnostics.push(
+            Diagnostic::error(
+                code::PRIVATE,
+                format!("`{name}` is not `pub`; it belongs to `{door}`"),
+            )
+            .with_span(span),
+        );
+        false
     }
 
     fn remember_home(&mut self, home: &str, decl: &Decl) {
@@ -1350,12 +1409,17 @@ impl Emitter {
     /// to its nominal record.
     fn type_of(&mut self, ty: &Type) -> Option<DuxType> {
         match ty {
-            Type::Named { name, args, .. } if args.is_empty() => match self.stands_for(name) {
+            Type::Named {
+                name, args, span, ..
+            } if args.is_empty() => match self.stands_for(name) {
                 Some(Stood::Ty(ty)) => Some(ty),
                 _ if self.alias_depth < 32 && self.stands_for_alias(name) => {
                     let key = self.aliases_key(name);
                     match self.aliases.get(&key).copied() {
                         Some(target) => {
+                            if !self.reachable(&key, *span) {
+                                return None;
+                            }
                             self.alias_depth += 1;
                             let stood = self.type_of(target);
                             self.alias_depth -= 1;
@@ -1368,6 +1432,9 @@ impl Emitter {
                     Some(primitive) => Some(primitive),
                     None => {
                         let named = self.named_in_home(name);
+                        if !self.reachable(&named, *span) {
+                            return None;
+                        }
                         match self.struct_type_of(&named) {
                             Some(record) => Some(record),
                             None => self.enum_type_of(&named, &[]),
@@ -1375,12 +1442,17 @@ impl Emitter {
                     }
                 },
             },
-            Type::Named { name, args, .. } => {
+            Type::Named { name, args, span } => {
                 let mut given = Vec::new();
                 for argument in args {
                     given.push(self.type_of(argument)?);
                 }
                 let named = self.named_in_home(name);
+                if (self.generic_structs.contains_key(&named) || self.shapes.contains_key(&named))
+                    && !self.reachable(&named, *span)
+                {
+                    return None;
+                }
                 if self.generic_structs.contains_key(&named) {
                     return self.record_instance_of(&named, &given);
                 }
@@ -6536,6 +6608,11 @@ impl Emitter {
         if let Expr::Ident { name: place, .. } = base {
             if self.slot_of(place).is_none() {
                 let named = format!("{place}.{name}");
+                if (self.consts.contains_key(&named) || self.qualified_slot(place, name).is_some())
+                    && !self.reachable(&named, span)
+                {
+                    return None;
+                }
                 if let Some(value) = self.consts.get(&named).cloned() {
                     return Some(self.const_reference(&value, None, span));
                 }
@@ -7615,6 +7692,9 @@ impl Emitter {
                         .cloned()
                         .filter(|_| named != *name)
                 }) {
+                    if !self.reachable(&named, *span) {
+                        return None;
+                    }
                     return Some(self.const_reference(&c, expected, *span));
                 }
                 // A `const` parameter is a value the body may name, and this
@@ -7709,6 +7789,12 @@ impl Emitter {
                 span,
             } => {
                 let named = self.named_in_home(name);
+                if (self.generic_structs.contains_key(named.as_str())
+                    || self.structs.contains_key(named.as_str()))
+                    && !self.reachable(&named, *span)
+                {
+                    return None;
+                }
                 if let Some(record) = self.generic_structs.get(named.as_str()).copied() {
                     return self.generic_record_value(module, record, args, fields, *span);
                 }
@@ -9023,6 +9109,9 @@ impl Emitter {
             self.diagnostics.push(miss());
             return None;
         };
+        if !self.reachable(&named, span) {
+            return None;
+        }
         if signature.hidden_context || signature.receiver.is_some() {
             self.unsupported(
                 span,
@@ -9121,6 +9210,11 @@ impl Emitter {
         // Inside a module a bare name means the module's own function first.
         let named = self.named_in_home(name);
         let name = named.as_str();
+        if (self.functions.contains_key(name) || self.generic_fns.contains_key(name))
+            && !self.reachable(name, span)
+        {
+            return None;
+        }
         // The allocation builtins belong to the prelude, so a program that
         // declares its own `make` wins.
         if matches!(name, "new" | "make" | "free" | "del") && !self.functions.contains_key(name) {

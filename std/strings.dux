@@ -4,7 +4,7 @@
 // sends a comparison on text here, so the spelling of an order says where it
 // lives.
 
-fn less(a: string, b: string) -> bool {
+pub fn less(a: string, b: string) -> bool {
     shared := a.len()
     if b.len() < shared {
         shared = b.len()
@@ -19,14 +19,14 @@ fn less(a: string, b: string) -> bool {
     return a.len() < b.len()
 }
 
-fn starts_with(text: string, prefix: string) -> bool {
+pub fn starts_with(text: string, prefix: string) -> bool {
     if prefix.len() > text.len() {
         return false
     }
     return text[0..prefix.len()] == prefix
 }
 
-fn ends_with(text: string, suffix: string) -> bool {
+pub fn ends_with(text: string, suffix: string) -> bool {
     if suffix.len() > text.len() {
         return false
     }
@@ -35,7 +35,7 @@ fn ends_with(text: string, suffix: string) -> bool {
 
 // The first byte offset where `needle` matches, which is where a slice of
 // `text` begins to read as `needle`. `None` says no slice of it does.
-fn find(text: string, needle: string) -> Option<usize> {
+pub fn find(text: string, needle: string) -> Option<usize> {
     if needle.len() > text.len() {
         return None
     }
@@ -49,14 +49,14 @@ fn find(text: string, needle: string) -> Option<usize> {
     return None
 }
 
-fn contains(text: string, needle: string) -> bool {
+pub fn contains(text: string, needle: string) -> bool {
     return find(text, needle).is_some()
 }
 
 // Text `count` times over. Each `+` builds from the context, and the copies
 // under the last one are the runtime's to reclaim; the answer is the caller's
 // to `del`.
-fn repeat(text: string, count: usize) -> string {
+pub fn repeat(text: string, count: usize) -> string {
     out := ""
     at: usize = 0
     while at < count {

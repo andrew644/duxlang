@@ -12,6 +12,7 @@ pub mod code {
     pub const NO_MAIN: &str = "E0100";
     pub const BAD_MAIN_SIGNATURE: &str = "E0101";
     pub const UNDECLARED: &str = "E0110";
+    pub const PRIVATE: &str = "E0113";
     pub const DUPLICATE_DEFINITION: &str = "E0111";
     pub const WRONG_ARITY: &str = "E0112";
     pub const NON_EXHAUSTIVE: &str = "E0133";

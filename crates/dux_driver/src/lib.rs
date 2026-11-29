@@ -319,6 +319,7 @@ fn load_imports(
         }
         modules.push(Decl::Module(ModuleDecl {
             attributes: Vec::new(),
+            public: false,
             name: Ident {
                 name: namespace.to_string(),
                 span: import.span,
@@ -554,6 +555,7 @@ fn test_harness(program: &Program, name: &str, span: Span) -> Program {
         .collect();
     decls.push(Decl::Fn(FnDecl {
         attributes: Vec::new(),
+        public: false,
         name: Ident::new("main", span),
         type_params: Vec::new(),
         params: Vec::new(),
