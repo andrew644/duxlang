@@ -54,21 +54,48 @@ fn spell_with(
                 externals.push(function);
                 emitted.insert(function.name.clone());
             }
+            CDecl::Struct(record) if record.union => {
+                if let Some(text) = union_body(&ctx, record) {
+                    if is_plain_name(&record.name) {
+                        keep(&mut emitted, &mut types, record.name.clone(), text);
+                    }
+                    continue;
+                }
+                if !is_plain_name(&record.name) {
+                    missed.push(crate::Skipped {
+                        name: record.name.clone(),
+                        reason: "anonymous records stay unnamed".to_string(),
+                    });
+                    continue;
+                }
+                // The name still crosses, empty as `FILE` is: pointers to a
+                // union the table cannot size still travel, and a record
+                // that holds one by value is opaque for the same reason.
+                keep(
+                    &mut emitted,
+                    &mut types,
+                    record.name.clone(),
+                    format!("struct {} {{}}", record.name),
+                );
+                missed.push(crate::Skipped {
+                    name: record.name.clone(),
+                    reason: if record.size.is_none() {
+                        "the union is a forward declaration: nobody can size it".to_string()
+                    } else {
+                        "union body stays behind: a member does not cross".to_string()
+                    },
+                });
+            }
             CDecl::Struct(record) => {
                 if ctx.opaque.contains(&record.name) {
                     missed.push(crate::Skipped {
                         name: record.name.clone(),
                         reason: "record body stays behind: a field does not cross".to_string(),
                     });
-                } else if record.union {
-                    missed.push(crate::Skipped {
-                        name: record.name.clone(),
-                        reason: "unions are still waiting".to_string(),
-                    });
                 }
                 if let Some(text) = spell_struct(&ctx, record) {
                     keep(&mut emitted, &mut types, record.name.clone(), text);
-                } else if !record.union && !ctx.opaque.contains(&record.name) {
+                } else if !ctx.opaque.contains(&record.name) {
                     missed.push(crate::Skipped {
                         name: record.name.clone(),
                         reason: if is_plain_name(&record.name) {
@@ -366,6 +393,7 @@ fn is_plain_name(name: &str) -> bool {
 }
 
 fn record_crosses(
+    ctx: &Ctx,
     name: &str,
     bodies: &std::collections::HashMap<&str, &CStruct>,
     underlying: &std::collections::HashMap<&str, &CType>,
@@ -381,11 +409,14 @@ fn record_crosses(
     trail.push(name.to_string());
     let yes = match bodies.get(name) {
         None => false,
+        // A union crosses exactly when its body can be written: the storage
+        // is the whole layout, so the members only have to be nameable.
+        Some(record) if record.union => union_body(ctx, record).is_some(),
         Some(record) => {
             record.size.is_some()
                 && record.fields.iter().all(|field| {
                     field.bits.is_none()
-                        && field_crosses(&field.ty, bodies, underlying, decided, trail)
+                        && field_crosses(ctx, &field.ty, bodies, underlying, decided, trail)
                 })
         }
     };
@@ -395,6 +426,7 @@ fn record_crosses(
 }
 
 fn field_crosses(
+    ctx: &Ctx,
     ty: &CType,
     bodies: &std::collections::HashMap<&str, &CStruct>,
     underlying: &std::collections::HashMap<&str, &CType>,
@@ -407,15 +439,62 @@ fn field_crosses(
         // may hold one.
         CType::FuncPtr { .. } => false,
         CType::Pointer(target) => !matches!(resolve(target), CType::FuncPtr { .. }),
-        CType::Array(element, _) => field_crosses(element, bodies, underlying, decided, trail),
+        CType::Array(element, _) => {
+            field_crosses(ctx, element, bodies, underlying, decided, trail)
+        }
         CType::Struct(name) | CType::Union(name) => {
             bodies.contains_key(name.as_str())
-                && record_crosses(name, bodies, underlying, decided, trail)
+                && record_crosses(ctx, name, bodies, underlying, decided, trail)
         }
-        CType::Typedef(_, target) => field_crosses(target, bodies, underlying, decided, trail),
+        CType::Typedef(_, target) => {
+            field_crosses(ctx, target, bodies, underlying, decided, trail)
+        }
         CType::Opaque(_) | CType::Void => false,
         _ => true,
     }
+}
+
+/// The storage a union needs: an array of the widest primitive its
+/// alignment asks for, sized to the union's own bytes. A union's size is a
+/// multiple of its alignment and every alignment is a power of two, so the
+/// division is exact wherever a primitive of that width exists.
+fn union_storage(size: u64, align: u64) -> Option<(&'static str, u64)> {
+    let (unit, width) = match align {
+        1 => ("c_uchar", 1u64),
+        2 => ("c_ushort", 2),
+        4 => ("c_uint", 4),
+        8 => ("c_ulong_long", 8),
+        16 => ("c_long_double", 16),
+        _ => return None,
+    };
+    (size % width == 0).then_some((unit, size / width))
+}
+
+/// A union as Dux writes it: one field of exact C layout, and an
+/// `as_<member>` accessor per member that reinterprets the storage. The
+/// layout is clang's, read from the union itself rather than rebuilt from
+/// the members, so the record is the C bytes whatever they hold.
+fn union_body(ctx: &Ctx, record: &CStruct) -> Option<String> {
+    if !record.union || !is_plain_name(&record.name) || record.fields.is_empty() {
+        return None;
+    }
+    let (unit, count) = union_storage(record.size?, record.align?)?;
+    let mut accessors = String::new();
+    for member in &record.fields {
+        if member.bits.is_some() || !is_plain_name(&member.name) {
+            return None;
+        }
+        let ty = spelling(ctx, &member.ty)?;
+        accessors.push_str(&format!(
+            "\n    fn as_{}(self: *{}) -> *{ty} {{\n        __bits := self as rawptr\n        return __bits as *{ty}\n    }}\n",
+            safe(&member.name),
+            record.name
+        ));
+    }
+    Some(format!(
+        "struct {} {{\n    __dux_bytes: [{unit}; {count}],\n}}\n\nimpl {} {{\n{accessors}}}\n",
+        record.name, record.name
+    ))
 }
 
 fn spell_struct(ctx: &Ctx, record: &CStruct) -> Option<String> {
@@ -636,6 +715,7 @@ fn macro_atom(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
 struct Ctx {
     enums: Vec<CEnum>,
     records: std::collections::HashSet<String>,
+    unions: std::collections::HashSet<String>,
     typedefs: std::collections::HashSet<String>,
     /// Records a body cannot be written for: one of their fields holds a
     /// union, an anonymous record, or another record with the same trouble.
@@ -649,6 +729,7 @@ impl Ctx {
         let mut ctx = Ctx {
             enums: Vec::new(),
             records: std::collections::HashSet::new(),
+            unions: std::collections::HashSet::new(),
             typedefs: std::collections::HashSet::new(),
             opaque: std::collections::HashSet::new(),
         };
@@ -657,6 +738,9 @@ impl Ctx {
                 CDecl::Enum(enumeration) => ctx.enums.push(enumeration.clone()),
                 CDecl::Struct(record) if !record.union && is_plain_name(&record.name) => {
                     ctx.records.insert(record.name.clone());
+                }
+                CDecl::Struct(record) if record.union && is_plain_name(&record.name) => {
+                    ctx.unions.insert(record.name.clone());
                 }
                 _ => {}
             }
@@ -675,7 +759,7 @@ impl Ctx {
         let mut underlying = std::collections::HashMap::new();
         for decl in decls {
             match decl {
-                CDecl::Struct(record) if !record.union => {
+                CDecl::Struct(record) if is_plain_name(&record.name) => {
                     bodies.insert(record.name.as_str(), record);
                 }
                 CDecl::Typedef(definition) => {
@@ -684,19 +768,25 @@ impl Ctx {
                 _ => {}
             }
         }
+        let mut waiting = Vec::new();
         for name in ctx.records.iter() {
             let mut decided = std::collections::HashMap::new();
             let mut trail = Vec::new();
-            if !record_crosses(name, &bodies, &underlying, &mut decided, &mut trail) {
-                ctx.opaque.insert(name.clone());
+            if !record_crosses(&ctx, name, &bodies, &underlying, &mut decided, &mut trail) {
+                waiting.push(name.clone());
             }
+        }
+        for name in waiting {
+            ctx.opaque.insert(name);
         }
         ctx
     }
 
     fn has_record(&self, ty: &CType) -> bool {
         match ty {
-            CType::Struct(name) | CType::Union(name) => self.records.contains(name),
+            CType::Struct(name) | CType::Union(name) => {
+                self.records.contains(name) || self.unions.contains(name)
+            }
             _ => false,
         }
     }

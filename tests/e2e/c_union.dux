@@ -1,0 +1,29 @@
+package main
+
+// xudlib's probe for its prerequisite L-2, in the shape of `VkClearValue`:
+// a union of arrays inside a struct, built by C, read and written by Dux
+// through the `as_` accessors, and carried back across the boundary by
+// value. The layout questions are answered by C reading its own bytes.
+
+#[c_include("cunion.h")]
+mod cu;
+
+fn main() {
+    println($"sizes={} {}", cu.cvalue_size(), cu.cclear_size())
+
+    v := cu.cmix(1.0, 2.0)
+    fs := v.as_floats()
+    println($"floats={} {}", (*fs)[0], (*fs)[1])
+    us := v.as_uints()
+    println($"uints={} {}", (*us)[0], (*us)[1])
+
+    d := v.as_doubles()
+    (*d)[0] = 0.5
+    println($"written={} read={} u0={} u1={}", (*d)[0], cu.cdoubles_first(v), (*us)[0], (*us)[1])
+
+    cu.cdarken(&v)
+    println($"darkened={} {}", (*fs)[0], (*fs)[1])
+
+    c := cu.cclear { colour: v, depth: 3.0 }
+    println($"depth={} at16={} bits={}", c.depth, cu.cdepth_at_16(c), cu.cbits(c))
+}

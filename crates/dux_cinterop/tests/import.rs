@@ -153,7 +153,22 @@ fn the_mapping_table_crosses_what_it_promises() {
         text.contains("struct bits {}"),
         "a record with a bitfield crosses by name and keeps its body to itself:\n{text}"
     );
-    assert!(!text.contains("union score"), "unions wait:\n{text}");
+    assert!(
+        text.contains("struct score {"),
+        "a union arrives as storage of the exact C shape:\n{text}"
+    );
+    assert!(
+        text.contains("__dux_bytes: [c_ulong_long; 1],"),
+        "the storage is the union's own 8 bytes at alignment 8:\n{text}"
+    );
+    assert!(
+        text.contains("fn as_whole(self: *score) -> *c_int"),
+        "every member is reachable through the storage:\n{text}"
+    );
+    assert!(
+        text.contains("fn as_part(self: *score) -> *c_double"),
+        "and the widest member gets the same treatment:\n{text}"
+    );
     assert!(
         text.contains("struct hidden {}"),
         "an opaque record gets the empty body it deserves:\n{text}"
@@ -239,6 +254,60 @@ fn static_inline_reaches_the_module_through_a_wrapper() {
 }
 
 #[test]
+fn a_union_member_of_a_record_crosses_with_it() {
+    let decls = mini();
+    let text = spell("mini", &decls);
+    assert!(
+        text.contains("struct pixel {"),
+        "the member union is spelled before anyone holds it:\n{text}"
+    );
+    assert!(
+        text.contains("__dux_bytes: [c_uint; 4],"),
+        "a 16-byte union of 4-byte alignment is four `c_uint`s:\n{text}"
+    );
+    assert!(
+        text.contains("fn as_rgba(self: *pixel) -> *[c_uint; 4]"),
+        "an array member is reached through a pointer to the array:\n{text}"
+    );
+    assert!(
+        text.contains("fn as_channels(self: *pixel) -> *[c_float; 4]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("first: pixel,"),
+        "the record holds the union by value, as C does:\n{text}"
+    );
+    assert!(
+        text.contains("type pixel_t = pixel"),
+        "the typedef names the union record:\n{text}"
+    );
+    assert!(
+        text.contains(
+            "#[c_name(\"__duxw_mini_pixel_red\")] fn pixel_red(p: pixel) -> c_uint"
+        ),
+        "a union by value travels through a wrapper, like any record:\n{text}"
+    );
+    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);
+    assert!(
+        source.contains("union pixel *__p0"),
+        "the doorway opens the union with C's own spelling:\n{source}"
+    );
+}
+
+#[test]
+fn an_anonymous_member_of_a_union_keeps_the_layout_and_loses_its_name() {
+    let text = spell("mini", &mini());
+    assert!(
+        text.contains("struct counter {"),
+        "the named union crosses even with an anonymous member:\n{text}"
+    );
+    assert!(
+        text.contains("fn as_whole(self: *counter) -> *c_long"),
+        "the member clang gave a name gets an accessor:\n{text}"
+    );
+}
+
+#[test]
 fn a_real_header_walks() {
     let decls = dux_cinterop::import(&CImport {
         header: "time.h".to_string(),
@@ -288,12 +357,13 @@ fn nothing_that_did_not_cross_is_quietly_waiting() {
     let mut missed = seen().skipped;
     missed.extend(spell_report("mini", &mini()).1);
     let named = |needle: &str| -> bool { missed.iter().any(|skip| skip.name == needle) };
-    assert!(named("score"), "the union is named as skipped: {missed:?}");
     assert!(
-        missed
-            .iter()
-            .any(|skip| skip.name == "score" && skip.reason.contains("union")),
-        "and it says why: {missed:?}"
+        !named("score"),
+        "the union crossed, so it is no one's loss: {missed:?}"
+    );
+    assert!(
+        !named("pixel"),
+        "an array member is as nameable as a scalar one: {missed:?}"
     );
     assert!(
         !named("dux_counter"),

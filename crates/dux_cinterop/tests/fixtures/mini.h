@@ -21,6 +21,20 @@ union score {
     double part;
 };
 
+union pixel {
+    unsigned int rgba[4];
+    float channels[4];
+};
+typedef union pixel pixel_t;
+
+struct cover {
+    union pixel first;
+    int width;
+};
+
+static inline unsigned pixel_red(union pixel p) { return p.rgba[0]; }
+static inline void pixel_paint(union pixel *p, unsigned int v) { p->rgba[0] = v; }
+
 struct hidden;
 typedef struct hidden hidden_t;
 

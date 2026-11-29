@@ -38,8 +38,10 @@ pub fn wrapper_name(namespace: &str, function: &CFunction) -> Option<String> {
 /// instead, and the one spelling works for every record on every ABI.
 pub fn returns_record(returns: Option<&CType>) -> bool {
     match returns {
-        Some(CType::Struct(_)) => true,
-        Some(CType::Typedef(_, target)) => matches!(**target, CType::Struct(_)),
+        Some(CType::Struct(_)) | Some(CType::Union(_)) => true,
+        Some(CType::Typedef(_, target)) => {
+            matches!(**target, CType::Struct(_) | CType::Union(_))
+        }
         _ => false,
     }
 }
