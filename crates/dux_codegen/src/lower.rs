@@ -1550,6 +1550,16 @@ impl Emitter {
     /// own; each instantiation gets its own nominal LLVM struct type, so
     /// `Option<i32>` and `Option<string>` stay different types.
     fn enum_type_of(&mut self, name: &str, args: &[DuxType]) -> Option<DuxType> {
+        // A sum's payload names mean what they mean where the sum was
+        // written: laying out `error.Error` reads its payloads in `error`,
+        // however far from there the request came.
+        let saved_home = std::mem::replace(&mut self.home, module_home(name));
+        let stood = self.enum_type_of_in_home(name, args);
+        self.home = saved_home;
+        stood
+    }
+
+    fn enum_type_of_in_home(&mut self, name: &str, args: &[DuxType]) -> Option<DuxType> {
         let key = instantiation(name, args);
         if let Some(info) = self.enums.get(&key).copied() {
             return Some(DuxType::Enum(info));
@@ -2003,6 +2013,16 @@ impl Emitter {
     }
 
     fn struct_type_of(&mut self, name: &str) -> Option<DuxType> {
+        // A record's fields are read where the record was written: a field
+        // naming its own module's private record means that record, whether
+        // or not the name is spelled the same from out here.
+        let saved_home = std::mem::replace(&mut self.home, module_home(name));
+        let stood = self.struct_type_of_in_home(name);
+        self.home = saved_home;
+        stood
+    }
+
+    fn struct_type_of_in_home(&mut self, name: &str) -> Option<DuxType> {
         if let Some(info) = self.structs.get(name).copied() {
             // The handle is cached before its fields are, so a record that is
             // still being laid out is reachable from here: only a pointer may
@@ -11597,6 +11617,16 @@ fn payload_fields(payload: &Payload) -> Vec<(&str, &Type)> {
 /// The payload area: bytes aligned for the most strictly aligned payload and
 /// long enough for the longest one. An array of that alignment's type does the
 /// job without a union, which LLVM has no such thing as.
+/// The module a qualified name lives in: `alloc.Buffer` was written in
+/// `alloc`, and `raw.vk.Whatever` in `raw.vk`. A bare name was written in
+/// the entry package, which has no home to prepend.
+fn module_home(name: &str) -> String {
+    match name.rfind('.') {
+        Some(at) => format!("{}.", &name[..at]),
+        None => String::new(),
+    }
+}
+
 fn storage_area(
     context: &'static Context,
     data: &TargetData,

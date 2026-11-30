@@ -1,0 +1,16 @@
+package main
+
+import "sidecar/records"
+
+fn main() {
+    made := records.build(20)
+    match made {
+        Ok(bits) => println("total={}", records.total(&bits)),
+        Err(why) => println("err={}", why),
+    }
+    empty := records.build(0)
+    match empty {
+        Ok(_) => println("made"),
+        Err(why) => println("err={}", why),
+    }
+}
