@@ -3,7 +3,9 @@
 //! road as any other module body, so the importer's output is exactly the
 //! declarations a program could have written by hand — because they are.
 
-use crate::{wrapper_name, CDecl, CEnum, CFunction, CStruct, CType, CTypedef, MacroValue};
+use crate::{
+    wrapper_name, CDecl, CEnum, CFunction, CStruct, CType, CTypedef, CVariable, MacroValue,
+};
 
 /// Spell a namespace's worth of C declarations as Dux. A declaration the
 /// table cannot cross today is left out, silently for now and loudly for
@@ -130,7 +132,9 @@ fn spell_with(
                 }
             }
             CDecl::Variable(global) => {
-                if global.file_local {
+                if let Some(text) = constant_spelling(&ctx, global) {
+                    keep(&mut emitted, &mut constants, global.name.clone(), text);
+                } else if global.file_local {
                     missed.push(crate::Skipped {
                         name: global.name.clone(),
                         reason: "the variable belongs to one translation unit".to_string(),
@@ -267,6 +271,35 @@ fn publish(text: &str) -> String {
 /// variable is then a window on the C definition, read and written in
 /// place. Arrays and function pointers have no `global` shape yet, and a
 /// record with no body has no size to give the window.
+/// A `static const` of integer or enum type is a constant the header wrote
+/// as a variable; it crosses as a Dux `const` of the same integer the
+/// enum or the word carries. Anything else — an array, a struct, a real
+/// variable that merely looks const — stays a variable, and a file-local
+/// one has no symbol to link.
+fn constant_spelling(ctx: &Ctx, global: &CVariable) -> Option<String> {
+    let value = global.constant?;
+    global.file_local.then_some(())?;
+    if !is_plain_name(&global.name) {
+        return None;
+    }
+    let underlying = resolve(&global.ty);
+    let integer: &CType = match underlying {
+        CType::Enum(name) => ctx.enum_int(name)?,
+        CType::Short
+        | CType::UShort
+        | CType::Int
+        | CType::UInt
+        | CType::Long
+        | CType::ULong
+        | CType::LongLong
+        | CType::ULongLong => underlying,
+        _ => return None,
+    };
+    let text = spelling(ctx, integer)?;
+    let named = safe(&global.name);
+    Some(format!("const {named}: {text} = {value}"))
+}
+
 fn variable_spelling(ctx: &Ctx, ty: &CType) -> Result<String, &'static str> {
     match resolve(ty) {
         CType::Array(..) => Err("a global array has no Dux shape yet"),

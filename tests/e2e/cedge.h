@@ -21,3 +21,5 @@ static inline long double cedge_store(long double x, long double *scratch) {
     *scratch = x;
     return *scratch;
 }
+
+static const long cedge_wide_flag = 0x400000000ULL;

@@ -10,6 +10,8 @@ mod edge;
 
 fn main() {
     println($"service={}", edge.cedge_service(2))
+    flag: c_long = edge.cedge_wide_flag
+    println($"flag={}", flag)
     println($"first={}", edge.cedge_visit())
     println($"second={}", edge.cedge_visit())
     step: c_long_double = 0.5

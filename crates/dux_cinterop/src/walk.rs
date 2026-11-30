@@ -148,9 +148,14 @@ extern "C" fn visit(cursor: CXCursor, _parent: CXCursor, data: CXClientData) -> 
             None
         }
         k if k == clang::CXCursor_VarDecl => Some(CDecl::Variable(CVariable {
-            name: named,
             file_local: (unsafe { clang::clang_Cursor_getStorageClass(cursor) })
                 == clang::CX_SC_Static,
+            constant: (unsafe {
+                clang::clang_isConstQualifiedType(clang::clang_getCursorType(cursor))
+            } != 0)
+                .then(|| constant_value(cursor))
+                .flatten(),
+            name: named,
             ty: from_type(unsafe { clang::clang_getCursorType(cursor) }),
         })),
         k if k == clang::CXCursor_MacroDefinition => {
@@ -349,6 +354,23 @@ extern "C" fn collect_constants(
     };
     carry.1.push((named, number, carry.0));
     clang::CXChildVisit_Continue
+}
+
+/// The initializer of a variable, folded to an integer where the compiler
+/// can fold it. A declaration that is not an integer constant keeps its
+/// variable's nature and is reported as one.
+fn constant_value(cursor: CXCursor) -> Option<u64> {
+    let result = unsafe { clang::clang_Cursor_Evaluate(cursor) };
+    if result.is_null() {
+        return None;
+    }
+    let value = if unsafe { clang::clang_EvalResult_getKind(result) } == clang::CXEval_Int {
+        Some(unsafe { clang::clang_EvalResult_getAsUnsigned(result) })
+    } else {
+        None
+    };
+    unsafe { clang::clang_EvalResult_dispose(result) };
+    value
 }
 
 fn macro_value(

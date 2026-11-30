@@ -134,6 +134,11 @@ pub struct CVariable {
     /// the header; no symbol reaches the link, so no Dux name can hold it.
     pub file_local: bool,
     pub ty: CType,
+    /// The initializer, folded by the compiler to an integer. A `static
+    /// const` of integer or enum type is a constant wearing a variable's
+    /// clothes — Vulkan's 64-bit flag words are spelled this way — and it
+    /// crosses as a Dux `const` rather than a symbol that cannot link.
+    pub constant: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

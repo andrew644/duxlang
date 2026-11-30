@@ -863,8 +863,12 @@ fn cimports_names_what_crossed_and_what_the_header_kept_back() {
         .expect("the compiler runs");
     let said = String::from_utf8_lossy(&text.stdout);
     assert!(
-        said.contains("edge (cedge.h)") && said.contains("5 declaration(s) crossed"),
+        said.contains("edge (cedge.h)") && said.contains("6 declaration(s) crossed"),
         "the namespace reports itself:\n{said}"
+    );
+    assert!(
+        !said.contains("cedge_wide_flag"),
+        "a `static const` crosses as a constant, not as a skipped variable:\n{said}"
     );
     assert!(
         said.contains("cedge_visits - the variable belongs to one translation unit"),
