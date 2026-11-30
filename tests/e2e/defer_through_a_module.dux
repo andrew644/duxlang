@@ -1,0 +1,9 @@
+package main
+import "defs/tally"
+//@stderr_empty
+
+fn main() {
+    t := tally.open(5)
+    defer tally.close(&t)
+    println($"open={}", t.v)
+}

@@ -4726,6 +4726,13 @@ impl Emitter {
             return;
         };
         if let Expr::Field { base, name, .. } = callee.as_ref() {
+            if let Expr::Ident { name: place, .. } = base.as_ref() {
+                let named = format!("{place}.{}", name.name);
+                if self.signatures.contains_key(named.as_str()) {
+                    self.defer_named(module, &named, args, span, callee);
+                    return;
+                }
+            }
             self.defer_method(module, base, name, args, span);
             return;
         }
@@ -4755,6 +4762,20 @@ impl Emitter {
             self.defers.push(Deferred::Release { slot, span });
             return;
         }
+        self.defer_named(module, name, args, span, callee);
+    }
+
+    /// The rest of `defer`: the call is a known function, its arguments are
+    /// evaluated now and kept in slots, and the call itself waits for the
+    /// block to end.
+    fn defer_named(
+        &mut self,
+        module: &Module<'static>,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+        callee: &Expr,
+    ) {
         if self.skipped.contains(name) {
             return;
         }
@@ -4801,10 +4822,10 @@ impl Emitter {
         }
         let hidden_context = self
             .signatures
-            .get(name.as_str())
+            .get(name)
             .is_some_and(|signature| signature.hidden_context);
         self.defers.push(Deferred::Call {
-            name: name.clone(),
+            name: name.to_string(),
             slots,
             hidden_context,
         });

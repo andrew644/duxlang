@@ -1,0 +1,11 @@
+pub struct Tally {
+    v: i32,
+}
+
+pub fn open(v: i32) -> Tally {
+    return Tally { v: v, }
+}
+
+pub fn close(tally: *Tally) {
+    println($"closed={}", (*tally).v)
+}

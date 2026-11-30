@@ -1,5 +1,6 @@
 use dux_ast::{
-    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, ModuleDecl, Program, Stmt,
+    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, MatchArm, MatchBody, ModuleDecl,
+    Pattern, Program, Stmt, Type,
 };
 use dux_codegen::{CompiledModule, OptLevel, Options};
 use dux_diag::{code, render, Diagnostic, Severity};
@@ -510,7 +511,7 @@ pub fn build(
 /// The `#[test]` functions a program declares, in the order they were
 /// written. A test that takes parameters or answers something is not a test;
 /// the program hears about it before anything runs.
-fn test_functions(analyzed: &Analyzed) -> Result<Vec<(String, Span)>, Failure> {
+fn test_functions(analyzed: &Analyzed) -> Result<Vec<(String, Span, bool)>, Failure> {
     let mut tests = Vec::new();
     let mut complaints = Vec::new();
     for function in analyzed.program.functions() {
@@ -521,19 +522,28 @@ fn test_functions(analyzed: &Analyzed) -> Result<Vec<(String, Span)>, Failure> {
         {
             continue;
         }
-        if !function.params.is_empty() || function.return_ty.is_some() {
-            complaints.push(
-                Diagnostic::error(
-                    code::BAD_MAIN_SIGNATURE,
-                    format!(
-                        "`{}` is marked `#[test]`, which takes no parameters and returns nothing",
-                        function.name.name
-                    ),
-                )
-                .with_span(function.span),
-            );
+        let answers_with_a_verdict = matches!(
+            &function.return_ty,
+            Some(Type::Named { name, .. }) if name == "Result"
+        );
+        if function.params.is_empty() && (function.return_ty.is_none() || answers_with_a_verdict) {
+            tests.push((
+                function.name.name.clone(),
+                function.span,
+                answers_with_a_verdict,
+            ));
+            continue;
         }
-        tests.push((function.name.name.clone(), function.span));
+        complaints.push(
+            Diagnostic::error(
+                code::BAD_MAIN_SIGNATURE,
+                format!(
+                    "`{}` is marked `#[test]`, which takes no parameters and returns nothing or a `Result`",
+                    function.name.name
+                ),
+            )
+            .with_span(function.span),
+        );
     }
     if !complaints.is_empty() {
         return Err(Failure::bare(complaints));
@@ -546,7 +556,7 @@ fn test_functions(analyzed: &Analyzed) -> Result<Vec<(String, Span)>, Failure> {
 /// test runs exactly as `duxc run` would run it — same context, same debug
 /// runtime, same exit through `atexit` — and the executable is alone, so
 /// whatever it prints and leaks belongs to that one test.
-fn test_harness(program: &Program, name: &str, span: Span) -> Program {
+fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Program {
     let mut decls: Vec<Decl> = program
         .decls
         .iter()
@@ -562,13 +572,67 @@ fn test_harness(program: &Program, name: &str, span: Span) -> Program {
         return_ty: None,
         body: Block {
             stmts: vec![Stmt::Expr {
-                expr: Expr::Call {
-                    callee: Box::new(Expr::Ident {
-                        name: name.to_string(),
+                expr: if verdict {
+                    Expr::Match {
+                        subject: Box::new(Expr::Call {
+                            callee: Box::new(Expr::Ident {
+                                name: name.to_string(),
+                                span,
+                            }),
+                            args: Vec::new(),
+                            span,
+                        }),
+                        arms: vec![
+                            MatchArm {
+                                pattern: Pattern::Tuple {
+                                    qualifier: None,
+                                    name: "Ok".to_string(),
+                                    elements: vec![Pattern::Wildcard { span }],
+                                    span,
+                                },
+                                guard: None,
+                                body: MatchBody::Block(Block {
+                                    stmts: Vec::new(),
+                                    span,
+                                }),
+                                span,
+                            },
+                            MatchArm {
+                                pattern: Pattern::Tuple {
+                                    qualifier: None,
+                                    name: "Err".to_string(),
+                                    elements: vec![Pattern::Wildcard { span }],
+                                    span,
+                                },
+                                guard: None,
+                                body: MatchBody::Block(Block {
+                                    stmts: vec![Stmt::Expr {
+                                        expr: Expr::Call {
+                                            callee: Box::new(Expr::Ident {
+                                                name: "assert".to_string(),
+                                                span,
+                                            }),
+                                            args: vec![Expr::Bool { value: false, span }],
+                                            span,
+                                        },
+                                        span,
+                                    }],
+                                    span,
+                                }),
+                                span,
+                            },
+                        ],
                         span,
-                    }),
-                    args: Vec::new(),
-                    span,
+                    }
+                } else {
+                    Expr::Call {
+                        callee: Box::new(Expr::Ident {
+                            name: name.to_string(),
+                            span,
+                        }),
+                        args: Vec::new(),
+                        span,
+                    }
                 },
                 span,
             }],
@@ -622,8 +686,8 @@ pub fn run_tests(
     let stem = output_stem(source);
     let mut passed = 0;
     let mut failed = 0;
-    for (name, span) in &tests {
-        let program = test_harness(&analyzed.program, name, *span);
+    for (name, span, verdict) in &tests {
+        let program = test_harness(&analyzed.program, name, *span, *verdict);
         let module = match generate(&analyzed, &program, &request) {
             Ok(module) => module,
             Err(diagnostics) => {
