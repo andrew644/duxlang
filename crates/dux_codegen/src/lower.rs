@@ -2224,9 +2224,11 @@ impl Emitter {
                 }
                 let follows = scan.calls.iter().any(|call| {
                     by_name
-                        .get(call.as_str())
-                        .into_iter()
-                        .flatten()
+                        .iter()
+                        .filter(|(known, _)| {
+                            **known == call.as_str() || known.ends_with(format!(".{call}").as_str())
+                        })
+                        .flat_map(|(_, indexes)| indexes.iter())
                         .any(|callee| *callee != index && needs.contains(callee))
                 });
                 if follows {
@@ -6779,28 +6781,27 @@ impl Emitter {
                 _ => None,
             }
         }
-        match base {
-            Expr::Ident { name, .. } => self.slot_of(name).and_then(|(ty, _)| struct_of(ty)),
-            Expr::Paren { inner, .. } => match inner.as_ref() {
-                Expr::Unary { operand, .. } => match operand.as_ref() {
-                    Expr::Ident { name, .. } => {
-                        self.slot_of(name).and_then(|(ty, _)| struct_of(ty))
-                    }
-                    _ => None,
+        fn place_of(this: &Emitter, base: &Expr) -> Option<DuxType> {
+            match base {
+                Expr::Ident { name, .. } => this.slot_of(name).map(|(ty, _)| ty),
+                Expr::Paren { inner, .. } => place_of(this, inner),
+                Expr::Unary { operand, .. } => match place_of(this, operand) {
+                    Some(DuxType::Pointer(target)) => Some(*target),
+                    other => other,
                 },
+                Expr::Field { base, name, .. } => {
+                    let owner = struct_of(place_of(this, base)?)?;
+                    let (_, field) = this
+                        .struct_fields
+                        .get(owner)?
+                        .iter()
+                        .find(|(known, _)| *known == name.name)?;
+                    Some(*field)
+                }
                 _ => None,
-            },
-            Expr::Field { base, name, .. } => {
-                let owner = self.record_behind_the_dot(base)?;
-                let (_, field) = self
-                    .struct_fields
-                    .get(owner)?
-                    .iter()
-                    .find(|(known, _)| *known == name.name)?;
-                struct_of(*field)
             }
-            _ => None,
         }
+        struct_of(place_of(self, base)?)
     }
 
     fn field_expr(
@@ -11613,14 +11614,18 @@ fn storage_area(
         .map(|payload| data.get_abi_alignment(&payload))
         .max()
         .unwrap_or(1);
-    let unit = payloads
-        .iter()
-        .copied()
-        .find(|payload| {
-            data.get_abi_alignment(payload) == align_of && data.get_abi_size(payload) > 0
-        })
-        .unwrap_or_else(|| context.struct_type(&[], false));
-    let units = largest.div_ceil(data.get_abi_size(&unit).max(1)) as u32;
+    // The area is a run of plain integers, not a reuse of the largest
+    // payload's type: every byte of a sum value must survive a typed copy,
+    // and a reused type would carry a tag and padding of its own and drop
+    // the bytes a different variant wrote under them.
+    let unit: BasicTypeEnum = match align_of {
+        8.. => context.i64_type().into(),
+        4 => context.i32_type().into(),
+        2 => context.i16_type().into(),
+        _ => context.i8_type().into(),
+    };
+    let unit_size = data.get_abi_size(&unit).max(1);
+    let units = largest.div_ceil(unit_size) as u32;
     unit.array_type(units).into()
 }
 

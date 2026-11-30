@@ -1523,11 +1523,12 @@ fn main() {
 fn a_sum_type_is_a_tag_beside_an_area_big_enough_for_the_largest_payload() {
     let ir = build(SHAPES).expect("builds").ir_text();
     assert!(
-        ir.contains("{ i16, [2 x { float }] }"),
-        "DESIGN 4.4: a u16 tag and a payload area, laid out like a C record:\n{ir}"
+        ir.contains("{ i16, [2 x i32] }"),
+        "DESIGN 4.4: a u16 tag and a payload area of plain units, so every \
+         byte of a variant survives a copy:\n{ir}"
     );
     assert!(
-        ir.contains("define float @side({ i16, [2 x { float }] } %0)"),
+        ir.contains("define float @side({ i16, [2 x i32] } %0)"),
         "a sum type travels as one value, like a record:\n{ir}"
     );
     assert!(

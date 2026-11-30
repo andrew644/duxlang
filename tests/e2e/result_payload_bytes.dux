@@ -1,0 +1,32 @@
+package main
+
+enum Shape {
+    Pt(u32, string),
+    Empty,
+}
+
+fn carry() -> Result<u32, Shape> {
+    return Ok(4293791744)
+}
+
+fn one() -> Result<u32, Shape> {
+    n := carry()?
+    return Ok(n)
+}
+
+fn twice() -> Result<(), Shape> {
+    n := one()?
+    println("n={}", n)
+    return Ok(())
+}
+
+fn main() {
+    match carry() {
+        Ok(v) => println($"v={}", v),
+        Err(_) => println($"no"),
+    }
+    match twice() {
+        Ok(_) => println($"held"),
+        Err(_) => println($"fell"),
+    }
+}
