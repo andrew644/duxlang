@@ -851,6 +851,27 @@ fn main() {{
 }
 
 #[test]
+fn a_method_the_sum_type_does_not_have_is_named() {
+    let found = diagnose(
+        "package main
+fn main() {
+    held := Some(1)
+    println($\"{}\", held.nope())
+}",
+    );
+    assert_eq!(
+        found.iter().map(|d| d.code).collect::<Vec<&'static str>>(),
+        vec!["E0110"],
+        "a call no `impl` declares is named, not answered with a hole"
+    );
+    assert!(
+        found[0].message.contains("`Option` has no method `nope`"),
+        "{:?}",
+        found[0]
+    );
+}
+
+#[test]
 fn self_is_the_record_or_a_pointer_to_it() {
     assert_eq!(
         codes(
@@ -1211,7 +1232,11 @@ fn main() {
     }
     text := Bag<string>.empty()
     text.put(\"dux\")
-    println($\"{}\", text.take().unwrap_or(\"?\"))
+    taken := match text.take() {
+        Some(v) => v,
+        None => \"?\",
+    }
+    println($\"{}\", taken)
 }
 "
         ),

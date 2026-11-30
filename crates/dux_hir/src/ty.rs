@@ -3510,14 +3510,30 @@ impl<'a> Checker<'a> {
             }
             // A sum type is a type an `impl` may extend too, and its arguments
             // say what the `impl`'s parameters stand for. A sum type with no
-            // method of that name stays silent: the standard library's methods
-            // on `Option` and `Result` arrive with the milestone that writes
-            // them, and a call asking for one is not the program's mistake.
+            // method of that name is the program's mistake: nothing below this
+            // point can build the call, and answering `Opaque` here used to hand
+            // codegen a call with no function behind it, which compiled, linked
+            // and then hung at run time with no diagnostic anywhere.
             if let Ty::Enum { name: owner, .. } = &base {
                 let key = (owner.clone(), name.name.clone());
                 if let Some(generic) = self.generic_methods.get(&key).cloned() {
                     return self.generic_method(&base, &key, &generic, args, span);
                 }
+                if let Some(signature) = self.methods.get(&key).cloned() {
+                    return self.call_signature(&signature, args, span);
+                }
+                for argument in args {
+                    let _ = self.infer(argument);
+                }
+                self.report(
+                    name.span,
+                    Diagnostic::error(
+                        code::UNDECLARED,
+                        format!("`{owner}` has no method `{}`", name.name),
+                    )
+                    .with_note(format!("methods are declared in an `impl {owner}` block")),
+                );
+                return Ty::Opaque;
             }
             if let Some(owner) = base.record_owner() {
                 let key = (owner.clone(), name.name.clone());
