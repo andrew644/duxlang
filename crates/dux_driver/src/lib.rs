@@ -967,111 +967,140 @@ fn fill_c_modules(
         .unwrap_or_else(|| PathBuf::from("."));
     let mut units: Vec<CUnit> = Vec::new();
     for decl in &mut program.decls {
-        let Decl::Module(module) = decl else {
-            continue;
-        };
-        let headers: Vec<String> = module
-            .attributes
-            .iter()
-            .filter(|attribute| attribute.name == "c_include")
-            .filter_map(|attribute| attribute.string_argument())
-            .map(|header| header.to_string())
-            .collect();
-        if headers.is_empty() {
-            continue;
+        if let Decl::Module(module) = decl {
+            fill_module(
+                module,
+                entry,
+                &home,
+                sources,
+                diagnostics,
+                namespaces,
+                &mut units,
+            );
         }
-        let mut flags: Vec<String> = module
-            .attributes
-            .iter()
-            .filter(|attribute| attribute.name == "c_flag")
-            .filter_map(|attribute| attribute.string_argument())
-            .map(|flag| flag.to_string())
-            .collect();
-        let mut include_paths = vec![home.to_string_lossy().into_owned()];
-        let mut packages: Vec<String> = module
-            .attributes
-            .iter()
-            .filter(|attribute| attribute.name == "c_pkgconfig")
-            .filter_map(|attribute| attribute.string_argument())
-            .map(|package| package.to_string())
-            .collect();
-        // A `[cdeps]` in the manifest is the program saying what it assumes
-        // about C once, for every header the program imports.
-        if let Some((_, manifest)) = find_manifest(entry) {
-            for package in manifest.cdep_packages() {
-                if !packages.contains(&package.to_string()) {
-                    packages.push(package.to_string());
-                }
-            }
-        }
-        for package in packages {
-            match pkg_config(&package, "cflags") {
-                Ok(tokens) => {
-                    for token in tokens {
-                        if let Some(dir) = token.strip_prefix("-I") {
-                            include_paths.push(dir.to_string());
-                        } else if token.starts_with("-D") {
-                            flags.push(token);
-                        }
-                    }
-                }
-                Err(diagnostic) => diagnostics.push(diagnostic),
-            }
-        }
-        // Each header is read on its own, but the namespace speaks with
-        // one voice: declarations that two headers both declare are kept
-        // once, the whole namespace is spelled once, and the translation
-        // unit that carries the definitions includes all of them.
-        let mut declarations: Vec<dux_cinterop::CDecl> = Vec::new();
-        let mut missed: Vec<dux_cinterop::Skipped> = Vec::new();
-        for header in &headers {
-            let request = dux_cinterop::Import {
-                header: header.clone(),
-                flags: flags.clone(),
-                include_paths: include_paths.clone(),
-            };
-            match dux_cinterop::import(&request) {
-                Ok(seen) => {
-                    for declaration in seen.decls {
-                        let clash = declarations.iter().any(|other| {
-                            std::mem::discriminant(other) == std::mem::discriminant(&declaration)
-                                && other.name() == declaration.name()
-                        });
-                        if !clash {
-                            declarations.push(declaration);
-                        }
-                    }
-                    missed.extend(seen.skipped);
-                }
-                Err(failure) => diagnostics.extend(failure),
-            }
-        }
-        let namespace = module.name.name.as_str();
-        let (text, unspellable, mut crossed) = dux_cinterop::spell_report(namespace, &declarations);
-        missed.extend(unspellable);
-        missed.sort_by(|one, other| one.name.cmp(&other.name));
-        missed.dedup();
-        crossed.sort();
-        namespaces.push(CNamespace {
-            namespace: module.name.name.clone(),
-            header: headers.join(", "),
-            crossed,
-            skipped: missed,
-        });
-        let id = sources.add(format!("<c_import {}>", headers.join(", ")), text);
-        let lexed = dux_lexer::lex(sources, id);
-        diagnostics.extend(lexed.diagnostics);
-        let parsed = parse(sources, &lexed.tokens);
-        diagnostics.extend(parsed.diagnostics);
-        module.decls = parsed.program.decls;
-        units.push(CUnit {
-            source: dux_cinterop::c_source(namespace, &headers, &declarations),
-            headers,
-            flags,
-            include_paths,
-        });
     }
     units
+}
+
+/// One module and, unless it is a header waiting to be filled, everything
+/// nested inside it. A header namespace a library file declares is as real
+/// as one the entry file declares: whoever imports the library inherits
+/// the whole view of the C the library was written against.
+#[allow(clippy::too_many_arguments)]
+fn fill_module(
+    module: &mut ModuleDecl,
+    entry: &Path,
+    home: &Path,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+    namespaces: &mut Vec<CNamespace>,
+    units: &mut Vec<CUnit>,
+) {
+    let headers: Vec<String> = module
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.name == "c_include")
+        .filter_map(|attribute| attribute.string_argument())
+        .map(|header| header.to_string())
+        .collect();
+    if headers.is_empty() {
+        for decl in &mut module.decls {
+            if let Decl::Module(inner) = decl {
+                fill_module(inner, entry, home, sources, diagnostics, namespaces, units);
+            }
+        }
+        return;
+    }
+    let mut flags: Vec<String> = module
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.name == "c_flag")
+        .filter_map(|attribute| attribute.string_argument())
+        .map(|flag| flag.to_string())
+        .collect();
+    let mut include_paths = vec![home.to_string_lossy().into_owned()];
+    let mut packages: Vec<String> = module
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.name == "c_pkgconfig")
+        .filter_map(|attribute| attribute.string_argument())
+        .map(|package| package.to_string())
+        .collect();
+    // A `[cdeps]` in the manifest is the program saying what it assumes
+    // about C once, for every header the program imports.
+    if let Some((_, manifest)) = find_manifest(entry) {
+        for package in manifest.cdep_packages() {
+            if !packages.contains(&package.to_string()) {
+                packages.push(package.to_string());
+            }
+        }
+    }
+    for package in packages {
+        match pkg_config(&package, "cflags") {
+            Ok(tokens) => {
+                for token in tokens {
+                    if let Some(dir) = token.strip_prefix("-I") {
+                        include_paths.push(dir.to_string());
+                    } else if token.starts_with("-D") {
+                        flags.push(token);
+                    }
+                }
+            }
+            Err(diagnostic) => diagnostics.push(diagnostic),
+        }
+    }
+    // Each header is read on its own, but the namespace speaks with
+    // one voice: declarations that two headers both declare are kept
+    // once, the whole namespace is spelled once, and the translation
+    // unit that carries the definitions includes all of them.
+    let mut declarations: Vec<dux_cinterop::CDecl> = Vec::new();
+    let mut missed: Vec<dux_cinterop::Skipped> = Vec::new();
+    for header in &headers {
+        let request = dux_cinterop::Import {
+            header: header.clone(),
+            flags: flags.clone(),
+            include_paths: include_paths.clone(),
+        };
+        match dux_cinterop::import(&request) {
+            Ok(seen) => {
+                for declaration in seen.decls {
+                    let clash = declarations.iter().any(|other| {
+                        std::mem::discriminant(other) == std::mem::discriminant(&declaration)
+                            && other.name() == declaration.name()
+                    });
+                    if !clash {
+                        declarations.push(declaration);
+                    }
+                }
+                missed.extend(seen.skipped);
+            }
+            Err(failure) => diagnostics.extend(failure),
+        }
+    }
+    let namespace = module.name.name.as_str();
+    let (text, unspellable, mut crossed) = dux_cinterop::spell_report(namespace, &declarations);
+    missed.extend(unspellable);
+    missed.sort_by(|one, other| one.name.cmp(&other.name));
+    missed.dedup();
+    crossed.sort();
+    namespaces.push(CNamespace {
+        namespace: module.name.name.clone(),
+        header: headers.join(", "),
+        crossed,
+        skipped: missed,
+    });
+    let id = sources.add(format!("<c_import {}>", headers.join(", ")), text);
+    let lexed = dux_lexer::lex(sources, id);
+    diagnostics.extend(lexed.diagnostics);
+    let parsed = parse(sources, &lexed.tokens);
+    diagnostics.extend(parsed.diagnostics);
+    module.decls = parsed.program.decls;
+    units.push(CUnit {
+        source: dux_cinterop::c_source(namespace, &headers, &declarations),
+        headers,
+        flags,
+        include_paths,
+    });
 }
 
 /// The libraries the program's `extern` blocks asked for, in the order they

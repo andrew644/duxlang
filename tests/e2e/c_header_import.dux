@@ -1,0 +1,7 @@
+package main
+import "cns/doubling"
+//@stderr_empty
+
+fn main() {
+    println($"twice={}", doubling.num.cnum_twice(21))
+}
