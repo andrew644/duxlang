@@ -884,6 +884,10 @@ pub(crate) struct Emitter {
     builder: Builder<'static>,
     diagnostics: Vec<Diagnostic>,
     functions: HashMap<String, FunctionValue<'static>>,
+    /// The written steps between error types: a pair of type keys maps to
+    /// the unit key of the `from` that walks them. `?` consults this when
+    /// the failure it holds is not the failure the function hands back.
+    conversions: HashMap<(String, String), String>,
     signatures: HashMap<String, Signature>,
     /// The declared `struct` shapes, by name, waiting to be resolved into a
     /// `StructInfo` (a nominal LLVM struct type plus resolved field types).
@@ -1027,6 +1031,7 @@ impl Emitter {
             builder: context.create_builder(),
             diagnostics: Vec::new(),
             functions: HashMap::new(),
+            conversions: HashMap::new(),
             signatures: HashMap::new(),
             struct_decls: Vec::new(),
             structs: HashMap::new(),
@@ -1224,8 +1229,23 @@ impl Emitter {
         let mut units: Vec<Unit> = functions.iter().map(|decl| Unit::function(decl)).collect();
         for decl in &program.decls {
             if let Decl::Impl(block) = decl {
-                let owner = block.type_name.name.as_str();
                 for method in &block.methods {
+                    let owner: &str = Box::leak(block.owner_of(method).into_boxed_str());
+                    if block.is_conversion(method) {
+                        let key = format!("{owner}.{}", method.name.name);
+                        self.home = self.home_of.get(&key).cloned().unwrap_or_default();
+                        let pair = match (
+                            method.params.first().and_then(|p| self.type_of(&p.ty)),
+                            method.return_ty.as_ref().and_then(|t| self.type_of(t)),
+                        ) {
+                            (Some(from), Some(to)) => Some((from.key(), to.key())),
+                            _ => None,
+                        };
+                        if let Some(pair) = pair {
+                            self.conversions.insert(pair, key);
+                        }
+                        self.home.clear();
+                    }
                     let unit = Unit::method(method, owner);
                     if self.functions.contains_key(&unit.key) {
                         self.diagnostics.push(
@@ -1361,8 +1381,8 @@ impl Emitter {
                 self.home_of.insert(key, home.to_string());
             }
             Decl::Impl(block) => {
-                let owner = format!("{home}{}", block.type_name.name);
                 for method in &block.methods {
+                    let owner = format!("{home}{}", block.owner_of(method));
                     let key = format!("{owner}.{}", method.name.name);
                     self.home_of.insert(key, home.to_string());
                 }
@@ -3786,8 +3806,10 @@ impl Emitter {
         name: &str,
     ) -> Option<(u32, &'static VariantInfo)> {
         let info = self.enum_of(ty)?;
-        if qualifier.is_some_and(|owner| owner != info.name) {
-            return None;
+        if let Some(owner) = qualifier {
+            if self.named_in_home(owner) != info.name {
+                return None;
+            }
         }
         info.variant(name)
     }
@@ -7015,7 +7037,43 @@ impl Emitter {
         let (bad_index, bad) = info.variant(failure)?;
         let (_, good) = info.variant(success)?;
         let (outer_bad_index, outer_bad) = outer.variant(failure)?;
-        if bad.fields.len() != outer_bad.fields.len() {
+        // The failure either walks out unchanged, or it takes a written
+        // step: an `impl From` whose `from` goes from the error carried to
+        // the error returned.
+        let mut step = None;
+        let one_pair = bad.fields.len() == 1
+            && outer_bad.fields.len() == 1
+            && bad.fields[0].1 != outer_bad.fields[0].1;
+        if one_pair {
+            let pair = (bad.fields[0].1.key(), outer_bad.fields[0].1.key());
+            match self
+                .conversions
+                .get(&pair)
+                .cloned()
+                .and_then(|key| self.functions.get(&key).copied())
+            {
+                Some(function) => step = Some(function),
+                None => {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            code::TYPE_MISMATCH,
+                            format!(
+                                "`?` hands back a `{}`; this function carries a `{}`",
+                                bad.fields[0].1.name(),
+                                outer_bad.fields[0].1.name()
+                            ),
+                        )
+                        .with_span(span)
+                        .with_note(format!(
+                            "`impl From<{}, {}>` with a `from` teaches `?` the step",
+                            bad.fields[0].1.name(),
+                            outer_bad.fields[0].1.name()
+                        )),
+                    );
+                    return None;
+                }
+            }
+        } else if bad.fields.len() != outer_bad.fields.len() {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
@@ -7032,7 +7090,7 @@ impl Emitter {
             return None;
         }
         for ((_, mine), (_, wants)) in bad.fields.iter().zip(outer_bad.fields.iter()) {
-            if mine != wants {
+            if mine != wants && !one_pair {
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
@@ -7074,17 +7132,27 @@ impl Emitter {
                 .build_store(self.byte_at(out, outer.tag_at), tag)
                 .ok()?;
         }
-        for (position, (_, field_ty)) in bad.fields.iter().enumerate() {
-            let from = self.byte_at(slot, bad.offsets[position]);
-            let into = self.byte_at(out, outer_bad.offsets[position]);
-            if let Some(array) = field_ty.array_info() {
-                self.copy_array(into, from, array);
-            } else {
-                let held = self
-                    .builder
-                    .build_load(field_ty.llvm(self.context), from, "carry")
-                    .ok()?;
-                let _ = self.builder.build_store(into, held).ok()?;
+        if let Some(function) = step {
+            let carried = bad.fields[0].1;
+            let wants = outer_bad.fields[0].1;
+            let held = self.load(carried, self.byte_at(slot, bad.offsets[0]))?;
+            let held = held.basic()?;
+            let converted = self.invoke(function, vec![held.into()], Some(wants))?;
+            let into = self.byte_at(out, outer_bad.offsets[0]);
+            let _ = self.builder.build_store(into, converted.basic()?).ok()?;
+        } else {
+            for (position, (_, field_ty)) in bad.fields.iter().enumerate() {
+                let from = self.byte_at(slot, bad.offsets[position]);
+                let into = self.byte_at(out, outer_bad.offsets[position]);
+                if let Some(array) = field_ty.array_info() {
+                    self.copy_array(into, from, array);
+                } else {
+                    let held = self
+                        .builder
+                        .build_load(field_ty.llvm(self.context), from, "carry")
+                        .ok()?;
+                    let _ = self.builder.build_store(into, held).ok()?;
+                }
             }
         }
         let handed = self.load(answer, out)?;
@@ -7801,8 +7869,13 @@ impl Emitter {
                 span,
                 ..
             } => {
-                if self.shapes.contains_key(qualifier) {
-                    self.variant_value(module, qualifier, name, &[], &[], *span, expected)
+                let owner = if self.shapes.contains_key(qualifier) {
+                    qualifier.clone()
+                } else {
+                    self.named_in_home(qualifier)
+                };
+                if self.shapes.contains_key(&owner) {
+                    self.variant_value(module, &owner, name, &[], &[], *span, expected)
                 } else {
                     self.unsupported(*span, expression_name(expr));
                     None
@@ -9088,8 +9161,17 @@ impl Emitter {
             Expr::Paren { inner, .. } => self.call(module, inner, args, span, expected),
             Expr::Path {
                 qualifier, name, ..
-            } if self.shapes.contains_key(qualifier) => {
-                self.variant_value(module, qualifier, name, args, &[], span, expected)
+            } if self.shapes.contains_key(qualifier)
+                || self
+                    .shapes
+                    .contains_key(self.named_in_home(qualifier).as_str()) =>
+            {
+                let owner = if self.shapes.contains_key(qualifier) {
+                    qualifier.clone()
+                } else {
+                    self.named_in_home(qualifier)
+                };
+                self.variant_value(module, &owner, name, args, &[], span, expected)
             }
             Expr::Path {
                 qualifier,

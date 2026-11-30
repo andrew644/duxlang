@@ -1,0 +1,68 @@
+package main
+
+// The L-11 probe: `?` takes a written step from one error type to
+// another. The step is an `impl From` with a `from` in it; the pairing
+// is the signature of the `from` itself.
+
+enum Small {
+    Missing(string),
+}
+
+enum Big {
+    Missing(string),
+    Lost,
+}
+
+impl From {
+    fn from(s: Small) -> Big {
+        match s {
+            Small::Missing(what) => return Big::Missing(what),
+        }
+    }
+}
+
+mod gfx {
+    pub enum Tiny {
+        Gone,
+    }
+
+    pub enum Wide {
+        Swallowed,
+    }
+
+    pub impl From<Tiny, Wide> {
+        fn from(_t: Tiny) -> Wide {
+            return Wide::Swallowed
+        }
+    }
+
+    pub fn deep() -> Result<i32, Tiny> {
+        return Err(Tiny::Gone)
+    }
+
+    pub fn shallow() -> Result<i32, Wide> {
+        v := gfx.deep()?
+        return Ok(v)
+    }
+}
+
+fn small_step() -> Result<i32, Small> {
+    return Err(Small::Missing("nothing here"))
+}
+
+fn big_step() -> Result<i32, Big> {
+    v := small_step()?
+    return Ok(v)
+}
+
+fn main() {
+    match big_step() {
+        Ok(_v) => println("big ok"),
+        Err(Big::Missing(what)) => println("big missing: {}", what),
+        Err(Big::Lost) => println("lost"),
+    }
+    match gfx.shallow() {
+        Ok(_v) => println("shallow ok"),
+        Err(_e) => println("swallowed across modules"),
+    }
+}

@@ -350,6 +350,7 @@ fn the_normative_option_and_result_example_runs_the_whole_way_through() {
     assert_eq!(
         stdout,
         "slot = 42\nerror: `slot2` holds no number\nerror: `slot3` is off the board\n\
+         quick slot = 42\nquick error: not a number\n\
          parsed 42\nvalue=7\nnothing found\nforced=7\n"
     );
 }

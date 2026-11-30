@@ -217,8 +217,20 @@ impl Printer {
             Decl::Impl(decl) => {
                 let params = self.type_params(&decl.type_params);
                 let public = self.public(decl.public);
+                let args = if decl.type_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<{}>",
+                        decl.type_args
+                            .iter()
+                            .map(|arg| arg.spelled())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 if decl.methods.is_empty() {
-                    return format!("{public}impl {}{params} {{ }}", decl.type_name.name);
+                    return format!("{public}impl {}{params}{args} {{ }}", decl.type_name.name);
                 }
                 let body = decl
                     .methods
@@ -227,7 +239,7 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 format!(
-                    "{public}impl {}{params} {{\n{body}\n{p}}}",
+                    "{public}impl {}{params}{args} {{\n{body}\n{p}}}",
                     decl.type_name.name
                 )
             }

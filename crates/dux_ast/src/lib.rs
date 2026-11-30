@@ -33,6 +33,53 @@ pub enum StrKind {
     Interpolated,
 }
 
+impl Type {
+    /// The type written out: what a reader would put between backticks in a
+    /// diagnostic, and what an impl's spelled owner is built from.
+    pub fn spelled(&self) -> String {
+        match self {
+            Type::Named { name, args, .. } => {
+                if args.is_empty() {
+                    name.clone()
+                } else {
+                    format!(
+                        "{name}<{}>",
+                        args.iter()
+                            .map(Type::spelled)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
+            Type::Pointer { pointee, .. } => format!("*{}", pointee.spelled()),
+            Type::Slice { element, .. } => format!("[{}]", element.spelled()),
+            Type::Tuple { elements, .. } => format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(Type::spelled)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Type::Function {
+                params, return_ty, ..
+            } => format!(
+                "fn({}){}",
+                params
+                    .iter()
+                    .map(Type::spelled)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                return_ty
+                    .as_ref()
+                    .map(|t| format!(" -> {}", t.spelled()))
+                    .unwrap_or_default()
+            ),
+            _ => "<written>".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
     Named {
@@ -831,8 +878,51 @@ pub struct ImplDecl {
     /// of such an impl is code that means something once a record says what
     /// `A` and `B` are.
     pub type_params: Vec<TypeParam>,
+    /// The type being extended, said with concrete arguments:
+    /// `impl From<VkError, Error>`. A method of such an impl belongs to that
+    /// one pairing — which is how `?` finds a written step from one error
+    /// type to another.
+    pub type_args: Vec<Type>,
     pub methods: Vec<FnDecl>,
     pub span: Span,
+}
+
+impl ImplDecl {
+    /// The owner a method belongs to. Usually that is the impl's name. A
+    /// `From` impl's method belongs to one pairing of error types, and the
+    /// pairing is written in the method's own signature: `fn from(r:
+    /// VkError) -> Error` is `From<VkError, Error>`, which is what `?` looks
+    /// up when the error it carries is not the one the function returns.
+    pub fn owner_of(&self, method: &FnDecl) -> String {
+        if Self::says_from(&self.type_name.name)
+            && self.type_params.is_empty()
+            && method.params.len() == 1
+            && method.type_params.is_empty()
+        {
+            if let Some(returned) = &method.return_ty {
+                return format!(
+                    "{}<{}, {}>",
+                    self.type_name.name,
+                    method.params[0].ty.spelled(),
+                    returned.spelled()
+                );
+            }
+        }
+        self.type_name.name.clone()
+    }
+
+    /// Whether this impl pairs one error type with another: the step `?`
+    /// takes when the failure it holds is not the failure its function
+    /// hands back.
+    pub fn is_conversion(&self, method: &FnDecl) -> bool {
+        Self::says_from(&self.type_name.name) && self.owner_of(method) != self.type_name.name
+    }
+
+    /// Whether a name is `From`, or one module's `From`. `Transform` ends
+    /// these letters too, and is not the same word.
+    fn says_from(name: &str) -> bool {
+        name == "From" || name.ends_with(".From") || name.ends_with("::From")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

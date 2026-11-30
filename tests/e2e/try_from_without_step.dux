@@ -1,0 +1,23 @@
+//@expect-error E0201
+package main
+
+enum Small {
+    Missing(string),
+}
+
+enum Big {
+    Missing(string),
+}
+
+fn small_step() -> Result<i32, Small> {
+    return Ok(1)
+}
+
+fn big_step() -> Result<i32, Big> {
+    v := small_step()?
+    return Ok(v)
+}
+
+fn main() {
+    println("never")
+}

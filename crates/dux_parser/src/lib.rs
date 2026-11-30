@@ -77,6 +77,39 @@ fn path_name(expr: &Expr) -> String {
 fn path_qualifier(expr: &Expr) -> String {
     match expr {
         Expr::Ident { name, .. } => name.clone(),
+        Expr::Path {
+            qualifier, name, ..
+        } => {
+            if qualifier.is_empty() {
+                name.clone()
+            } else {
+                format!("{qualifier}::{name}")
+            }
+        }
+        other => dot_chain(other, ""),
+    }
+}
+
+/// A dotted name written under a path: `gfx.Small` stands as the owner in
+/// `gfx.Small::Missing`. The suffix rides along so recursion can write the
+/// whole chain.
+fn dot_chain(expr: &Expr, suffix: &str) -> String {
+    match expr {
+        Expr::Ident { name, .. } => {
+            if suffix.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}.{suffix}")
+            }
+        }
+        Expr::Field { base, name, .. } => {
+            let suffix = if suffix.is_empty() {
+                name.name.clone()
+            } else {
+                format!("{}.{suffix}", name.name)
+            };
+            dot_chain(base, &suffix)
+        }
         _ => String::new(),
     }
 }
@@ -655,14 +688,35 @@ impl<'a> Parser<'a> {
         self.bump();
         let type_name = self.expect_ident("the type an impl block extends");
         // `impl Pair<A, B>` names the type and, after it, the parameters that
-        // type is written with. Only the parameters are kept: they are what a
-        // method's body needs, and the name between them says nothing new.
-        let type_params = self.type_params();
-        // `impl Pair<A, B>` names the type and, after it, the parameters that
-        // type is written with. Those arguments say nothing the parameters do
-        // not, so they are read past rather than kept.
-        if self.at_type_argument_list() {
-            let _ = self.type_argument_list();
+        // type is written with. `impl From<VkError, Error>` wears the same
+        // coat: its brackets hold concrete types, and `From` is the impl
+        // whose brackets mean arguments rather than parameters.
+        let mut type_params = self.type_params();
+        let mut type_args = if self.at_type_argument_list() {
+            self.type_argument_list()
+        } else {
+            Vec::new()
+        };
+        if type_name.name == "From" {
+            if type_args.is_empty() {
+                type_args = type_params
+                    .iter()
+                    .map(|param| Type::Named {
+                        name: param.name.name.clone(),
+                        args: Vec::new(),
+                        span: param.name.span,
+                    })
+                    .collect();
+            }
+            type_params = type_params
+                .iter()
+                .filter(|param| {
+                    !type_args.iter().any(
+                        |arg| matches!(arg, Type::Named { name, .. } if *name == param.name.name),
+                    )
+                })
+                .cloned()
+                .collect();
         }
         self.expect_punct(Punct::LBrace, "expected `{` to open the impl block");
         let mut methods = Vec::new();
@@ -685,6 +739,7 @@ impl<'a> Parser<'a> {
             public: false,
             type_name,
             type_params,
+            type_args,
             methods,
             span: start.merge(end),
         }
@@ -2964,6 +3019,31 @@ mod tests {
             "{:?}",
             diagnostics[0]
         );
+    }
+
+    #[test]
+    fn a_from_impl_keeps_the_pair_its_brackets_spell() {
+        let (program, diagnostics) = parse_text(
+            "impl From<VkError, Error> {
+    fn from(e: VkError) -> Error {
+        return Error::Vk(e)
+    }
+}
+",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("expected an impl, found {:?}", program.decls[0]);
+        };
+        assert!(
+            block.type_params.is_empty(),
+            "`From`'s brackets hold types, not parameters"
+        );
+        assert_eq!(block.type_args.len(), 2);
+        assert_eq!(block.type_args[0].spelled(), "VkError");
+        let method = &block.methods[0];
+        assert_eq!(block.owner_of(method), "From<VkError, Error>");
+        assert!(block.is_conversion(method));
     }
 
     #[test]

@@ -144,10 +144,22 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         ),
         Decl::Impl(decl) => {
             let mut out = format!(
-                "{pad}{}impl {}{} {{\n",
+                "{pad}{}impl {}{}{} {{\n",
                 dump_public(decl.public),
                 decl.type_name.name,
-                dump_type_params(&decl.type_params)
+                dump_type_params(&decl.type_params),
+                if decl.type_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<{}>",
+                        decl.type_args
+                            .iter()
+                            .map(dump_type)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
             );
             for method in &decl.methods {
                 out.push_str(&dump_fn(method, level + 1));

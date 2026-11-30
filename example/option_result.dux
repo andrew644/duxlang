@@ -26,16 +26,30 @@ fn parse_slot(s: string) -> Result<i32, ParseError> {
     return Ok(value)
 }
 
-// Remapping one error type into another is a match today: `?` / `or else`
-// sugar is a DESIGN open item. A `return` has type `never`, so it types as
-// a match arm. (`load_slot` takes text already off the disk; reading files
-// waits for a standard library.)
+// The long form: remap one error type into another with a written match,
+// so the message can carry what only the caller knows — the source.
 fn load_slot(text: string, source: string) -> Result<i32, string> {
     return match parse_slot(text) {
         Ok(v)                           => Ok(v),
         Err(ParseError::NotANumber)     => Err($"`{source}` holds no number"),
         Err(ParseError::OutOfRange)     => Err($"`{source}` is off the board"),
     }
+}
+
+// The short form: an `impl From` with a `from` teaches `?` the step from
+// one error type to another, once, where it belongs — next to the pair
+// of types. The boundary that needs no extra story is then only a `?`.
+impl From {
+    fn from(e: ParseError) -> string {
+        return match e {
+            ParseError::NotANumber => "not a number",
+            ParseError::OutOfRange => "off the board",
+        }
+    }
+}
+
+fn quick_slot(text: string) -> Result<i32, string> {
+    return Ok(parse_slot(text)?)
 }
 
 fn find(needle: string) -> Option<i32> {
@@ -54,6 +68,15 @@ fn main() {
     match load_slot("123", "slot3") {
         Ok(n)  => println($"slot = {n}"),
         Err(e) => { println($"error: {e}"); del(e) },
+    }
+
+    match quick_slot("42") {
+        Ok(n)  => println($"quick slot = {n}"),
+        Err(e) => println($"quick error: {e}"),
+    }
+    match quick_slot("12x") {
+        Ok(n)  => println($"quick slot = {n}"),
+        Err(e) => println($"quick error: {e}"),
     }
 
     // Pattern conditions are the one piece of sugar we want early: match one

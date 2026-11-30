@@ -2023,3 +2023,16 @@ fn an_align_that_is_not_a_power_of_two_is_refused() {
         "{failure:?}"
     );
 }
+
+#[test]
+fn a_written_step_is_the_path_a_question_mark_walks() {
+    let ir = build(
+        "enum Small {\n    Missing,\n}\nenum Big {\n    Lost,\n}\nimpl From {\n    fn from(s: Small) -> Big {\n        match s {\n            Small::Missing => return Big::Lost,\n        }\n    }\n}\nfn small_step() -> Result<i32, Small> {\n    return Err(Small::Missing)\n}\nfn big_step() -> Result<i32, Big> {\n    v := small_step()?\n    return Ok(v)\n}\nfn main() {\n    println($\"{}\", 1)\n}",
+    )
+    .expect("`?` finds the written step")
+    .ir_text();
+    assert!(
+        ir.contains("dux.From<Small, Big>.from"),
+        "the `from` answers under its pair, and `?` calls it:\n{ir}"
+    );
+}

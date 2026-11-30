@@ -678,6 +678,11 @@ pub(crate) struct Checker<'a> {
     /// Every `enum` in the file, over the two the universe predeclares.
     enums: HashMap<String, Shape>,
     globals: HashMap<String, Context>,
+    /// The written steps between error types: every `impl From` with a
+    /// `from` in it, as the pairing its signature spells. `?` consults
+    /// these when the failure it holds is not the failure the function
+    /// hands back.
+    coercions: Vec<(Ty, Ty)>,
     scopes: Vec<Vec<Context>>,
     result: Ty,
     in_main: bool,
@@ -697,6 +702,7 @@ impl<'a> Checker<'a> {
             generic_methods: HashMap::new(),
             instantiation: Vec::new(),
             read_instantiations: HashSet::new(),
+            coercions: Vec::new(),
             aliases: HashMap::new(),
             enums: sums::prelude()
                 .into_iter()
@@ -1315,15 +1321,28 @@ impl<'a> Checker<'a> {
                     {
                         let wants = &outer_args[1];
                         if wants != error && *wants != Ty::Opaque && *error != Ty::Opaque {
-                            self.error(
+                            if self
+                                .coercions
+                                .iter()
+                                .any(|(from, to)| from == error && to == wants)
+                            {
+                                return answer.clone();
+                            }
+                            let diagnostic = Diagnostic::error(
                                 code::TYPE_MISMATCH,
                                 format!(
                                     "`?` hands back an error of type `{}`, but this function returns `{}`",
                                     error.name(),
                                     wants.name()
                                 ),
-                                span,
-                            );
+                            )
+                            .with_span(span)
+                            .with_note(format!(
+                                "`impl From<{}, {}>` with a `from` teaches `?` the step",
+                                error.name(),
+                                wants.name()
+                            ));
+                            self.report(span, diagnostic);
                             return Ty::Opaque;
                         }
                         answer.clone()
@@ -2665,7 +2684,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Option<(Shape, Vec<Ty>, Payload)> {
         let owner = match owner {
-            Some(owner) => owner.to_string(),
+            Some(owner) => self.at_home(owner, |named| self.enums.contains_key(named)),
             None => match self.owner_of_variant(variant) {
                 Some(owner) => owner,
                 None => {
@@ -4131,6 +4150,22 @@ impl<'a> Checker<'a> {
 
     fn run(mut self) -> Vec<Diagnostic> {
         for entry in self.program.scoped().iter() {
+            self.home = entry.home.clone();
+            if let Decl::Impl(block) = entry.decl {
+                for method in &block.methods {
+                    if !block.is_conversion(method) {
+                        continue;
+                    }
+                    let from = self.resolve_type(&method.params[0].ty);
+                    if let Some(returned) = &method.return_ty {
+                        let to = self.resolve_type(returned);
+                        self.coercions.push((from, to));
+                    }
+                }
+            }
+        }
+        self.home.clear();
+        for entry in self.program.scoped().iter() {
             let home = entry.home.clone();
             self.home = home.clone();
             let decl = entry.decl;
@@ -4183,7 +4218,6 @@ impl<'a> Checker<'a> {
             let home = entry.home.clone();
             self.home = home.clone();
             if let Decl::Impl(block) = entry.decl {
-                let owner = named_owner(&home, &block.type_name.name);
                 let saved = std::mem::take(&mut self.instantiation);
                 self.instantiation = block
                     .type_params
@@ -4191,6 +4225,7 @@ impl<'a> Checker<'a> {
                     .map(|param| (param.name.name.clone(), Ty::Opaque))
                     .collect();
                 for method in &block.methods {
+                    let owner = named_owner(&home, &block.owner_of(method));
                     let mut signature = self.signature(method, false);
                     let mut written = method.params.clone();
                     let receiver = if !written.is_empty() && written[0].name.name == "self" {
