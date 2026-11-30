@@ -1448,9 +1448,19 @@ impl Emitter {
                 Some(Stood::Ty(ty)) => Some(ty),
                 _ if self.alias_depth < 32 && self.stands_for_alias(name) => {
                     let key = self.aliases_key(name);
-                    match self.aliases.get(&key).copied() {
+                    let target = self
+                        .aliases
+                        .get(&key)
+                        .copied()
+                        .or_else(|| self.aliases.get(name).copied());
+                    match target {
                         Some(target) => {
-                            if !self.reachable(&key, *span) {
+                            let spelled = if self.aliases.contains_key(&key) {
+                                key
+                            } else {
+                                name.to_string()
+                            };
+                            if !self.reachable(&spelled, *span) {
                                 return None;
                             }
                             self.alias_depth += 1;
@@ -6746,6 +6756,19 @@ impl Emitter {
         name_span: Span,
         span: Span,
     ) -> Option<Typed> {
+        // `raw.vk.VK_SUCCESS`: a name through two modules is still that
+        // module's constant; the chain is a spelling, not a value to walk.
+        if matches!(base, Expr::Field { .. }) {
+            if let Some(root) = chain_spelling(base) {
+                let named = format!("{root}.{name}");
+                if let Some(c) = self.consts.get(&named).cloned() {
+                    if !self.reachable(&named, span) {
+                        return None;
+                    }
+                    return Some(self.const_reference(&c, None, span));
+                }
+            }
+        }
         // `math.LIMIT`: a name that walks off a module is that module's own,
         // and a module's constant is read the same way a bare one is.
         if let Expr::Ident { name: place, .. } = base {
@@ -12231,6 +12254,14 @@ impl Instance {
 }
 
 /// The name of the function one set of arguments asks for: `max<i32>`.
+fn chain_spelling(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Ident { name, .. } => Some(name.clone()),
+        Expr::Field { base, name, .. } => Some(format!("{}.{}", chain_spelling(base)?, name.name)),
+        _ => None,
+    }
+}
+
 fn spelled(name: &str, bound: &[(String, Stood)]) -> String {
     let parts = bound
         .iter()
