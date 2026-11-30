@@ -54,6 +54,45 @@ pub fn read(path: string) -> Option<string> {
     return Some(room.data() as string)
 }
 
+
+// The whole file as bytes, or `None` when it cannot be read. Unlike `read`,
+// this one keeps the zeros: a PNG and a texture are files too.
+pub fn read_bytes(path: string) -> Option<[]u8> {
+    stream := fopen(path, "rb")
+    if stream == 0 as rawptr {
+        return None
+    }
+    if fseek(stream, 0, SEEK_END) != 0 {
+        fclose(stream)
+        return None
+    }
+    size := ftell(stream)
+    if fseek(stream, 0, 0) != 0 {
+        fclose(stream)
+        return None
+    }
+    room := make(u8, size as usize + 1)
+    if room.data() == 0 as rawptr {
+        fclose(stream)
+        return None
+    }
+    seen := fread(room.data() as *u8, 1, size as usize, stream)
+    fclose(stream)
+    return Some(room[0..seen as usize])
+}
+
+// Bytes out to a file, replacing whatever was there. `true` says every byte
+// arrived.
+pub fn write_bytes(path: string, bytes: []u8) -> bool {
+    stream := fopen(path, "wb")
+    if stream == 0 as rawptr {
+        return false
+    }
+    seen := fwrite(bytes.data() as *c_char, 1, bytes.len(), stream)
+    fclose(stream)
+    return seen == bytes.len()
+}
+
 // Text out to a file, replacing whatever was there. `true` says every byte
 // arrived.
 pub fn write(path: string, text: string) -> bool {

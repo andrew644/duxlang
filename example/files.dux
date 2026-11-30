@@ -23,6 +23,23 @@ fn main() {
         }
     }
 
+    bin := fs.join("/tmp", "dux_files_example.bin")
+    paint := make(u8, 3)
+    paint[0] = 65
+    paint[1] = 0
+    paint[2] = 255
+    println($"wrote: {}", fs.write_bytes(bin, paint))
+    del(paint)
+    match fs.read_bytes(bin) {
+        Some(back) => {
+            println($"bytes {} last={}", back.len(), back[2])
+            del(back)
+        }
+        None => {
+            println($"could not read {bin}")
+        }
+    }
+
     println($"missing: {}", fs.exists("/no/such/file"))
     println($"here: {fs.cwd()}")
 }

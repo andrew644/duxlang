@@ -4,3 +4,5 @@ fs roundtrip len=12
 false
 false
 true true
+wrote=true
+n=4 first=65 mid=255 last=7
