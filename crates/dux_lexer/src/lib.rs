@@ -280,6 +280,22 @@ pub enum Literal {
     Char(char),
 }
 
+/// A run of `//` text the grammar ignores. The formatter is what reads these:
+/// a comment belongs to the program a person wrote, and a tool that rewrites
+/// the text has no business deciding the comment was worth less than the code
+/// it sat next to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub span: Span,
+    pub text: String,
+}
+
+impl Comment {
+    pub fn text<'a>(&self, sources: &'a SourceMap) -> &'a str {
+        &sources.text_of(self.span.file)[self.span.start as usize..self.span.end() as usize]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Token {
     pub kind: TokenKind,
@@ -316,6 +332,7 @@ impl Token {
 #[derive(Debug)]
 pub struct Lexed {
     pub tokens: Vec<Token>,
+    pub comments: Vec<Comment>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -337,6 +354,7 @@ struct Lexer<'a> {
     cursor: usize,
     newline_before: bool,
     tokens: Vec<Token>,
+    comments: Vec<Comment>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -362,11 +380,13 @@ pub fn lex_range(sources: &SourceMap, file: FileId, from: usize, to: usize) -> L
         cursor: 0,
         newline_before: false,
         tokens: Vec::new(),
+        comments: Vec::new(),
         diagnostics: Vec::new(),
     };
     lexer.run();
     Lexed {
         tokens: lexer.tokens,
+        comments: lexer.comments,
         diagnostics: lexer.diagnostics,
     }
 }
@@ -393,9 +413,18 @@ impl<'a> Lexer<'a> {
                     self.newline_before = true;
                 }
                 Some(b'/') if self.peek_at(1) == Some(b'/') => {
+                    let start = self.cursor;
                     while self.cursor < self.bytes.len() && self.peek() != Some(b'\n') {
                         self.cursor += 1;
                     }
+                    self.comments.push(Comment {
+                        span: Span::new(
+                            self.file,
+                            self.base + start as u32,
+                            (self.cursor - start) as u32,
+                        ),
+                        text: self.text[start..self.cursor].to_string(),
+                    });
                 }
                 _ => return,
             }
@@ -1189,5 +1218,31 @@ mod tests {
             kinds("// leading\nx // trailing\n"),
             vec![TokenKind::Ident, TokenKind::Eof]
         );
+    }
+
+    #[test]
+    fn a_comment_keeps_its_text_and_its_place() {
+        let written = "// leading\nx // trailing\n";
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", written);
+        let lexed = lex(&sources, file);
+        assert_eq!(
+            lexed
+                .comments
+                .iter()
+                .map(|c| (c.span.start as usize, c.text.as_str()))
+                .collect::<Vec<(usize, &str)>>(),
+            vec![(0, "// leading"), (written.find("// trailing").unwrap(), "// trailing")]
+        );
+        assert_eq!(lexed.comments[1].text(&sources), "// trailing");
+    }
+
+    #[test]
+    fn a_slash_inside_a_string_is_not_a_comment() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"// not a comment\" // but this is\n");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.comments.len(), 1);
+        assert_eq!(lexed.comments[0].text, "// but this is");
     }
 }
