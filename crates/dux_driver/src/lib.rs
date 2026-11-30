@@ -145,10 +145,13 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
         .all(|d| d.severity != Severity::Error || d.code == code::UNSUPPORTED_IN_BUILD);
     if syntax_clean {
         let resolved = dux_hir::resolve(&program);
+        // A test file has no `main` of its own — the harness brings one — so
+        // the missing entry point must not silence the type checker, which is
+        // the same gate for `duxc test` as for `duxc build`.
         let names_clean = resolved
             .diagnostics
             .iter()
-            .all(|d| d.severity != Severity::Error);
+            .all(|d| d.severity != Severity::Error || d.code == code::NO_MAIN);
         diagnostics.extend(resolved.diagnostics);
         if names_clean {
             diagnostics.extend(dux_hir::check(&program));
