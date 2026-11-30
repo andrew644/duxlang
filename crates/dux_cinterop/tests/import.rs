@@ -440,3 +440,20 @@ fn the_hostile_headers_cross_what_they_can_and_say_what_they_cannot() {
         }
     }
 }
+
+#[test]
+fn a_typedef_over_an_enum_aliases_the_enum_integer() {
+    let text = spell("mini", &mini());
+    assert!(
+        text.contains("type status = c_int"),
+        "a named enum's typedef names the integer the enum sits in:\n{text}"
+    );
+    assert!(
+        text.contains("const ST_FAIL: c_int = -3"),
+        "the enum's values cross under the enum's integer:\n{text}"
+    );
+    assert!(
+        text.contains("fn dux_code(s: status) -> c_int"),
+        "a parameter spelled with the typedef keeps the typedef's name:\n{text}"
+    );
+}

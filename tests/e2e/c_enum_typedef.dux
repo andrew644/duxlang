@@ -1,0 +1,15 @@
+package main
+
+// A typedef over an enum — `VkResult` wears this shape — crosses as an
+// alias of the enum's integer, so a Dux function can name the C type and
+// compare against its values.
+
+#[c_include("c_enum.h")]
+mod ce;
+
+fn main() {
+    s: ce.cstatus = ce.c_flip(-1)
+    println($"code={}", ce.c_code(s))
+    t: ce.cstatus = ce.c_flip(5)
+    println($"ok={} same={}", t, ce.C_OK)
+}

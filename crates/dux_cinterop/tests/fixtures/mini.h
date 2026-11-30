@@ -54,6 +54,13 @@ enum color {
     BLUE
 };
 
+typedef enum status {
+    ST_OK,
+    ST_FAIL = -3,
+} status;
+
+int dux_code(status s);
+
 int dux_add(int a, int b);
 char *dux_name(void);
 double dux_sum(int count, ...);

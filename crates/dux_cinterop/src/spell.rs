@@ -359,6 +359,7 @@ fn typedef_shape(ctx: &Ctx, underlying: &CType) -> bool {
     is_primitive(underlying)
         || ctx.has_record(underlying)
         || fn_typedef(underlying).is_some()
+        || matches!(underlying, CType::Enum(name) if ctx.enum_int(name).is_some())
         || (matches!(underlying, CType::Pointer(_)) && spelling(ctx, underlying).is_some())
 }
 
