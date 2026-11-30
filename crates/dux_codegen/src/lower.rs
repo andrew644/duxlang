@@ -11750,15 +11750,38 @@ impl Emitter {
         }
     }
 
-    /// An array length the lowering can count: a literal, or the value a
-    /// `const` parameter was handed.
+    /// An array length the lowering can count: a literal, the value a `const`
+    /// parameter was handed, or the value a `const` holds.
     fn const_length(&self, len: &Expr) -> Option<u64> {
         match len {
             Expr::Int { value, .. } => u64::try_from(*value).ok(),
             Expr::Ident { name, .. } => match self.stands_for(name) {
                 Some(Stood::Const(value)) => Some(value),
-                _ => None,
+                _ => self.counted(name),
             },
+            _ => None,
+        }
+    }
+
+    /// The value a named `const` holds. A `const` of the module being lowered
+    /// is keyed by the name it was written with, and one reached across
+    /// modules by the qualified name; a length spelled bare in a module that
+    /// is not `main` is only ever the one that module declares, so a lone
+    /// suffix match answers. More than one is ambiguity the lowering will not
+    /// guess between.
+    fn counted(&self, name: &str) -> Option<u64> {
+        let suffix = format!(".{name}");
+        let found: Vec<&Const> = self
+            .consts
+            .iter()
+            .filter(|(key, _)| key == &name || key.ends_with(&suffix))
+            .map(|(_, held)| held)
+            .collect();
+        let [held] = found.as_slice() else {
+            return None;
+        };
+        match &held.value {
+            ConstValue::Int(value) => u64::try_from(*value).ok(),
             _ => None,
         }
     }

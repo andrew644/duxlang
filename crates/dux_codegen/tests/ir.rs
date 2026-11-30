@@ -1877,6 +1877,23 @@ fn main() {
 }
 
 #[test]
+fn a_const_answers_a_length_a_global_is_declared_over() {
+    let ir = build(
+        "const WIDTH: usize = 4
+global ROW: [i32; WIDTH] = [1, 2, 3, 4]
+fn main() {
+    println($\"{}\", ROW[1])
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("[4 x i32]"),
+        "the `const` said four, so the table is four wide:\n{ir}"
+    );
+}
+
+#[test]
 fn a_method_of_a_generic_record_is_emitted_once_per_receiver() {
     let ir = build(
         r#"struct Cell<T> {
