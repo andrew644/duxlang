@@ -1,0 +1,18 @@
+//@exit 2
+//@stderr dux: panicked
+
+
+// `panic(reason)` is a `Never`: a match arm that panics never has to agree
+// with the arms that answer, because nothing walks out of it.
+
+fn describe(v: i32) -> string {
+    return match v {
+        1 => "one",
+        _ => panic("no name for that number"),
+    }
+}
+
+fn main() {
+    println($"said={}", describe(1))
+    println(describe(9))
+}

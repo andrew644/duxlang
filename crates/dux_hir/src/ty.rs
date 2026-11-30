@@ -598,6 +598,9 @@ fn builtin_result(name: &str) -> Option<Ty> {
         // `debug_assert` only speaks in a debug build, which is the lowering's
         // question, not the checker's.
         "assert" | "debug_assert" => Some(Ty::Unit),
+        // `panic(reason)` stops the program where it stands: an arm that
+        // panics has no type to agree on, because no value comes out of it.
+        "panic" => Some(Ty::Never),
         _ => None,
     }
 }

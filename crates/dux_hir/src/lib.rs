@@ -51,6 +51,7 @@ const UNIVERSE: &[&str] = &[
     "context",
     "assert",
     "debug_assert",
+    "panic",
     "Some",
     "None",
     "Ok",

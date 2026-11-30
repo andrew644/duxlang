@@ -1862,17 +1862,14 @@ impl<'a> Parser<'a> {
                     let name = self.expect_ident("field name");
                     let span = expr.span().merge(name.span);
                     // `mathx.Size { w: 3 }`: a name written through the module
-                    // it lives in is still the name of a record.
-                    if let (Some(qualifier), true) = (
-                        match &expr {
-                            Expr::Ident { name, .. } => Some(name.clone()),
-                            _ => None,
-                        },
-                        self.at_struct_literal(),
-                    ) {
-                        let spelled = format!("{qualifier}.{}", name.name);
-                        expr = self.struct_literal(spelled, expr.span().merge(name.span));
-                        continue;
+                    // it lives in — however many modules deep — is still the
+                    // name of a record.
+                    if self.at_struct_literal() {
+                        let spelled = dot_chain(&expr, &name.name);
+                        if !spelled.is_empty() {
+                            expr = self.struct_literal(spelled, expr.span().merge(name.span));
+                            continue;
+                        }
                     }
                     expr = Expr::Field {
                         base: Box::new(expr),
@@ -2842,6 +2839,21 @@ mod tests {
 
     fn codes(text: &str) -> Vec<&'static str> {
         parse_text(text).1.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn a_literal_named_two_modules_deep_still_opens_its_brace() {
+        let (program, diagnostics) = parse_text("fn main() { x := ns.sub.Size { w: 3, h: 4 } }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let main = program.find_function("main").expect("main");
+        let Stmt::Binding {
+            value: Some(Expr::StructLiteral { name, .. }),
+            ..
+        } = &main.body.stmts[0]
+        else {
+            panic!("expected a struct value: {:?}", main.body.stmts[0]);
+        };
+        assert_eq!(name, "ns.sub.Size");
     }
 
     #[test]

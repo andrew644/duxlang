@@ -3990,6 +3990,46 @@ impl Emitter {
     /// `debug_assert` says the same until a release build decides the check
     /// is not worth its price. The condition still runs in a release build;
     /// only the stopping stands aside.
+    /// `panic(reason)` is the engine saying that one of its own invariants
+    /// broke. The reason prints, the program stops, and nothing after the
+    /// call is typed: no value ever walks out of a panic.
+    fn panic_builtin(
+        &mut self,
+        module: &Module<'static>,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Typed> {
+        if args.len() != 1 {
+            self.unsupported(span, "`panic` with anything but one reason");
+            return None;
+        }
+        let reason = self.expr(module, &args[0], None)?;
+        if reason.ty != DuxType::Str {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`panic` reads a string reason, and `{}` is not one",
+                        reason.ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return None;
+        }
+        self.write_text(module, reason, true)?;
+        let file = self.sources.name_of(span.file).to_string();
+        let line = self.sources.line_col(span.file, span.start).0;
+        self.trap(
+            module,
+            &format!(
+                "dux: panicked at {file}:{line}
+"
+            ),
+        );
+        Some(Typed::void())
+    }
+
     fn assert_builtin(
         &mut self,
         module: &Module<'static>,
@@ -9419,6 +9459,9 @@ impl Emitter {
         }
         if (name == "assert" || name == "debug_assert") && !self.functions.contains_key(name) {
             return self.assert_builtin(module, name, args, span);
+        }
+        if name == "panic" && !self.functions.contains_key(name) {
+            return self.panic_builtin(module, args, span);
         }
         if self.generic_fns.contains_key(name) {
             return self.generic_call(module, name, &[], args, span);
