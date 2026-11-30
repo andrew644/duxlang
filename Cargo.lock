@@ -38,6 +38,7 @@ dependencies = [
 name = "dux_ast"
 version = "0.1.0"
 dependencies = [
+ "dux_lexer",
  "dux_source",
 ]
 

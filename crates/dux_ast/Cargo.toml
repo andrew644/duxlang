@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 dux_source = { workspace = true }
+dux_lexer = { workspace = true }
+

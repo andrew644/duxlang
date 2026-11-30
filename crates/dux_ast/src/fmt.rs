@@ -3,18 +3,210 @@
 //! space indentation, one blank line between top level declarations) and the
 //! parenthesisation is derived from the tree, never from the original text.
 //!
-//! Comments are not part of the AST, so formatting drops them; a file worth
-//! its comments should not be formatted until the lexer attaches them.
+//! Comments are not part of the AST, so the printer cannot see them. It does
+//! know where every declaration, statement, field, variant and arm came from,
+//! so each line it lays down carries the source span it stands for; a placing
+//! pass walks those spans beside the comments the lexer kept and sets each one
+//! down where it was written — beside the code it trailed, or on its own line
+//! above the code it introduced. A comment sitting inside something the printer
+//! flattened onto its own line has no line to live on: the pass says so, and
+//! the file is left exactly as it was found rather than rewritten around a
+//! comment nobody would recognise.
 
 use crate::*;
+use dux_lexer::Comment;
+use dux_source::Span;
 
-pub fn format(program: &Program) -> String {
+const MARK: char = '\u{1}';
+
+#[derive(Debug)]
+pub struct Formatted {
+    pub text: String,
+    pub lost: Vec<Span>,
+}
+
+struct Mark {
+    start: u32,
+    end: u32,
+    flush: usize,
+    kind: char,
+}
+
+fn line_mark(start: u32, end: u32, flush: usize, kind: char) -> String {
+    format!("{MARK}{start}:{end}:{flush}:{kind}{MARK}")
+}
+
+fn opener(span: Span, flush: usize) -> String {
+    line_mark(span.start, span.end(), flush, 'o')
+}
+
+fn leaf(span: Span, flush: usize) -> String {
+    line_mark(span.start, span.end(), flush, 'l')
+}
+
+fn closing(end: u32, flush: usize) -> String {
+    format!("{MARK}{end}:{end}:{flush}:o{MARK}\n")
+}
+
+fn take_mark(line: &str) -> (Option<Mark>, &str) {
+    let Some(rest) = line.strip_prefix(MARK) else {
+        return (None, line);
+    };
+    let Some(close) = rest.find(MARK) else {
+        return (None, line);
+    };
+    let bits: Vec<&str> = rest[..close].split(':').collect();
+    let [start, end, flush, kind] = bits.as_slice() else {
+        return (None, line);
+    };
+    let (Ok(start), Ok(end), Ok(flush)) = (start.parse(), end.parse(), flush.parse()) else {
+        return (None, line);
+    };
+    let Some(kind) = kind.chars().next() else {
+        return (None, line);
+    };
+    (
+        Some(Mark {
+            start,
+            end,
+            flush,
+            kind,
+        }),
+        &rest[close + MARK.len_utf8()..],
+    )
+}
+
+struct Lines {
+    text: String,
+    starts: Vec<usize>,
+}
+
+impl Lines {
+    fn new(source: &str) -> Self {
+        Self {
+            text: source.to_string(),
+            starts: std::iter::once(0)
+                .chain(
+                    source
+                        .char_indices()
+                        .filter_map(|(i, c)| (c == '\n').then_some(i + 1)),
+                )
+                .collect(),
+        }
+    }
+
+    /// Whether the `//` written here follows code on its own line, which is
+    /// what makes a comment belong beside that line rather than above the
+    /// next one.
+    fn trails_code(&self, offset: u32) -> bool {
+        let start = self.starts[self.line_of(offset)];
+        self.text[start..offset as usize]
+            .chars()
+            .any(|ch| !ch.is_whitespace())
+    }
+
+    fn line_of(&self, offset: u32) -> usize {
+        self.starts.partition_point(|start| *start <= offset as usize) - 1
+    }
+}
+
+fn set_down(
+    comment: &Comment,
+    flush: usize,
+    previous: Option<(u32, u32, char)>,
+    descending: bool,
+    lines: &Lines,
+    out: &mut Vec<String>,
+    lost: &mut Vec<Span>,
+) {
+    let text = comment.text.trim_end();
+    let buried = !descending
+        && previous.is_some_and(|(start, end, kind)| {
+            kind == 'l' && comment.span.start >= start && comment.span.start < end
+        });
+    if buried {
+        lost.push(comment.span);
+        return;
+    }
+    if lines.trails_code(comment.span.start) {
+        if let Some(last) = out.last_mut() {
+            if !last.trim().is_empty() {
+                last.push(' ');
+                last.push_str(text);
+                return;
+            }
+        }
+    }
+    out.push(format!("{}{text}", pad(flush)));
+}
+
+fn place(laced: String, comments: &[Comment], source: &str) -> Formatted {
+    let lines = Lines::new(source);
+    let mut parts: Vec<&str> = laced.split('\n').collect();
+    if parts.last() == Some(&"") {
+        parts.pop();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut open: Vec<(u32, u32)> = Vec::new();
+    let mut previous: Option<(u32, u32, char)> = None;
+    let mut next = 0;
+    let mut lost = Vec::new();
+    for raw in parts {
+        let (mark, rest) = take_mark(raw);
+        if let Some(mark) = &mark {
+            let descending = previous.is_some_and(|(_, end, _)| mark.start < end);
+            while next < comments.len() && comments[next].span.start < mark.start {
+                set_down(
+                    &comments[next],
+                    mark.flush,
+                    previous,
+                    descending,
+                    &lines,
+                    &mut out,
+                    &mut lost,
+                );
+                next += 1;
+            }
+            while open.last().is_some_and(|(_, end)| *end <= mark.start) {
+                open.pop();
+            }
+            open.push((mark.start, mark.end));
+            previous = Some((mark.start, mark.end, mark.kind));
+        }
+        if mark.is_some() && rest.is_empty() {
+            continue;
+        }
+        out.push(rest.to_string());
+    }
+    while next < comments.len() {
+        set_down(&comments[next], 0, previous, false, &lines, &mut out, &mut lost);
+        next += 1;
+    }
+    if !lost.is_empty() {
+        return Formatted {
+            text: source.to_string(),
+            lost,
+        };
+    }
+    Formatted {
+        text: if out.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", out.join("\n"))
+        },
+        lost,
+    }
+}
+
+pub fn format(program: &Program, comments: &[Comment], source: &str) -> Formatted {
     let printer = Printer;
     let mut out = String::new();
     if let Some(package) = &program.package {
+        out.push_str(&opener(package.span, 0));
         out.push_str(&format!("package {}\n", package.name));
     }
     for import in &program.imports {
+        out.push_str(&opener(import.span, 0));
         out.push_str(&format!("import \"{}\"\n", import.path));
     }
     for decl in &program.decls {
@@ -24,7 +216,7 @@ pub fn format(program: &Program) -> String {
         out.push_str(&printer.decl(decl, 0));
         out.push('\n');
     }
-    out
+    place(out, comments, source)
 }
 
 struct Printer;
@@ -121,6 +313,13 @@ impl Printer {
     }
 
     fn decl(&self, decl: &Decl, level: usize) -> String {
+        if matches!(decl, Decl::Fn(_)) {
+            return self.decl_text(decl, level);
+        }
+        format!("{}{}", opener(decl.span(), level), self.decl_text(decl, level))
+    }
+
+    fn decl_text(&self, decl: &Decl, level: usize) -> String {
         let p = pad(level);
         match decl {
             Decl::Fn(function) => self.function(function, level, false),
@@ -140,14 +339,18 @@ impl Printer {
                     .iter()
                     .map(|field| {
                         format!(
-                            "{}{}: {},\n",
+                            "{}{}{}: {},\n",
+                            leaf(field.span, level + 1),
                             pad(level + 1),
                             field.name.name,
                             self.ty(&field.ty)
                         )
                     })
                     .collect::<String>();
-                format!("{head} {{\n{body}{p}}}")
+                format!(
+                    "{head} {{\n{body}{}{p}}}",
+                    closing(decl.span.end(), level + 1)
+                )
             }
             Decl::Enum(decl) => {
                 let head = format!(
@@ -183,10 +386,18 @@ impl Printer {
                                     .join(", ")
                             ),
                         };
-                        format!("{}{}{body}\n", pad(level + 1), variant.name.name)
+                        format!(
+                            "{}{}{}{body}\n",
+                            leaf(variant.span, level + 1),
+                            pad(level + 1),
+                            variant.name.name
+                        )
                     })
                     .collect::<String>();
-                format!("{head} {{\n{body}{p}}}")
+                format!(
+                    "{head} {{\n{body}{}{p}}}",
+                    closing(decl.span.end(), level + 1)
+                )
             }
             Decl::Const(decl) => format!(
                 "{}{}const {}{} = {}",
@@ -239,8 +450,9 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 format!(
-                    "{public}impl {}{params}{args} {{\n{body}\n{p}}}",
-                    decl.type_name.name
+                    "{public}impl {}{params}{args} {{\n{body}\n{}{p}}}",
+                    decl.type_name.name,
+                    closing(decl.span.end(), level + 1)
                 )
             }
             Decl::Module(decl) => {
@@ -260,8 +472,9 @@ impl Printer {
 ",
                     );
                 format!(
-                    "{attributes}{public}mod {} {{\n{body}\n{p}}}",
-                    decl.name.name
+                    "{attributes}{public}mod {} {{\n{body}\n{}{p}}}",
+                    decl.name.name,
+                    closing(decl.span.end(), level + 1)
                 )
             }
             Decl::Extern(block) => {
@@ -277,8 +490,9 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join("\n");
                 format!(
-                    "{p}{attributes}{public}extern \"{}\" {{\n{body}\n{p}}}",
-                    block.abi
+                    "{p}{attributes}{public}extern \"{}\" {{\n{body}\n{}{p}}}",
+                    block.abi,
+                    closing(block.span.end(), level + 1)
                 )
             }
             Decl::Error { .. } => format!("{p}<error>"),
@@ -309,13 +523,21 @@ impl Printer {
         // An `extern "C"` block declares signatures without bodies, and the
         // grammar separates declarations with newlines, not semicolons: what
         // the printer writes must be what the parser reads.
+        let mark = opener(function.span, level);
         if signature_only && function.body.stmts.is_empty() {
-            return head;
+            return format!("{mark}{head}");
         }
         if function.body.stmts.is_empty() {
-            return format!("{head} {{\n{p}}}");
+            return format!(
+                "{mark}{head} {{\n{}{p}}}",
+                closing(function.body.span.end(), level + 1)
+            );
         }
-        format!("{head} {{\n{}{p}}}", self.block(&function.body, level + 1))
+        format!(
+            "{mark}{head} {{\n{}{}{p}}}",
+            self.block(&function.body, level + 1),
+            closing(function.body.span.end(), level + 1)
+        )
     }
 
     fn param(&self, param: &Param) -> String {
@@ -438,7 +660,7 @@ impl Printer {
         block
             .stmts
             .iter()
-            .map(|stmt| format!("{}\n", self.stmt(stmt, level)))
+            .map(|stmt| format!("{}{}\n", leaf(stmt.span(), level), self.stmt(stmt, level)))
             .collect()
     }
 
@@ -557,21 +779,35 @@ impl Printer {
                 };
                 format!("{head}\n{}{p}}}", self.block(body, level + 1))
             }
-            Stmt::Match { subject, arms, .. } => {
-                format!("{p}{}", self.match_expression(subject, arms, level))
+            Stmt::Match { subject, arms, span } => {
+                format!("{p}{}", self.match_expression(subject, arms, level, span.end()))
             }
             Stmt::Error { .. } => format!("{p}<error>"),
         }
     }
 
-    fn match_expression(&self, subject: &Expr, arms: &[MatchArm], level: usize) -> String {
+    fn match_expression(
+        &self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        level: usize,
+        end: u32,
+    ) -> String {
         let body = arms
             .iter()
-            .map(|arm| format!("{}{},\n", pad(level + 1), self.arm(arm, level + 1)))
+            .map(|arm| {
+                format!(
+                    "{}{}{},\n",
+                    leaf(arm.span, level + 1),
+                    pad(level + 1),
+                    self.arm(arm, level + 1)
+                )
+            })
             .collect::<String>();
         format!(
-            "match {} {{\n{body}{}}}",
+            "match {} {{\n{body}{}{}}}",
             self.expr(subject, level),
+            closing(end, level + 1),
             pad(level)
         )
     }
@@ -827,7 +1063,9 @@ impl Printer {
             Expr::CondBinding { pattern, value, .. } => {
                 format!("{} := {}", self.pattern(pattern), self.expr(value, level))
             }
-            Expr::Match { subject, arms, .. } => self.match_expression(subject, arms, level),
+            Expr::Match { subject, arms, span } => {
+                self.match_expression(subject, arms, level, span.end())
+            }
             Expr::InterpString { parts, .. } => interpolation(parts),
             Expr::If {
                 cond,

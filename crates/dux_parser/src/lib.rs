@@ -2979,7 +2979,7 @@ mod tests {
         let (program, diagnostics) =
             parse_text("pub fn shown() -> i32 {\n    return 1\n}\nfn plain() {\n}\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let text = dux_ast::fmt::format(&program);
+        let text = dux_ast::fmt::format(&program, &[], "").text;
         assert!(text.contains("pub fn shown"), "{text}");
         assert!(
             !text.contains("pub fn plain"),

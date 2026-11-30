@@ -339,9 +339,13 @@ fn load_imports(
 pub struct FormattedFile {
     pub original: String,
     pub text: String,
+    /// Comments the printer had nowhere to put. A file with any of these is
+    /// left exactly as it was found: a formatter that moves a comment to a
+    /// place nobody wrote it is no better than one that drops it.
+    pub lost: Vec<dux_source::Span>,
 }
 
-pub fn format_text(name: &str, text: &str) -> Result<String, Failure> {
+pub fn format_text(name: &str, text: &str) -> Result<Formatted, Failure> {
     let mut sources = SourceMap::new();
     let file = sources.add(name, text);
     let lexed = dux_lexer::lex(&sources, file);
@@ -354,8 +358,10 @@ pub fn format_text(name: &str, text: &str) -> Result<String, Failure> {
             diagnostics,
         });
     }
-    Ok(dux_ast::fmt::format(&parsed.program))
+    Ok(dux_ast::fmt::format(&parsed.program, &lexed.comments, text))
 }
+
+pub use dux_ast::fmt::Formatted;
 
 pub fn format_path(path: &std::path::Path) -> Result<FormattedFile, Failure> {
     let original = std::fs::read_to_string(path).map_err(|e| {
@@ -364,8 +370,12 @@ pub fn format_path(path: &std::path::Path) -> Result<FormattedFile, Failure> {
             format!("cannot read {}: {e}", path.display()),
         )])
     })?;
-    let text = format_text(&path.display().to_string(), &original)?;
-    Ok(FormattedFile { original, text })
+    let formatted = format_text(&path.display().to_string(), &original)?;
+    Ok(FormattedFile {
+        original,
+        text: formatted.text,
+        lost: formatted.lost,
+    })
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

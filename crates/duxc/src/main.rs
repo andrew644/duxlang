@@ -266,9 +266,21 @@ fn fmt(paths: &[PathBuf], check: bool, err: &mut impl Write) -> ExitCode {
     files.sort();
     files.dedup();
     let mut unformatted = Vec::new();
+    let mut keep = false;
     for file in &files {
         match dux_driver::format_path(file) {
             Ok(formatted) => {
+                if !formatted.lost.is_empty() {
+                    let _ = writeln!(
+                        err,
+                        "{}: {} comment(s) have no line to live on, so {} keeps its text",
+                        file.display(),
+                        formatted.lost.len(),
+                        file.display()
+                    );
+                    keep = true;
+                    continue;
+                }
                 if formatted.text == formatted.original {
                     continue;
                 }
@@ -292,7 +304,7 @@ fn fmt(paths: &[PathBuf], check: bool, err: &mut impl Write) -> ExitCode {
             }
         }
     }
-    if failed {
+    if failed || keep {
         return ExitCode::FAILURE;
     }
     if check {
@@ -459,8 +471,45 @@ fn exit_of(code: i32) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_of, test_files};
+    use super::{exit_of, fmt, test_files};
+    use std::io::Write;
     use std::path::Path;
+
+    fn shape(name: &str, source: &str) -> (String, String, std::process::ExitCode) {
+        let root = std::env::temp_dir().join(format!("dux-fmt-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("t.dux");
+        std::fs::write(&file, source).unwrap();
+        let mut err = Vec::new();
+        let code = fmt(&[file.clone()], false, &mut err);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        (text, String::from_utf8_lossy(&err).into_owned(), code)
+    }
+
+    #[test]
+    fn formatting_keeps_the_comments_it_is_given() {
+        let (text, err, code) = shape(
+            "keeps",
+            "// the entry.\nfn main() {\n    x := 1 // one\n    // done\n}\n",
+        );
+        assert_eq!(code, std::process::ExitCode::SUCCESS, "{err}");
+        assert_eq!(
+            text,
+            "// the entry.\nfn main() {\n    x := 1 // one\n    // done\n}\n"
+        );
+        assert!(err.is_empty(), "{err}");
+    }
+
+    #[test]
+    fn a_comment_with_nowhere_to_live_leaves_the_file_alone() {
+        let source = "fn main() {\n    f(1, // between two arguments\n     2)\n}\n";
+        let (text, err, code) = shape("nowhere", source);
+        assert_eq!(code, std::process::ExitCode::FAILURE);
+        assert_eq!(text, source, "a file the printer cannot lay down honestly is not touched");
+        assert!(err.contains("keeps its text"), "{err}");
+    }
 
     #[test]
     fn a_directory_lends_its_tests_from_any_depth() {

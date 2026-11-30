@@ -32,12 +32,15 @@ fn parse_dump(name: &str, text: &str) -> Result<String, Vec<Diagnostic>> {
 fn assert_round_trips(path: &Path) -> bool {
     let name = path.display().to_string();
     let source = std::fs::read_to_string(path).expect("corpus file is readable");
-    let Ok(formatted) = format_text(&name, &source) else {
+    let Ok(shaped) = format_text(&name, &source) else {
         return false;
     };
+    let formatted = shaped.text;
     assert_eq!(
         formatted,
-        format_text(&name, &formatted).expect("formatted output re-formats"),
+        format_text(&name, &formatted)
+            .expect("formatted output re-formats")
+            .text,
         "{name}: formatting is not idempotent"
     );
     let original_dump = parse_dump(&name, &source).expect("corpus file parses before formatting");
@@ -107,7 +110,7 @@ fn a_broken_file_is_refused_with_its_diagnostics() {
 #[test]
 fn layout_is_canonical_regardless_of_source_layout() {
     let source = "package   main\nimport \"std/mem\"\nfn  main( ) {\nprintln(  \"hi\" ) ;\nx:=1;\n}\nstruct P{x:i32,y:i32}\n";
-    let formatted = format_text("app.dux", source).expect("the snippet parses");
+    let formatted = format_text("app.dux", source).expect("the snippet parses").text;
     assert_eq!(
         formatted,
         concat!(
@@ -139,7 +142,9 @@ fn literals_keep_their_canonical_spelling() {
         "    println($\"a={} b { 1 + 2 } c{{d}}\", a)\n",
         "}\n",
     );
-    let formatted = format_text("literals.dux", source).expect("the snippet parses");
+    let formatted = format_text("literals.dux", source)
+        .expect("the snippet parses")
+        .text;
     assert_eq!(
         formatted,
         concat!(
@@ -199,7 +204,7 @@ fn declarations_keep_their_shapes() {
         "    neg := -x\n",
         "}\n",
     );
-    let formatted = format_text("shapes.dux", source).expect("the snippet parses");
+    let formatted = format_text("shapes.dux", source).expect("the snippet parses").text;
     assert_eq!(
         formatted,
         concat!(
