@@ -556,6 +556,60 @@ fn test_functions(analyzed: &Analyzed) -> Result<Vec<(String, Span, bool)>, Fail
 /// test runs exactly as `duxc run` would run it — same context, same debug
 /// runtime, same exit through `atexit` — and the executable is alone, so
 /// whatever it prints and leaks belongs to that one test.
+fn build_verdict(name: &str, span: Span) -> Stmt {
+    Stmt::Match {
+        subject: Expr::Call {
+            callee: Box::new(Expr::Ident {
+                name: name.to_string(),
+                span,
+            }),
+            args: Vec::new(),
+            span,
+        },
+        arms: vec![
+            MatchArm {
+                pattern: Pattern::Tuple {
+                    qualifier: None,
+                    name: "Ok".to_string(),
+                    elements: vec![Pattern::Wildcard { span }],
+                    span,
+                },
+                guard: None,
+                body: MatchBody::Block(Block {
+                    stmts: Vec::new(),
+                    span,
+                }),
+                span,
+            },
+            MatchArm {
+                pattern: Pattern::Tuple {
+                    qualifier: None,
+                    name: "Err".to_string(),
+                    elements: vec![Pattern::Wildcard { span }],
+                    span,
+                },
+                guard: None,
+                body: MatchBody::Block(Block {
+                    stmts: vec![Stmt::Expr {
+                        expr: Expr::Call {
+                            callee: Box::new(Expr::Ident {
+                                name: "assert".to_string(),
+                                span,
+                            }),
+                            args: vec![Expr::Bool { value: false, span }],
+                            span,
+                        },
+                        span,
+                    }],
+                    span,
+                }),
+                span,
+            },
+        ],
+        span,
+    }
+}
+
 fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Program {
     let mut decls: Vec<Decl> = program
         .decls
@@ -571,71 +625,21 @@ fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Pro
         params: Vec::new(),
         return_ty: None,
         body: Block {
-            stmts: vec![Stmt::Expr {
-                expr: if verdict {
-                    Expr::Match {
-                        subject: Box::new(Expr::Call {
-                            callee: Box::new(Expr::Ident {
-                                name: name.to_string(),
-                                span,
-                            }),
-                            args: Vec::new(),
-                            span,
-                        }),
-                        arms: vec![
-                            MatchArm {
-                                pattern: Pattern::Tuple {
-                                    qualifier: None,
-                                    name: "Ok".to_string(),
-                                    elements: vec![Pattern::Wildcard { span }],
-                                    span,
-                                },
-                                guard: None,
-                                body: MatchBody::Block(Block {
-                                    stmts: Vec::new(),
-                                    span,
-                                }),
-                                span,
-                            },
-                            MatchArm {
-                                pattern: Pattern::Tuple {
-                                    qualifier: None,
-                                    name: "Err".to_string(),
-                                    elements: vec![Pattern::Wildcard { span }],
-                                    span,
-                                },
-                                guard: None,
-                                body: MatchBody::Block(Block {
-                                    stmts: vec![Stmt::Expr {
-                                        expr: Expr::Call {
-                                            callee: Box::new(Expr::Ident {
-                                                name: "assert".to_string(),
-                                                span,
-                                            }),
-                                            args: vec![Expr::Bool { value: false, span }],
-                                            span,
-                                        },
-                                        span,
-                                    }],
-                                    span,
-                                }),
-                                span,
-                            },
-                        ],
-                        span,
-                    }
-                } else {
-                    Expr::Call {
+            stmts: if verdict {
+                vec![build_verdict(name, span)]
+            } else {
+                vec![Stmt::Expr {
+                    expr: Expr::Call {
                         callee: Box::new(Expr::Ident {
                             name: name.to_string(),
                             span,
                         }),
                         args: Vec::new(),
                         span,
-                    }
-                },
-                span,
-            }],
+                    },
+                    span,
+                }]
+            },
             span,
         },
         span,

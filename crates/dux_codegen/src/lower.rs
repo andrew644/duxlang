@@ -6769,6 +6769,40 @@ impl Emitter {
     /// `base.name` where `base` is a record. A place reaches its field
     /// directly; a value is stored to a temporary first, so `f().x` works
     /// without every call having to allocate.
+    /// The record a dot walks off: the holder of the field being called. A
+    /// local, a dereferenced pointer, or a field that auto-derefs.
+    fn record_behind_the_dot(&self, base: &Expr) -> Option<&'static str> {
+        fn struct_of(ty: DuxType) -> Option<&'static str> {
+            match ty {
+                DuxType::Struct(shape) => Some(shape.spelled.as_str()),
+                DuxType::Pointer(target) => struct_of(*target),
+                _ => None,
+            }
+        }
+        match base {
+            Expr::Ident { name, .. } => self.slot_of(name).and_then(|(ty, _)| struct_of(ty)),
+            Expr::Paren { inner, .. } => match inner.as_ref() {
+                Expr::Unary { operand, .. } => match operand.as_ref() {
+                    Expr::Ident { name, .. } => {
+                        self.slot_of(name).and_then(|(ty, _)| struct_of(ty))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            Expr::Field { base, name, .. } => {
+                let owner = self.record_behind_the_dot(base)?;
+                let (_, field) = self
+                    .struct_fields
+                    .get(owner)?
+                    .iter()
+                    .find(|(known, _)| *known == name.name)?;
+                struct_of(*field)
+            }
+            _ => None,
+        }
+    }
+
     fn field_expr(
         &mut self,
         module: &Module<'static>,
@@ -9290,27 +9324,14 @@ impl Emitter {
             Expr::Field { base, name, .. } => {
                 // `table.spawn(args)`: the field is a `fn`, and the table is
                 // the callee list the loader wrote.
-                if let Expr::Ident { name: holder, .. } = base.as_ref() {
-                    let record = match self.slot_of(holder) {
-                        Some((DuxType::Struct(shape), _)) => Some(shape.spelled.as_str()),
-                        Some((DuxType::Pointer(target), _)) => {
-                            if let DuxType::Struct(shape) = *target {
-                                Some(shape.spelled.as_str())
-                            } else {
-                                None
-                            }
-                        }
-                        _ => None,
-                    };
-                    if let Some(record) = record {
-                        let holds_a_fn = self.struct_fields.get(record).is_some_and(|fields| {
-                            fields.iter().any(|(field, ty)| {
-                                *field == name.name && matches!(ty, DuxType::Fn(_))
-                            })
-                        });
-                        if holds_a_fn {
-                            return self.indirect_call(module, callee, args, span);
-                        }
+                if let Some(record) = self.record_behind_the_dot(base) {
+                    let holds_a_fn = self.struct_fields.get(record).is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .any(|(field, ty)| *field == name.name && matches!(ty, DuxType::Fn(_)))
+                    });
+                    if holds_a_fn {
+                        return self.indirect_call(module, callee, args, span);
                     }
                 }
                 // `math.sqrt(x)`: what walks off the dot is a module, and a
