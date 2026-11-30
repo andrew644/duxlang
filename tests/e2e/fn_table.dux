@@ -1,0 +1,27 @@
+package main
+//@stderr_empty
+
+type Twice = fn(i32) -> i32
+type Halve = fn(i32) -> i32
+
+struct Table { twice: Twice, halve: Halve, }
+
+fn by_two(v: i32) -> i32 {
+    return v * 2
+}
+
+fn minus_one(v: i32) -> i32 {
+    return v - 1
+}
+
+fn build() -> Table {
+    t := Table { twice: (&by_two) as Twice, halve: (&minus_one) as Halve, }
+    return t
+}
+
+fn main() {
+    t := build()
+    println($"twice={} then={}", t.twice(21), t.halve(8))
+    p := &t
+    println($"through_pointer={}", p.twice(4))
+}

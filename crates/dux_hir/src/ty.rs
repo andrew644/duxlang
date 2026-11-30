@@ -3547,6 +3547,16 @@ impl<'a> Checker<'a> {
                     }
                     return self.call_signature(&signature, args, span);
                 }
+                let holds_the_name = self
+                    .structs
+                    .get(owner)
+                    .is_some_and(|fields| fields.iter().any(|(known, _)| *known == name.name));
+                if holds_the_name {
+                    for argument in args {
+                        let _ = self.infer(argument);
+                    }
+                    return Ty::Opaque;
+                }
                 self.report(
                     name.span,
                     Diagnostic::error(

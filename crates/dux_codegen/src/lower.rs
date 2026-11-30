@@ -1297,6 +1297,13 @@ impl Emitter {
         let mut decls = Vec::new();
         for entry in program.scoped() {
             if entry.home.is_empty() {
+                if let Decl::TypeAlias(alias) = entry.decl {
+                    if alias.type_params.is_empty() {
+                        self.aliases
+                            .entry(alias.name.name.clone())
+                            .or_insert(Box::leak(Box::new(alias.aliased.clone())));
+                    }
+                }
                 decls.push(entry.decl.clone());
                 continue;
             }
@@ -9182,6 +9189,31 @@ impl Emitter {
                 self.generic_call(module, name, written, args, span)
             }
             Expr::Field { base, name, .. } => {
+                // `table.spawn(args)`: the field is a `fn`, and the table is
+                // the callee list the loader wrote.
+                if let Expr::Ident { name: holder, .. } = base.as_ref() {
+                    let record = match self.slot_of(holder) {
+                        Some((DuxType::Struct(shape), _)) => Some(shape.spelled.as_str()),
+                        Some((DuxType::Pointer(target), _)) => {
+                            if let DuxType::Struct(shape) = *target {
+                                Some(shape.spelled.as_str())
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(record) = record {
+                        let holds_a_fn = self.struct_fields.get(record).is_some_and(|fields| {
+                            fields.iter().any(|(field, ty)| {
+                                *field == name.name && matches!(ty, DuxType::Fn(_))
+                            })
+                        });
+                        if holds_a_fn {
+                            return self.indirect_call(module, callee, args, span);
+                        }
+                    }
+                }
                 // `math.sqrt(x)`: what walks off the dot is a module, and a
                 // module's functions are known by where they live.
                 if let Expr::Ident { name: place, .. } = base.as_ref() {
