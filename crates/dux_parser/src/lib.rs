@@ -2043,6 +2043,13 @@ impl<'a> Parser<'a> {
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
                 self.within_brackets(|parser| {
+                    if parser.at_punct(Punct::RParen) {
+                        let end = parser.expect_punct(Punct::RParen, "expected `)`");
+                        return Expr::Tuple {
+                            elements: Vec::new(),
+                            span: token.span.merge(end),
+                        };
+                    }
                     let inner = parser.expr();
                     if parser.at_punct(Punct::Comma) {
                         let mut elements = vec![inner];
@@ -2835,6 +2842,25 @@ mod tests {
 
     fn codes(text: &str) -> Vec<&'static str> {
         parse_text(text).1.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn an_empty_paren_is_the_unit_value() {
+        let (program, diagnostics) = parse_text("fn main() { f(()) }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let main = program.find_function("main").expect("main");
+        let Stmt::Expr {
+            expr: Expr::Call { args, .. },
+            ..
+        } = &main.body.stmts[0]
+        else {
+            panic!("expected a call statement: {:?}", main.body.stmts[0]);
+        };
+        assert!(
+            matches!(&args[0], Expr::Tuple { elements, .. } if elements.is_empty()),
+            "expected the unit value: {:?}",
+            args[0]
+        );
     }
 
     #[test]

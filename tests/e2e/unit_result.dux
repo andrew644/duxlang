@@ -1,0 +1,34 @@
+package main
+//@stderr_empty
+
+// `Result<(), E>` is the shape of a fallible action that carries no value
+// on success: `()` names the one value every quiet path shares.
+
+fn polish() -> Result<(), string> {
+    return Ok(())
+}
+
+fn scuff() -> Result<(), string> {
+    return Err("scuffed")
+}
+
+fn work() -> Result<(), string> {
+    polish()?
+    return scuff()
+}
+
+#[test]
+fn a_quiet_success_and_a_loud_failure() {
+    match polish() {
+        Ok(_) => println("polished"),
+        Err(why) => println($"not polished: {why}"),
+    }
+    match work() {
+        Ok(_) => println("worked"),
+        Err(why) => println($"work failed: {why}"),
+    }
+}
+
+fn main() {
+    a_quiet_success_and_a_loud_failure()
+}

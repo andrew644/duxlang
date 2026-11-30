@@ -925,6 +925,7 @@ impl<'a> Checker<'a> {
             Type::Slice { element, .. } => {
                 Ty::Slice(Box::new(self.resolve_type_in(element, depth + 1, params)))
             }
+            Type::Tuple { elements, .. } if elements.is_empty() => Ty::Unit,
             Type::Tuple { elements, .. } => Ty::Tuple(
                 elements
                     .iter()
@@ -2928,6 +2929,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Expr::Tuple { elements, .. } if elements.is_empty() => Ty::Unit,
             Expr::Tuple { elements, span } => {
                 let wanted: Vec<Option<Ty>> = match expected {
                     Some(Ty::Tuple(parts)) if parts.len() == elements.len() => {

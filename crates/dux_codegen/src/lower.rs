@@ -103,6 +103,9 @@ pub(crate) enum DuxType {
     /// `fn(i32) -> i32`: the address of a function, held as one word. The
     /// shape matters only where the address is called.
     Fn(&'static FnInfo),
+    /// `()`: the value every path that yields nothing shares. It carries no
+    /// information, so it occupies an `i8` that nobody reads.
+    Unit,
     /// Something we could not type; it silences follow-on diagnostics.
     Error,
 }
@@ -397,6 +400,7 @@ impl DuxType {
             DuxType::CLongDouble => wide_float_type(context).into(),
             DuxType::Ptr | DuxType::Error => context.ptr_type(AddressSpace::default()).into(),
             DuxType::Fn(_) => context.ptr_type(AddressSpace::default()).into(),
+            DuxType::Unit => context.i8_type().into(),
             DuxType::Pointer(_) => context.ptr_type(AddressSpace::default()).into(),
             DuxType::Array(info) => info.elem.llvm(context).array_type(info.len as u32).into(),
             DuxType::Slice(_) | DuxType::Str => context
@@ -461,6 +465,7 @@ impl DuxType {
             DuxType::Struct(info) => info.name.to_string(),
             DuxType::Enum(info) => info.spelled.clone(),
             DuxType::Fn(info) => FnInfo::spelled(info),
+            DuxType::Unit => "()".to_string(),
             DuxType::Error => "<error>".to_string(),
         }
     }
@@ -514,6 +519,7 @@ impl DuxType {
             | DuxType::Enum(_)
             | DuxType::Str
             | DuxType::Ptr
+            | DuxType::Unit
             | DuxType::Fn(_) => return false,
             DuxType::Slice(_) => return false,
             DuxType::Pointer(_) => return false,
@@ -1489,6 +1495,9 @@ impl Emitter {
                 .type_of(element)
                 .map(|element| DuxType::Slice(Box::leak(Box::new(element)))),
             Type::Tuple { elements, .. } => {
+                if elements.is_empty() {
+                    return Some(DuxType::Unit);
+                }
                 let mut elems = Vec::new();
                 for element in elements {
                     elems.push(self.type_of(element)?);
@@ -6909,6 +6918,12 @@ impl Emitter {
         expected: Option<DuxType>,
         span: Span,
     ) -> Option<Typed> {
+        if elements.is_empty() {
+            return Some(Typed::int(
+                self.context.i8_type().const_int(0, false),
+                DuxType::Unit,
+            ));
+        }
         let wanted: Vec<Option<DuxType>> = match expected {
             Some(DuxType::Tuple(info)) if info.elems.len() == elements.len() => {
                 info.elems.iter().map(|ty| Some(*ty)).collect()
@@ -11112,6 +11127,7 @@ fn spec_for(ty: DuxType) -> Option<&'static str> {
         DuxType::F32 | DuxType::F64 => "g",
         DuxType::Str => ".*s",
         DuxType::Ptr | DuxType::Pointer(_) | DuxType::Fn(_) => "p",
+        DuxType::Unit => "d",
         DuxType::Array(..)
         | DuxType::Struct(..)
         | DuxType::Tuple(..)
