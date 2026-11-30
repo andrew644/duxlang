@@ -11689,7 +11689,7 @@ fn niche_of(
 fn typed_of(value: BasicValueEnum<'static>, ty: DuxType) -> Typed {
     if ty.is_float() {
         Typed::float(value.into_float_value(), ty)
-    } else if ty == DuxType::Ptr {
+    } else if ty == DuxType::Ptr || matches!(ty, DuxType::Pointer(_)) {
         Typed::pointer(value.into_pointer_value(), ty)
     } else if ty == DuxType::Str
         || ty.slice_element().is_some()

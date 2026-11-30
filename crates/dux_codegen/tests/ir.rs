@@ -750,6 +750,62 @@ fn main() {
 }
 
 #[test]
+fn a_match_whose_arms_carry_a_pointer_joins_on_the_pointer() {
+    let ir = build(
+        "package main
+struct Vec3 {
+    x: f32,
+}
+fn main() {
+    a := Vec3 { x: 1.0 }
+    b := Vec3 { x: 2.0 }
+    held: Option<*Vec3> = None
+    v := match held {
+        Some(p) => p,
+        None => &b,
+    }
+    println($\"{}\", v.x)
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("%matchtmp") && ir.contains("phi ptr"),
+        "the arms meet on the address itself:\n{ir}"
+    );
+    assert!(
+        ir.contains("store ptr %matchtmp, ptr %v"),
+        "the join's address is what the binding is written with:\n{ir}"
+    );
+}
+
+#[test]
+fn an_if_whose_arms_carry_a_pointer_joins_on_the_pointer() {
+    let ir = build(
+        "package main
+struct Vec3 {
+    x: f32,
+}
+fn main() {
+    a := Vec3 { x: 1.0 }
+    b := Vec3 { x: 2.0 }
+    v := if a.x > b.x { &a } else { &b }
+    println($\"{}\", v.x)
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("phi ptr"),
+        "the branches meet on the address itself:\n{ir}"
+    );
+    assert!(
+        ir.contains("ptr %v"),
+        "the join's address is what the binding is written with:\n{ir}"
+    );
+}
+
+#[test]
 fn a_field_of_a_pointer_auto_dereferences() {
     let ir = build(
         "package main

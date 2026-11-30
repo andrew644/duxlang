@@ -1,0 +1,41 @@
+package main
+
+// A `match` and an `if` whose value is a pointer. `Option<*T>` is the shape a
+// C `T *` arrives as, so the unwrapping a C call needs is exactly this: one arm
+// hands back the payload, the other hands back a different address. Both join on
+// the pointer, so the binding the `match` feeds is a place a program can read.
+
+struct Thing {
+    side: i32,
+}
+
+fn pick(chosen: Option<*Thing>, other: *Thing) -> *Thing {
+    return match chosen {
+        Some(p) => p,
+        None => other,
+    }
+}
+
+fn main() {
+    a := Thing { side: 1 }
+    b := Thing { side: 2 }
+    println("{}", pick(Some(&a), &b).side)
+    absent: Option<*Thing> = None
+    println("{}", pick(absent, &b).side)
+    second := match absent {
+        Some(p) => p,
+        None => &b,
+    }
+    println("{}", second.side)
+    third := if second == &b { &a } else { &b }
+    println("{}", third.side)
+    made := new(Thing)
+    made.side = 3
+    held: Option<*Thing> = Some(made)
+    fourth := match held {
+        Some(p) => p,
+        None => made,
+    }
+    println("{}", fourth.side)
+    free(made)
+}
