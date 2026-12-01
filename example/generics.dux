@@ -52,6 +52,7 @@ fn main() {
     // Generic containers are ordinary stdlib types written against `context`,
     // not built-in syntax (README open item 5).
     bag: HashMap<string, i32> = HashMap<string, i32>.new()
+    defer bag.destroy()
     bag.insert("hp", 30)
     bag.insert("mp", 10)
     println($"sum={} hp={} mp={} keys={}",

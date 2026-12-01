@@ -1,0 +1,38 @@
+//@stderr_empty
+package main
+
+// A method of a generic `impl` exists once per instantiation, so a `defer`
+// naming one takes which instance to keep from the receiver it was written on.
+struct Bin<T> {
+    label: string,
+    kept: T,
+}
+
+impl Bin<T> {
+    fn open(label: string, kept: T) -> Bin<T> {
+        return Bin<T> { label: label, kept: kept }
+    }
+
+    fn note(self: *Bin<T>, tag: string) {
+        println($"note {self.label} {tag}")
+    }
+
+    fn show(self: Bin<T>) {
+        println($"show {self.label}")
+    }
+}
+
+fn main() {
+    bag: HashMap<string, i32> = HashMap<string, i32>.new()
+    bag.insert("hp", 30)
+    defer bag.destroy()
+
+    bin: Bin<i32> = Bin<i32>.open("bin", 1)
+    defer bin.note("last")
+    defer bin.show()
+    tag := "first"
+    defer bin.note(tag)
+    tag = "changed"
+    bin.label = "renamed"
+    println("body")
+}

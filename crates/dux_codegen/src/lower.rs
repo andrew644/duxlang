@@ -4876,8 +4876,18 @@ impl Emitter {
             }
         };
         let owner = match (self.record_of(base_ty), self.enum_of(base_ty)) {
-            (Some(record), _) => record.name,
-            (None, Some(shape)) => shape.name,
+            (Some(record), _) => Owner {
+                name: record.name,
+                spelled: record.spelled.clone(),
+                args: record.args.clone(),
+                as_ty: DuxType::Struct(record),
+            },
+            (None, Some(shape)) => Owner {
+                name: shape.name,
+                spelled: shape.spelled.clone(),
+                args: shape.args.clone(),
+                as_ty: DuxType::Enum(shape),
+            },
             _ => {
                 self.unsupported(
                     base.span(),
@@ -4886,12 +4896,27 @@ impl Emitter {
                 return;
             }
         };
-        let key = format!("{owner}.{}", name.name);
+        // The method to defer is named once but, for a receiver carrying
+        // arguments, exists per instantiation: `HashMap.destroy` is the
+        // declaration, and the call defers `HashMap<string, i32>.destroy`.
+        let plain = format!("{}.{}", owner.name, name.name);
+        let key = if owner.args.is_empty() {
+            plain
+        } else {
+            match self.instantiate_method(
+                module,
+                owner.name,
+                owner.as_ty,
+                &owner.spelled,
+                &owner.args,
+                &name.name,
+            ) {
+                Some(key) => key,
+                None => return,
+            }
+        };
         if !self.functions.contains_key(&key) {
-            self.unsupported(
-                span,
-                &format!("deferring `{key}` (an instance made per receiver is not there to defer)"),
-            );
+            self.unsupported(span, &format!("deferring `{key}`"));
             return;
         }
         let Some(signature) = self.signatures.get(key.as_str()).cloned() else {
