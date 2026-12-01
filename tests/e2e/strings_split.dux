@@ -1,0 +1,55 @@
+//@stderr_empty
+package main
+
+import "std/strings"
+
+fn tell(parts: Vec<string>) {
+    println($"count={}", parts.len())
+    at: usize = 0
+    while at < parts.len() {
+        println($"[{}]", parts.get(at).unwrap_or("?"))
+        at += 1
+    }
+}
+
+fn main() {
+    one := strings.split("a,b,c", ",")
+    defer one.destroy()
+    tell(one)
+
+    two := strings.split("a,,b", ",")
+    defer two.destroy()
+    tell(two)
+
+    three := strings.split("a,b,", ",")
+    defer three.destroy()
+    tell(three)
+
+    four := strings.split("abc", ",")
+    defer four.destroy()
+    tell(four)
+
+    five := strings.split("", ",")
+    defer five.destroy()
+    tell(five)
+
+    six := strings.split("a::b::c", "::")
+    defer six.destroy()
+    tell(six)
+
+    seven := strings.split("abc", "")
+    defer seven.destroy()
+    tell(seven)
+
+    eight := strings.split_lines("x\r\ny\n")
+    defer eight.destroy()
+    tell(eight)
+
+    nine := strings.split_lines("solo")
+    defer nine.destroy()
+    tell(nine)
+
+    ten := strings.split_lines("")
+    defer ten.destroy()
+    tell(ten)
+}

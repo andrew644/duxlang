@@ -65,3 +65,156 @@ pub fn repeat(text: string, count: usize) -> string {
     }
     return out
 }
+
+// The first byte offset at or after `low` where `needle` matches, or `None`
+// when the rest of the text does not hold it.
+fn after(text: string, needle: string, low: usize) -> Option<usize> {
+    at := low
+    while at + needle.len() <= text.len() {
+        if text[at..at + needle.len()] == needle {
+            return Some(at)
+        }
+        at += 1
+    }
+    return None
+}
+
+// The text cut at every match of `sep`. Each part is a view of the text it was
+// cut from, so nothing is copied and every part lives exactly as long as the
+// text does. An empty `sep` cuts nothing and the text comes back as the one
+// part. The list belongs to the caller: `destroy` hands its storage back, and
+// the parts need no handing back of their own.
+pub fn split(text: string, sep: string) -> Vec<string> {
+    parts: Vec<string> = Vec<string>.new()
+    if sep.len() == 0 {
+        parts.push(text)
+        return parts
+    }
+    at: usize = 0
+    next := after(text, sep, at)
+    while next.is_some() {
+        if Some(cut) := next {
+            parts.push(text[at..cut])
+            at = cut + sep.len()
+        }
+        next = after(text, sep, at)
+    }
+    parts.push(text[at..text.len()])
+    return parts
+}
+
+// The lines of a text, cut at each newline and without the carriage
+// return a windows line ending carries. A text that ends in a line ending
+// does not gain an empty line after it, and an empty text has no lines.
+// Views, as from `split`.
+pub fn split_lines(text: string) -> Vec<string> {
+    lines: Vec<string> = Vec<string>.new()
+    at: usize = 0
+    while at < text.len() {
+        cut := at
+        while cut < text.len() && text[cut] != '\n' {
+            cut += 1
+        }
+        last := cut
+        if last > at && text[last - 1] == '\r' {
+            last -= 1
+        }
+        lines.push(text[at..last])
+        at = cut + 1
+    }
+    return lines
+}
+
+// The blanks a number may be wrapped in, which are the ones `isspace` names.
+fn blank(b: u8) -> bool {
+    return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11 || b == 12
+}
+
+struct Reading {
+    held: bool,
+    minus: bool,
+    value: i64,
+}
+
+// Blanks, an optional sign, digits, blanks, the end — read once. `value` holds
+// the digits negated, which is what keeps `-9223372036854775808` inside an
+// `i64` at every step instead of overflowing by one on the way in. `held` says
+// a number was there and nothing else was: no digits, or a digit missing its
+// number, or text after the blanks past the digits, holds nothing. Digits past
+// what an `i64` can count are walked and not kept, and hold nothing either.
+fn number(text: string) -> Reading {
+    out := Reading { held: false, minus: false, value: 0 }
+    at: usize = 0
+    while at < text.len() && blank(text[at]) {
+        at += 1
+    }
+    if at < text.len() && (text[at] == '+' || text[at] == '-') {
+        out.minus = text[at] == '-'
+        at += 1
+    }
+    seen: usize = 0
+    flew := false
+    while at < text.len() && text[at] >= '0' && text[at] <= '9' {
+        bit := text[at] - '0'
+        at += 1
+        seen += 1
+        if flew {
+            continue
+        }
+        if out.value < -922337203685477580 || (out.value == -922337203685477580 && bit > 8) {
+            flew = true
+            continue
+        }
+        out.value = out.value * 10 - bit as i64
+    }
+    while at < text.len() && blank(text[at]) {
+        at += 1
+    }
+    out.held = seen > 0 && !flew && at == text.len()
+    return out
+}
+
+// The `i32` the text names, or `None` where `atoi` would answer 0 and be
+// indistinguishable from the text `"0"`.
+pub fn parse_int(text: string) -> Option<i32> {
+    got := number(text)
+    if !got.held {
+        return None
+    }
+    if got.minus {
+        if got.value < -2147483648 {
+            return None
+        }
+        return Some(got.value as i32)
+    }
+    if got.value < -2147483647 {
+        return None
+    }
+    return Some((0 - got.value) as i32)
+}
+
+// The `i64` the text names, or `None`.
+pub fn parse_i64(text: string) -> Option<i64> {
+    got := number(text)
+    if !got.held {
+        return None
+    }
+    if got.minus {
+        return Some(got.value)
+    }
+    if got.value < -9223372036854775807 {
+        return None
+    }
+    return Some(0 - got.value)
+}
+
+// The `usize` the text names, or `None`: a minus is not a size, and the
+// largest size this reads is the largest `i64`, which is far past any count a
+// program holds.
+pub fn parse_usize(text: string) -> Option<usize> {
+    got := number(text)
+    if !got.held || got.minus {
+        return None
+    }
+    return Some((0 - got.value) as usize)
+}

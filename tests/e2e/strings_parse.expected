@@ -1,0 +1,26 @@
+42 = 42
+-7 = -7
++7 = 7
+wrapped = 12
+zero = 0
+minus zero = 0
+empty none
+blanks none
+sign only none
+letters none
+tail none
+gap none
+top = 2147483647
+over none
+bottom = -2147483648
+under none
+wide = 9223372036854775807
+wide over none
+deep = -9223372036854775808
+deep under none
+endless none
+negative = -42
+size = 4096
+size zero = 0
+size minus none
+size plus = 7
