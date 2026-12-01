@@ -56,13 +56,19 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **A record is matched whole.** `P { x }` names a variant, not a record: a
   `match` on a record takes a binder, a `_`, or an `else`, and destructuring a
   record through patterns is not in the design.
-- **The standard library is a directory, not a build.** `std/prelude` is read
-  into every program that lives under a tree carrying one — its declarations
-  arrive bare, not under a namespace — and `$DUX_STDLIB` names the root for
-  programs elsewhere. Written there, in Dux: `Option::unwrap_or`, `is_some`
-  and `is_none`; `Vec<T>`, growing through the context; `HashMap<K, V>`, open
-  addressing probed by the builtin `hash`. `std/strings` carries `less`,
-  `starts_with`, `ends_with`, `find`, `contains` and `repeat` under its name.
+- **The standard library is written into the compiler.** `std/prelude` is read
+  into every program — its declarations arrive bare, not under a namespace —
+  and the `std/..` a program imports are answered by the binary it was built
+  with, so no environment variable has to say where a standard library lives.
+  A build script copies `std/` into `duxc` and `$DUX_STDLIB` still names a root
+  to try first, which is how a standard library under development is tried out.
+  A `std/` directory beside a program is an ordinary module directory and
+  cannot stand in for the real one. Written there, in Dux: `Option::unwrap_or`,
+  `is_some` and `is_none`; `Vec<T>`, growing through the context; `HashMap<K,
+  V>`, open addressing probed by the builtin `hash`. `std/strings` carries
+  `less`, `starts_with`, `ends_with`, `find`, `contains`, `repeat`, `split` and
+  `split_lines` under its name, and `parse_int`, `parse_i64` and `parse_usize`
+  answer `Option` where C answers `0`.
   The library grows a piece at a time: `unwrap` stops the program, which
   waits on the runtime that says why, and a call asking for a method a sum
   type does not have stays silent for that reason.
@@ -123,7 +129,8 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   `f32` both) is what `#[c_name("sqrtf")]` was built for.
 - **A module is a place names live in.** `mod gfx { … }` carries its
   declarations, `import "gfx/shapes"` reads the file beside the one that asked
-  (or below it, or in `$DUX_STDLIB`), and what it declares is known as
+  (or below it, or in the root `$DUX_STDLIB` names, or — for a `std/..` path —
+  in the standard library the binary carries), and what it declares is known as
   `shapes.Size`, `shapes.area`, `shapes.LIMIT` — inside the module the same
   names are bare. What waits: visibility (`pub` is out of scope, OPEN-18),
   `Shape::Circle` of a module's own enum through the module's name, and the

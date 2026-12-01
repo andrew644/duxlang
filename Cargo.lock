@@ -82,6 +82,7 @@ dependencies = [
  "dux_lexer",
  "dux_parser",
  "dux_source",
+ "dux_std",
 ]
 
 [[package]]
@@ -126,6 +127,10 @@ dependencies = [
 
 [[package]]
 name = "dux_source"
+version = "0.1.0"
+
+[[package]]
+name = "dux_std"
 version = "0.1.0"
 
 [[package]]

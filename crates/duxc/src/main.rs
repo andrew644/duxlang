@@ -507,7 +507,10 @@ mod tests {
         let source = "fn main() {\n    f(1, // between two arguments\n     2)\n}\n";
         let (text, err, code) = shape("nowhere", source);
         assert_eq!(code, std::process::ExitCode::FAILURE);
-        assert_eq!(text, source, "a file the printer cannot lay down honestly is not touched");
+        assert_eq!(
+            text, source,
+            "a file the printer cannot lay down honestly is not touched"
+        );
         assert!(err.contains("keeps its text"), "{err}");
     }
 

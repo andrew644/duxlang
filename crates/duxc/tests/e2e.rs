@@ -937,3 +937,121 @@ fn a_cross_build_without_release_says_the_debug_runtime_stays_home() {
         "the program was told how to cross: {said}"
     );
 }
+
+/// A directory outside this repository, so that nothing above it — including
+/// this repository's own `std/` — is in a position to answer an import.
+fn beyond_repository(tag: &str) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "dux-std-in-binary-{}-{}-{tag}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch outside the repository");
+    dir
+}
+
+fn written(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().expect("a module directory"))
+        .expect("the module directory is creatable");
+    std::fs::write(&path, text).expect("the scratch program is writable");
+    path
+}
+
+fn run_beyond(program: &Path, out_dir: &Path, library: Option<&Path>) -> (String, String, i32) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_duxc"));
+    command.env_remove("DUX_STDLIB");
+    if let Some(library) = library {
+        command.env("DUX_STDLIB", library);
+    }
+    let run = command
+        .arg("run")
+        .arg(program)
+        .arg("--out-dir")
+        .arg(out_dir)
+        .current_dir(program.parent().expect("the program has a directory"))
+        .output()
+        .expect("duxc is runnable");
+    (
+        String::from_utf8_lossy(&run.stdout).into_owned(),
+        String::from_utf8_lossy(&run.stderr).into_owned(),
+        run.status.code().unwrap_or(-1),
+    )
+}
+
+#[test]
+fn a_program_beyond_the_repository_reads_the_std_written_into_the_binary() {
+    let dir = beyond_repository("carried");
+    let program = written(
+        &dir,
+        "app.dux",
+        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    parts := strings.split(\"a,b,c\", \",\")\n    defer parts.destroy()\n    println($\"count={} first={}\", parts.len(), parts.get(1).unwrap_or(\"?\"))\n    println($\"{}\", strings.parse_int(\"-42\").unwrap_or(0))\n    bag: HashMap<string, i32> = HashMap<string, i32>.new()\n    defer bag.destroy()\n    bag.insert(\"hp\", 30)\n    println($\"hp={}\", bag.get(\"hp\").unwrap_or(0))\n}\n",
+    );
+    let (stdout, stderr, code) = run_beyond(&program, &dir, None);
+    assert_eq!(
+        code, 0,
+        "a program with no environment to ask needs no more than the binary: {stderr}"
+    );
+    assert_eq!(stderr, "", "and it says nothing about it: {stdout}");
+    assert_eq!(stdout, "count=3 first=b\n-42\nhp=30\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_standard_library_root_the_environment_names_still_answers_first() {
+    let dir = beyond_repository("override");
+    let library = dir.join("library");
+    written(
+        &library,
+        "std/strings.dux",
+        "pub fn shout() -> string {\n    return \"the root the environment named\"\n}\n",
+    );
+    let program = written(
+        &dir,
+        "app.dux",
+        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
+    );
+    let (stdout, stderr, code) = run_beyond(&program, &dir, Some(&library));
+    assert_eq!(code, 0, "the root that was named answers first: {stderr}");
+    assert_eq!(stdout, "the root the environment named\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_std_directory_beside_the_program_does_not_shadow_the_one_in_the_binary() {
+    let dir = beyond_repository("shadow");
+    written(
+        &dir,
+        "std/strings.dux",
+        "pub fn shout() -> string {\n    return \"the one beside the program\"\n}\n",
+    );
+    let reading = written(
+        &dir,
+        "reading.dux",
+        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.parse_int(\"42\").unwrap_or(0))\n}\n",
+    );
+    let (stdout, stderr, code) = run_beyond(&reading, &dir, None);
+    assert_eq!(
+        code, 0,
+        "the binary's own standard library answered: {stderr}"
+    );
+    assert_eq!(stdout, "42\n");
+
+    let calling = written(
+        &dir,
+        "calling.dux",
+        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
+    );
+    let (stdout, stderr, code) = run_beyond(&calling, &dir, None);
+    assert_ne!(
+        code, 0,
+        "a `std/` directory beside a program is not the standard library: {stdout}"
+    );
+    assert!(
+        stderr.contains("shout"),
+        "and the complaint names what is missing: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -13,3 +13,4 @@ dux_parser = { workspace = true }
 dux_hir = { workspace = true }
 dux_codegen = { workspace = true }
 dux_cinterop = { workspace = true }
+dux_std = { workspace = true }

@@ -81,8 +81,9 @@ Consequences, all decided:
 ### 3.1 Source model
 
 - File extension `.dux`, one package per directory, `package name` header (no terminator).
-- `import "std/mem"` — quoted module path, resolved against the module root, then the
-  stdlib root. Import binds the last path segment as a namespace (`mem.Arena`).
+- `import "std/mem"` — quoted module path, resolved against the module root; a `std/..` path is
+  answered by the standard library written into the compiler (an explicit `$DUX_STDLIB` root is
+  tried first). Import binds the last path segment as a namespace (`mem.Arena`).
 - Entry point: `fn main()`. `fn main() -> i32` is also accepted. A freestanding `_start`
   mode is a post-v1 concern. `[OPEN-11]`
 - UTF-8 source, LF or CRLF. Identifiers are ASCII alnum + `_` in v1. `[OPEN-12]`
@@ -747,6 +748,7 @@ registry, hot reload.
 | D30 | **Bitwise operators** `& \| ^ << >> ~` and their compound forms, on whole numbers only. They bind **tighter than the comparisons** (Rust's ladder, not C's), so `flags & MASK != 0` asks about a bit. A shift keeps the type of the value it steps and reads the other side only as a count; a count that reaches the width is a step off the end of the value — the debug build stops where it happened, the release build steps by the low bits of the count. An untyped constant shifts mathematically and still has to fit what it is poured into. `~` turns a whole number over; `bool` keeps `!` | decided (xudlib prerequisite L-1) |
 | D31 | **`const` and `global` arrays.** A fixed array is a value type, so it needs no special case at file scope: `const WORDS: [u32; 3] = [1, 2, 3]` is one object in read-only storage — the compiler finishes the literal, folds each element into its declared element type and refuses one that does not fit or one that overflows the length — and `&WORDS` is the same slice coercion a local array has, which is how a generated table reaches a C call. A `global` array is the same shape with storage the program may write. A `const` array lives in the binary rather than in a register, which is what a table of thousands of words costs nothing to start | decided (xudlib prerequisite L-5) |
 | D32 | **`std/strings` cuts text up, and reads numbers back.** `split` and `split_lines` answer `Vec<string>` whose parts are **views** of the text they were cut from — no part is copied, so the caller `destroy`s the `Vec` and owes nothing for the parts. `parse_int`, `parse_i64` and `parse_usize` answer `Option<T>` where C's `atoi` answers `0` and cannot be told apart from the text `"0"`: blanks, an optional sign, at least one digit, blanks, the end — anything else is `None`. Digits past what the type holds are walked rather than wrapped and give `None`, which is also how `-9223372036854775808` is read exactly: the digits are kept negated, so the run never leaves the type | decided |
+| D33 | **The standard library travels inside the compiler.** A build script walks `std/` and writes the text of every module into `duxc`, so `import "std/strings"` is answered by the binary that reads it: no environment variable is needed to name a standard library, and a compiler and its `std` cannot be out step with one another. Order of looking: the root `$DUX_STDLIB` names, because whoever set it means it; the `std` in the binary; then the module roots on disk, nearest first. A `std/` directory beside a program therefore cannot quietly stand in for the standard library, which is what it did when the environment was the only way to reach one | decided |
 
 ---
 

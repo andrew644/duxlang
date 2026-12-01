@@ -110,7 +110,9 @@ fn a_broken_file_is_refused_with_its_diagnostics() {
 #[test]
 fn layout_is_canonical_regardless_of_source_layout() {
     let source = "package   main\nimport \"std/mem\"\nfn  main( ) {\nprintln(  \"hi\" ) ;\nx:=1;\n}\nstruct P{x:i32,y:i32}\n";
-    let formatted = format_text("app.dux", source).expect("the snippet parses").text;
+    let formatted = format_text("app.dux", source)
+        .expect("the snippet parses")
+        .text;
     assert_eq!(
         formatted,
         concat!(
@@ -204,7 +206,9 @@ fn declarations_keep_their_shapes() {
         "    neg := -x\n",
         "}\n",
     );
-    let formatted = format_text("shapes.dux", source).expect("the snippet parses").text;
+    let formatted = format_text("shapes.dux", source)
+        .expect("the snippet parses")
+        .text;
     assert_eq!(
         formatted,
         concat!(

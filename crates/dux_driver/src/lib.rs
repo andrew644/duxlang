@@ -174,25 +174,25 @@ pub fn cimports(path: &Path) -> Result<Vec<CNamespace>, Failure> {
 }
 
 /// `std/prelude`, spliced in as though it were written above every program's
-/// own declarations. A program outside a tree that carries a standard library
-/// simply has no prelude, which is what it had before there was one.
+/// own declarations. It travels inside this binary, so every program has one.
 fn read_prelude(
     entry: &Path,
     sources: &mut SourceMap,
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some(file) = find_module(&module_roots(entry), PRELUDE) else {
+    let Some(found) = find_module(&module_roots(entry), PRELUDE) else {
         return;
     };
-    let Ok(text) = std::fs::read_to_string(&file) else {
+    let shown = found.shown(PRELUDE);
+    let Ok(text) = found.text() else {
         diagnostics.push(Diagnostic::error(
             code::SOURCE_IO,
-            format!("cannot read {}: {}", file.display(), PRELUDE),
+            format!("cannot read {shown}: {PRELUDE}"),
         ));
         return;
     };
-    let id = sources.add(file.display().to_string(), text);
+    let id = sources.add(shown, text);
     let lexed = dux_lexer::lex(sources, id);
     diagnostics.extend(lexed.diagnostics);
     let parsed = parse(sources, &lexed.tokens);
@@ -201,10 +201,12 @@ fn read_prelude(
     program.decls.extend(parsed.program.decls);
 }
 
-/// Where `import "a/b"` looks: a module path is resolved against the module
-/// root — every directory above the file that was named, nearest first; the
-/// `[deps]` directories of the nearest `dux.mod`, wherever it lives; and the
-/// standard library root, which `$DUX_STDLIB` names.
+/// Where `import "a/b"` looks on disk: every directory above the file that was
+/// named, nearest first; the `[deps]` directories of the nearest `dux.mod`,
+/// wherever it lives; and, for anyone who sets it, the standard library root
+/// `$DUX_STDLIB` names. A `std/..` import normally lands instead on the
+/// standard library this binary carries, which `find_module` consults before
+/// any of these.
 pub fn module_roots(entry: &Path) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = entry
         .parent()
@@ -218,10 +220,19 @@ pub fn module_roots(entry: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    if let Some(library) = std::env::var_os("DUX_STDLIB") {
-        roots.push(PathBuf::from(library));
+    if let Some(library) = library_root() {
+        if !roots.contains(&library) {
+            roots.push(library);
+        }
     }
     roots
+}
+
+/// The standard library root the environment names, if it names one. It is how
+/// a standard library under development is tried out against a compiler that
+/// already carries one.
+fn library_root() -> Option<PathBuf> {
+    std::env::var_os("DUX_STDLIB").map(PathBuf::from)
 }
 
 /// A program may be named by its file or by its directory; a directory is
@@ -237,11 +248,50 @@ fn entry_file(path: &Path) -> PathBuf {
 /// The module every program is read on top of.
 const PRELUDE: &str = "std/prelude";
 
-fn find_module(roots: &[PathBuf], path: &str) -> Option<PathBuf> {
+/// Where a module's text comes from: a file on disk, or the standard library
+/// written into this binary.
+enum Found {
+    File(PathBuf),
+    BuiltIn(&'static str),
+}
+
+impl Found {
+    /// What the module is called where a diagnostic names it.
+    fn shown(&self, path: &str) -> String {
+        match self {
+            Found::File(file) => file.display().to_string(),
+            Found::BuiltIn(_) => format!("{path}.dux"),
+        }
+    }
+
+    fn text(&self) -> std::io::Result<String> {
+        match self {
+            Found::File(file) => std::fs::read_to_string(file),
+            Found::BuiltIn(text) => Ok((*text).to_string()),
+        }
+    }
+}
+
+/// A module is looked for in this order: the root `$DUX_STDLIB` names, because
+/// the person who set it means it; the standard library this binary carries,
+/// which is what a `std/..` import lands on and which is why a program's own
+/// `std/` directory cannot quietly stand in for the standard library; and then
+/// the roots on disk, nearest first.
+fn find_module(roots: &[PathBuf], path: &str) -> Option<Found> {
+    if let Some(library) = library_root() {
+        let candidate = library.join(path).with_extension("dux");
+        if candidate.is_file() {
+            return Some(Found::File(candidate));
+        }
+    }
+    if let Some(text) = dux_std::source(path) {
+        return Some(Found::BuiltIn(text));
+    }
     roots
         .iter()
         .map(|root| root.join(path).with_extension("dux"))
         .find(|candidate| candidate.is_file())
+        .map(Found::File)
 }
 
 /// Every module the program imports, and every module those import, each one
@@ -261,16 +311,21 @@ fn load_imports(
         .enumerate()
         .map(|(depth, import)| (import, depth))
         .collect();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut modules = Vec::new();
     while let Some((import, depth)) = queue.pop() {
-        let Some(file) = find_module(&roots, &import.path) else {
-            let searched = roots
-                .iter()
-                .map(|root| root.join(&import.path).with_extension("dux"))
-                .map(|candidate| candidate.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
+        let Some(found) = find_module(&roots, &import.path) else {
+            let mut searched: Vec<String> = Vec::new();
+            if import.path.starts_with("std/") {
+                searched.push(format!("<this build's std>/{}.dux", import.path));
+            }
+            searched.extend(
+                roots
+                    .iter()
+                    .map(|root| root.join(&import.path).with_extension("dux"))
+                    .map(|candidate| candidate.display().to_string()),
+            );
+            let searched = searched.join(", ");
             // A `std/..` path names this compiler's own standard library,
             // which arrives a piece at a time: what is not here yet is a
             // milestone gap, not a verdict on the program. Any other path is
@@ -294,18 +349,19 @@ fn load_imports(
             );
             continue;
         };
-        if !seen.insert(file.clone()) {
+        let shown = found.shown(&import.path);
+        if !seen.insert(shown.clone()) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Ok(text) = found.text() else {
             diagnostics.push(Diagnostic::error(
                 code::SOURCE_IO,
-                format!("cannot read {}: {}", file.display(), import.path),
+                format!("cannot read {shown}: {}", import.path),
             ));
             continue;
         };
         let namespace = import.path.rsplit('/').next().unwrap_or(&import.path);
-        let id = sources.add(file.display().to_string(), text);
+        let id = sources.add(shown, text);
         let lexed = dux_lexer::lex(sources, id);
         diagnostics.extend(lexed.diagnostics);
         let parsed = parse(sources, &lexed.tokens);

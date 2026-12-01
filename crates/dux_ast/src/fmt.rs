@@ -106,7 +106,9 @@ impl Lines {
     }
 
     fn line_of(&self, offset: u32) -> usize {
-        self.starts.partition_point(|start| *start <= offset as usize) - 1
+        self.starts
+            .partition_point(|start| *start <= offset as usize)
+            - 1
     }
 }
 
@@ -179,7 +181,15 @@ fn place(laced: String, comments: &[Comment], source: &str) -> Formatted {
         out.push(rest.to_string());
     }
     while next < comments.len() {
-        set_down(&comments[next], 0, previous, false, &lines, &mut out, &mut lost);
+        set_down(
+            &comments[next],
+            0,
+            previous,
+            false,
+            &lines,
+            &mut out,
+            &mut lost,
+        );
         next += 1;
     }
     if !lost.is_empty() {
@@ -316,7 +326,11 @@ impl Printer {
         if matches!(decl, Decl::Fn(_)) {
             return self.decl_text(decl, level);
         }
-        format!("{}{}", opener(decl.span(), level), self.decl_text(decl, level))
+        format!(
+            "{}{}",
+            opener(decl.span(), level),
+            self.decl_text(decl, level)
+        )
     }
 
     fn decl_text(&self, decl: &Decl, level: usize) -> String {
@@ -779,8 +793,15 @@ impl Printer {
                 };
                 format!("{head}\n{}{p}}}", self.block(body, level + 1))
             }
-            Stmt::Match { subject, arms, span } => {
-                format!("{p}{}", self.match_expression(subject, arms, level, span.end()))
+            Stmt::Match {
+                subject,
+                arms,
+                span,
+            } => {
+                format!(
+                    "{p}{}",
+                    self.match_expression(subject, arms, level, span.end())
+                )
             }
             Stmt::Error { .. } => format!("{p}<error>"),
         }
@@ -1063,9 +1084,11 @@ impl Printer {
             Expr::CondBinding { pattern, value, .. } => {
                 format!("{} := {}", self.pattern(pattern), self.expr(value, level))
             }
-            Expr::Match { subject, arms, span } => {
-                self.match_expression(subject, arms, level, span.end())
-            }
+            Expr::Match {
+                subject,
+                arms,
+                span,
+            } => self.match_expression(subject, arms, level, span.end()),
             Expr::InterpString { parts, .. } => interpolation(parts),
             Expr::If {
                 cond,

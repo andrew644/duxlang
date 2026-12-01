@@ -1232,7 +1232,10 @@ mod tests {
                 .iter()
                 .map(|c| (c.span.start as usize, c.text.as_str()))
                 .collect::<Vec<(usize, &str)>>(),
-            vec![(0, "// leading"), (written.find("// trailing").unwrap(), "// trailing")]
+            vec![
+                (0, "// leading"),
+                (written.find("// trailing").unwrap(), "// trailing")
+            ]
         );
         assert_eq!(lexed.comments[1].text(&sources), "// trailing");
     }

@@ -120,7 +120,7 @@ fn a_module_that_is_not_there_is_said_where_it_was_asked_for() {
 fn a_module_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
     let scratch = Scratch::new(&[(
         "main.dux",
-        "package main\nimport \"std/fs\"\nfn main() { println(\"hi\") }\n",
+        "package main\nimport \"std/net\"\nfn main() { println(\"hi\") }\n",
     )]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
     let blocking: Vec<String> = analyzed
@@ -137,7 +137,7 @@ fn a_module_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
     assert!(analyzed
         .diagnostics
         .iter()
-        .any(|d| d.message.contains("std/fs")));
+        .any(|d| d.message.contains("std/net")));
 }
 
 #[test]
@@ -152,33 +152,36 @@ fn a_module_is_searched_for_nearest_first() {
 }
 
 #[test]
-fn the_prelude_arrives_bare_in_every_program() {
-    let prelude = "fn shipped() -> i32 {\n    return 6\n}\n";
-    let main = "package main\n\nfn main() {\n    println(shipped())\n}\n";
-    let scratch = Scratch::new(&[("std/prelude.dux", prelude), ("main.dux", main)]);
+fn the_prelude_a_program_reads_is_the_one_in_the_binary() {
+    let main = "package main\n\nfn main() {\n    bag: HashMap<string, i32> = HashMap<string, i32>.new()\n    println($\"{}\", bag.len())\n}\n";
+    let scratch = Scratch::new(&[("main.dux", main)]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
     assert_eq!(errors(&analyzed.diagnostics), Vec::<String>::new());
+    let records: Vec<String> = analyzed
+        .program
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Struct(decl) => Some(decl.name.name.clone()),
+            _ => None,
+        })
+        .collect();
     assert!(
-        analyzed
-            .program
-            .functions()
-            .any(|function| function.name.name == "shipped"),
-        "the prelude's declarations arrive as the program's own, not under a name"
+        records.iter().any(|name| name == "HashMap"),
+        "the prelude comes with the compiler, not with the tree: {records:?}"
     );
-    assert!(
-        !modules(&analyzed.program)
-            .iter()
-            .any(|(name, _)| name == "prelude"),
-        "the prelude is not a namespace"
-    );
+}
 
-    let without = Scratch::new(&[("main.dux", main)]);
-    let missed = analyze(&without.entry("main.dux")).expect("the program reads");
+#[test]
+fn a_programs_own_std_directory_does_not_stand_in_for_the_binaries() {
+    let local = "fn shipped() -> i32 {\n    return 6\n}\n";
+    let main = "package main\n\nfn main() {\n    println($\"{}\", shipped())\n}\n";
+    let scratch = Scratch::new(&[("std/prelude.dux", local), ("main.dux", main)]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
+    let reported = errors(&analyzed.diagnostics);
     assert!(
-        errors(&missed.diagnostics)
-            .iter()
-            .any(|message| message.contains("`shipped`")),
-        "without a prelude the name is the program's to declare: {:?}",
-        errors(&missed.diagnostics)
+        reported.iter().any(|error| error.contains("shipped")),
+        "the `std` beside a program is not the standard library, so what it declares \
+         is not in scope: {reported:?}"
     );
 }
