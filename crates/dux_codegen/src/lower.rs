@@ -8277,11 +8277,8 @@ impl Emitter {
                 }
             }
             UnaryOp::AddressOf => {
-                if let Expr::Ident { name, .. } = operand {
-                    let named = self.named_in_home(name);
-                    if self.slot_of(name).is_none() && self.signatures.contains_key(&named) {
-                        return self.function_address(operand, span);
-                    }
+                if let Some(named) = self.addressable_function(operand) {
+                    return self.function_under(&named, operand, span);
                 }
                 match self
                     .borrowed(module, operand, span)
@@ -9445,27 +9442,57 @@ impl Emitter {
     /// The address `&doubling` names: the function itself, in the shape a
     /// `fn` type carries. A function that takes the hidden context has no
     /// address in that shape, and says so.
-    fn function_address(&mut self, operand: &Expr, span: Span) -> Option<Typed> {
-        let miss = || {
-            Diagnostic::error(
-                code::TYPE_MISMATCH,
-                "`&` takes the address of a binding, a field, an element or a function",
-            )
-            .with_span(operand.span())
-            .with_note("a temporary has no address to keep: bind it first")
+    /// The function a `&` names, when the operand names one: `&name` for a
+    /// function of the module reading it — never for a binding of that name,
+    /// whose address the `&` would take — or `&module.name` for a function
+    /// where it lives. A `#[no_context]` function is the only one with an
+    /// address to give, and `function_under` is where that is settled.
+    fn addressable_function(&self, operand: &Expr) -> Option<String> {
+        let named = match operand {
+            Expr::Ident { name, .. } => {
+                if self.slot_of(name).is_some() {
+                    return None;
+                }
+                self.named_in_home(name)
+            }
+            Expr::Field { base, name, .. } => match base.as_ref() {
+                Expr::Ident { name: place, .. } => format!("{place}.{}", name.name),
+                _ => return None,
+            },
+            Expr::Path {
+                qualifier, name, ..
+            } if !qualifier.is_empty() => format!("{qualifier}.{name}"),
+            _ => return None,
         };
-        let Expr::Ident { name, .. } = operand else {
-            self.diagnostics.push(miss());
-            return None;
-        };
-        let named = self.named_in_home(name);
-        let Some(signature) = self.signatures.get(named.as_str()).cloned() else {
-            self.diagnostics.push(miss());
-            return None;
-        };
-        if !self.reachable(&named, span) {
+        self.signatures
+            .contains_key(named.as_str())
+            .then_some(named)
+    }
+
+    fn no_address_of(operand: &Expr) -> Diagnostic {
+        Diagnostic::error(
+            code::TYPE_MISMATCH,
+            "`&` takes the address of a binding, a field, an element or a function",
+        )
+        .with_span(operand.span())
+        .with_note("a temporary has no address to keep: bind it first")
+    }
+
+    /// The address of the function kept under `named`, and the shape calling
+    /// it through that address has to agree with.
+    fn function_under(
+        &mut self,
+        named: &str,
+        operand: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
+        if !self.reachable(named, span) {
             return None;
         }
+        let Some(signature) = self.signatures.get(named).cloned() else {
+            self.diagnostics.push(Self::no_address_of(operand));
+            return None;
+        };
         if signature.hidden_context || signature.receiver.is_some() {
             self.unsupported(
                 span,
@@ -9474,8 +9501,8 @@ impl Emitter {
             );
             return None;
         }
-        let Some(function) = self.functions.get(named.as_str()).copied() else {
-            self.diagnostics.push(miss());
+        let Some(function) = self.functions.get(named).copied() else {
+            self.diagnostics.push(Self::no_address_of(operand));
             return None;
         };
         let address = function.as_global_value().as_pointer_value();

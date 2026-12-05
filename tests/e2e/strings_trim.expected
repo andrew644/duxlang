@@ -1,0 +1,15 @@
+raw: len=8 first=32 [ 	 dux 
+]
+trim: len=3 first=100 [dux]
+left: len=5 first=100 [dux 
+]
+right: len=6 first=32 [ 	 dux]
+blank: len=0 first=0 []
+clean: len=3 first=100 [dux]
+empty: len=0 first=0 []
+cut: len=3 first=100 [dux]
+same_first=true
+quoted: len=5 first=104 [hello]
+no_cutset: len=8 first=39 ['hello',]
+all_cut: len=0 first=0 []
+middle_kept: len=5 first=97 [a,b,c]

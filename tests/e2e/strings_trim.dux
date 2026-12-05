@@ -1,0 +1,47 @@
+//@stderr_empty
+package main
+
+import "std/strings"
+
+// A trim answers a view: the answer shares the text it was given, so the only
+// thing that moves is where the view starts and where it stops.
+
+fn show(label: string, text: string) {
+    first: u8 = 0
+    if text.len() > 0 {
+        first = text[0]
+    }
+    println($"{label} len={} first={} [{}]", text.len(), first, text)
+}
+
+fn main() {
+    padded := " \t dux \n"
+    show("raw:", padded)
+    show("trim:", strings.trim(padded))
+    show("left:", strings.trim_left(padded))
+    show("right:", strings.trim_right(padded))
+
+    blanks := make(u8, 6)
+    blanks[0] = ' ' as u8
+    blanks[1] = '\t' as u8
+    blanks[2] = '\n' as u8
+    blanks[3] = '\r' as u8
+    blanks[4] = 11
+    blanks[5] = 12
+    show("blank:", strings.trim(blanks[0..6] as string))
+    del(blanks)
+    show("clean:", strings.trim("dux"))
+    show("empty:", strings.trim(""))
+
+    field := "  dux, "
+    cut := strings.trim(strings.trim_matches(field, " ,"))
+    show("cut:", cut)
+    println($"same_first={}", cut[0] == field[2])
+
+    quoted := "'hello',"
+    quotes := ",'"
+    show("quoted:", strings.trim_matches(quoted, quotes))
+    show("no_cutset:", strings.trim_matches(quoted, ""))
+    show("all_cut:", strings.trim_matches(",,,", ","))
+    show("middle_kept:", strings.trim_matches("a,b,c", ","))
+}

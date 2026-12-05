@@ -1,0 +1,22 @@
+less=true greater=false
+less=false greater=true
+less=false greater=false
+less=true greater=false
+true true true
+at=11
+from=11
+from_none=true
+last=14
+count_slash=4 count_dux=2 count_empty=0
+missing=true
+apple dux
+32 space=true digit=false hex=false alpha=false alnum=false upper=false lower=false
+  upper=32 lower=32
+55 space=false digit=true hex=true alpha=false alnum=true upper=false lower=false
+  upper=55 lower=55
+66 space=false digit=false hex=true alpha=true alnum=true upper=true lower=false
+  upper=66 lower=98
+102 space=false digit=false hex=true alpha=true alnum=true upper=false lower=true
+  upper=70 lower=102
+45 space=false digit=false hex=false alpha=false alnum=false upper=false lower=false
+  upper=45 lower=45

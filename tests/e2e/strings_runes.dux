@@ -1,0 +1,74 @@
+//@stderr_empty
+package main
+
+import "std/strings"
+
+// `for_each_rune` walks the text where it stands: no `[]rune` is built, so
+// there is nothing to `del` afterwards. The callback is `#[no_context]`, which
+// means it cannot allocate — it keeps tallies in globals instead of printing.
+
+global seen: i64 = 0
+global letters: i64 = 0
+global last: i64 = 0
+
+#[no_context]
+fn tally(r: rune) {
+    seen += 1
+    last = r as i64
+    if r >= 'a' as rune && r <= 'z' as rune {
+        letters += 1
+    }
+}
+
+fn reset() {
+    seen = 0
+    letters = 0
+    last = 0
+}
+
+fn main() {
+    one := "ab"
+    println($"bytes={} runes={}", one.len(), strings.rune_count(one))
+
+    wide := "abä€😀"
+    println($"bytes={} runes={}", wide.len(), strings.rune_count(wide))
+    strings.for_each_rune(wide, &tally)
+    println($"seen={} letters={} last={}", seen, letters, last)
+    reset()
+
+    spelled := wide.runes()
+    println($"runes={}", spelled.len())
+    for r in spelled {
+        print($"{r} ")
+    }
+    println("")
+    del(spelled)
+
+    short := make(u8, 4)
+    short[0] = 'x' as u8
+    short[1] = 0xE2
+    short[2] = 0x82
+    short[3] = 'y' as u8
+    broken := short[0..4] as string
+    println($"bytes={} runes={}", broken.len(), strings.rune_count(broken))
+    strings.for_each_rune(broken, &tally)
+    println($"seen={} last={}", seen, last)
+    reset()
+    limping := broken.runes()
+    println($"runes={}", limping.len())
+    for r in limping {
+        print($"{r} ")
+    }
+    println("")
+    del(limping)
+
+    stray := make(u8, 2)
+    stray[0] = 0x80
+    stray[1] = 'z' as u8
+    alone := stray[0..2] as string
+    println($"bytes={} runes={}", alone.len(), strings.rune_count(alone))
+    strings.for_each_rune(alone, &tally)
+    println($"seen={} last={}", seen, last)
+    del(short)
+    del(stray)
+}

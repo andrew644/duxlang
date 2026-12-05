@@ -1,0 +1,74 @@
+package main
+
+import "std/strings"
+
+// The questions text answers, and the byte classes under them. Every one of
+// these is `#[no_context]`, so `&strings.less` is a comparator a generic
+// algorithm can be handed.
+
+#[no_context]
+fn first_of<T>(a: T, b: T, before: fn(T, T) -> bool) -> T {
+    if before(b, a) {
+        return b
+    }
+    return a
+}
+
+fn report(a: string, b: string) {
+    println($"less={} greater={}", strings.less(a, b), strings.greater(a, b))
+}
+
+fn class(b: u8) {
+    println($"{} space={} digit={} hex={} alpha={} alnum={} upper={} lower={}",
+            b,
+            strings.is_space(b), strings.is_digit(b), strings.is_hex_digit(b),
+            strings.is_alpha(b), strings.is_alnum(b), strings.is_upper(b), strings.is_lower(b))
+    up := strings.upper_byte(b)
+    down := strings.lower_byte(b)
+    println($"  upper={} lower={}", up, down)
+}
+
+fn main() {
+    apple := "apple"
+    pear := "pear"
+    dux := "dux"
+    report(apple, pear)
+    report(pear, apple)
+    report(dux, dux)
+    report("", dux)
+
+    path := "/usr/share/dux/strings.dux"
+    slash := "/"
+    tail := "dux/strings.dux"
+    println($"{} {} {}", strings.starts_with(path, slash), strings.ends_with(path, tail),
+            strings.contains(path, dux))
+    if Some(at) := strings.find(path, dux) {
+        println($"at={}", at)
+    }
+    if Some(after) := strings.find_from(path, dux, 6) {
+        println($"from={}", after)
+    }
+    println($"from_none={}", strings.find_from(path, dux, 24).is_none())
+    if Some(last) := strings.find_last(path, slash) {
+        println($"last={}", last)
+    }
+    println($"count_slash={} count_dux={} count_empty={}",
+            strings.count_matches(path, slash), strings.count_matches(path, dux),
+            strings.count_matches(path, ""))
+    println($"missing={}", strings.find_last(path, "win").is_none())
+
+    one := first_of(pear, apple, &strings.less)
+    two := first_of(pear, dux, &strings.less)
+    println($"{} {}", one, two)
+
+    space := ' ' as u8
+    seven := '7' as u8
+    bee := 'B' as u8
+    eff := 'f' as u8
+    mark := '-' as u8
+    class(space)
+    class(seven)
+    class(bee)
+    class(eff)
+    class(mark)
+}
