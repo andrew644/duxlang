@@ -6,6 +6,7 @@ package main
 import "std/fs"
 import "std/strings"
 import "std/search"
+import "std/sort"
 
 // The Advent shape, end to end: a puzzle input in a file, one line of the
 // same kind arriving on stdin, and the library doing the cutting and the
@@ -24,9 +25,11 @@ fn main() {
             scores.push(strings.count_matches(line, "]") as i64)
             parts.destroy()
         }
+        sort.sort_ascending(scores.slice())
         high := search.max(scores.slice()).unwrap_or(0)
         low := search.min(scores.slice()).unwrap_or(0)
-        println($"total={} count={} high={} low={}", total, scores.len(), high, low)
+        middle := scores.slice()[scores.len() / 2]
+        println($"total={} count={} high={} low={} median={}", total, scores.len(), high, low, middle)
         scores.destroy()
         book.destroy()
     }

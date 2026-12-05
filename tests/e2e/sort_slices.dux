@@ -1,0 +1,103 @@
+//@stderr_empty
+package main
+
+import "std/sort"
+import "std/strings"
+
+// Ordering a slice, in place, from the empty slice to seven elements — and
+// stability, where a second sort by another key shows equal elements kept in
+// the order they arrived.
+
+#[no_context]
+fn heavier(a: i64, b: i64) -> bool {
+    return a > b
+}
+
+struct Pair {
+    group: i64,
+    order: i64,
+}
+
+#[no_context]
+fn by_group(a: Pair, b: Pair) -> bool {
+    return a.group < b.group
+}
+
+fn show(label: string, xs: []i64) {
+    print($"[{}]", label)
+    at: usize = 0
+    while at < xs.len() {
+        print($" {}", xs[at])
+        at += 1
+    }
+    println("")
+}
+
+fn show_pairs(label: string, xs: []Pair) {
+    print($"[{}]", label)
+    at: usize = 0
+    while at < xs.len() {
+        print($" {}/{}", xs[at].group, xs[at].order)
+        at += 1
+    }
+    println("")
+}
+
+fn main() {
+    nothing := make(i64, 0)
+    sort.sort_ascending(nothing)
+    show("empty", nothing)
+    println($"sorted={}", sort.is_sorted_ascending(nothing))
+    del(nothing)
+
+    one: [i64; 1] = [42]
+    sort.sort_ascending(&one)
+    show("one", &one)
+
+    swap: [i64; 2] = [2, 1]
+    sort.sort_ascending(&swap)
+    show("swap", &swap)
+
+    seven: [i64; 7] = [5, 3, 9, 1, 7, 2, 8]
+    println($"was_sorted={}", sort.is_sorted_ascending(&seven))
+    keep := sort.sorted_ascending(&seven)
+    println($"untouched={}", seven[0] == 5 && seven.len() == 7)
+    show("copy", keep)
+    println($"copy_sorted={}", sort.is_sorted_ascending(keep))
+    del(keep)
+
+    sort.sort_ascending(&seven)
+    show("seven", &seven)
+    println($"now_sorted={}", sort.is_sorted_ascending(&seven))
+
+    back := sort.sorted(&seven, &heavier)
+    show("desc_copy", back)
+    sort.sort(&seven, &heavier)
+    show("desc_in_place", &seven)
+    println($"desc_sorted={}", sort.is_sorted(&seven, &heavier))
+    del(back)
+
+    words := strings.split("pear, apple, dux, apple", ", ")
+    println($"words_were_sorted={}", sort.is_sorted(words.slice(), &strings.less))
+    sort.sort(words.slice(), &strings.less)
+    print("words")
+    for word in words.slice() {
+        print($" [{}]", word)
+    }
+    println("")
+    println($"words_sorted={}", sort.is_sorted(words.slice(), &strings.less))
+    words.destroy()
+
+    pairs := make(Pair, 6)
+    pairs[0] = Pair { group: 2, order: 1 }
+    pairs[1] = Pair { group: 1, order: 2 }
+    pairs[2] = Pair { group: 2, order: 3 }
+    pairs[3] = Pair { group: 1, order: 4 }
+    pairs[4] = Pair { group: 2, order: 5 }
+    pairs[5] = Pair { group: 1, order: 6 }
+    show_pairs("before", pairs)
+    sort.sort(pairs, &by_group)
+    show_pairs("by_group", pairs)
+    println($"pairs_sorted={}", sort.is_sorted(pairs, &by_group))
+    del(pairs)
+}

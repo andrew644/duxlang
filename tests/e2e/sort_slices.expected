@@ -1,0 +1,19 @@
+[empty]
+sorted=true
+[one] 42
+[swap] 1 2
+was_sorted=false
+untouched=true
+[copy] 1 2 3 5 7 8 9
+copy_sorted=true
+[seven] 1 2 3 5 7 8 9
+now_sorted=true
+[desc_copy] 9 8 7 5 3 2 1
+[desc_in_place] 9 8 7 5 3 2 1
+desc_sorted=true
+words_were_sorted=false
+words [apple] [apple] [dux] [pear]
+words_sorted=true
+[before] 2/1 1/2 2/3 1/4 2/5 1/6
+[by_group] 1/2 1/4 1/6 2/1 2/3 2/5
+pairs_sorted=true
