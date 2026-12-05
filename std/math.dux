@@ -1,15 +1,250 @@
-// `std/math`. A C name is declared where it is used, and the block says which
-// library it lives in, so the link includes exactly what the program calls.
+// `std/math`. The numeric toolbox: what an Advent input reaches for after
+// the parsing — the ring arithmetic, the roots, the factors, the counts.
 //
-// The `f64` root is the C `sqrt`, and `sqrt` here means the `f32` one the
-// language asks for most. Two declarations cannot share a namespace under one
-// name, and `#[c_name]` — which lets a declaration keep a C name while the
-// namespace writes another — is M6.
+// Multiplication wraps silently here like everywhere else in the language,
+// and the doc of the functions that run out of `i64` says where they stop
+// being exact. `wrap` rather than `mod` because `%` already means the other
+// thing: a ring index of `-1` is the last cell, not a trap, and C's `-1 % 5`
+// is the wrong answer for that question.
+//
+// The operator-driven generics — `abs`, `sign`, `clamp`, `wrap`, `pow` —
+// substitute whatever whole number type the caller names; text has no place
+// here and does not ask for one.
+
 #[link(name = "m")]
 pub extern "C" {
     fn sqrtf(x: f32) -> f32
+    #[c_name("sqrt")]
+    fn sqrt_f64(x: f64) -> f64
 }
 
 pub fn sqrt(x: f32) -> f32 {
     return sqrtf(x);
+}
+
+// The magnitude: the distance from zero, whatever side zero left it on.
+pub fn abs<T>(v: T) -> T {
+    if v < 0 {
+        return 0 - v
+    }
+    return v
+}
+
+// Which side of zero: -1, 0, or 1.
+pub fn sign<T>(v: T) -> i32 {
+    if v < 0 {
+        return -1
+    }
+    if v > 0 {
+        return 1
+    }
+    return 0
+}
+
+// Stepped into the window: below `low` answers `low`, above `high` answers
+// `high`, and anything in between comes back as it went in.
+pub fn clamp<T>(v: T, low: T, high: T) -> T {
+    if v < low {
+        return low
+    }
+    if v > high {
+        return high
+    }
+    return v
+}
+
+// The remainder the ring wants: always in `[0, modulus)`, whatever side the
+// dividend sat on. `-1` wrapped by 5 is 4 — the last cell, which is exactly
+// what an index of -1 means on a ring.
+pub fn wrap<T>(v: T, modulus: T) -> T {
+    r := v % modulus
+    if r < 0 {
+        return r + modulus
+    }
+    return r
+}
+
+// The power, by squaring. Wraps like every other multiplication, so it is
+// for exponents an input actually carries.
+pub fn pow<T>(base: T, exponent: u32) -> T {
+    acc: T = 1
+    b := base
+    e := exponent
+    while e > 0 {
+        if e % 2 == 1 {
+            acc = acc * b
+        }
+        b = b * b
+        e /= 2
+    }
+    return acc
+}
+
+// The magnitude of an `i64` as a count: the smallest number's magnitude is
+// one past `i64`, and a `u64` has room for it.
+fn magnitude(v: i64) -> u64 {
+    if v < 0 {
+        return 0 - (v as u64)
+    }
+    return v as u64
+}
+
+// The greatest common divisor, never negative whatever side the inputs
+// arrived on.
+pub fn gcd(a: i64, b: i64) -> i64 {
+    x := magnitude(a)
+    y := magnitude(b)
+    while y != 0 {
+        hold := x % y
+        x = y
+        y = hold
+    }
+    return x as i64
+}
+
+// The least common multiple — 0 when either side is 0, and wrapping past
+// what an `i64` counts like every other product.
+pub fn lcm(a: i64, b: i64) -> i64 {
+    if a == 0 || b == 0 {
+        return 0
+    }
+    g := gcd(a, b)
+    return ((magnitude(a) / (magnitude(g) as u64)) * magnitude(b)) as i64
+}
+
+// The gcd and the pair that proves it: `(g, x, y)` with `a*x + b*y = g`.
+pub fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64) {
+    old_r := a
+    r := b
+    old_s: i64 = 1
+    s: i64 = 0
+    old_t: i64 = 0
+    t: i64 = 1
+    while r != 0 {
+        q := old_r / r
+        hold := old_r - q * r
+        old_r = r
+        r = hold
+        hold = old_s - q * s
+        old_s = s
+        s = hold
+        hold = old_t - q * t
+        old_t = t
+        t = hold
+    }
+    return (old_r, old_s, old_t)
+}
+
+// The two congruences joined: `(r, m)` with `x ≡ r (mod m)` and
+// `m = lcm(m1, m2)`, or `None` when they disagree. This is the "find the
+// timestamp" step, and it is twelve lines once `extended_gcd` exists.
+pub fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64)> {
+    if m1 <= 0 || m2 <= 0 {
+        return None
+    }
+    got := extended_gcd(m1, m2)
+    g := got.0
+    x := got.1
+    diff := r2 - r1
+    if diff % g != 0 {
+        return None
+    }
+    span := m2 / g
+    step := wrap((diff / g) * x, span)
+    modulus := m1 * span
+    return Some((wrap(r1 + m1 * step, modulus), modulus))
+}
+
+// The integer square root: the largest whole number whose square fits, by
+// Newton over division (never a float, never a sum that overflows — the step
+// is written as a subtraction, which keeps every interim value inside the
+// type) with the correction steps that make `isqrt(x*x + 2x)` exact — the
+// classic bug `sqrt(v as f64) as i64` carries.
+pub fn isqrt(v: i64) -> i64 {
+    if v <= 0 {
+        return 0
+    }
+    x := v
+    settled := false
+    while !settled {
+        y := x - (x - v / x) / 2
+        if y >= x {
+            settled = true
+        } else {
+            x = y
+        }
+    }
+    while x + 1 <= v / (x + 1) {
+        x += 1
+    }
+    while x > v / x {
+        x -= 1
+    }
+    return x
+}
+
+// Whether the number is prime: trial division by the twos and the odds,
+// bounded by division so no square ever overflows.
+pub fn is_prime(v: i64) -> bool {
+    if v < 2 {
+        return false
+    }
+    if v < 4 {
+        return true
+    }
+    if v % 2 == 0 {
+        return false
+    }
+    d: i64 = 3
+    while d <= v / d {
+        if v % d == 0 {
+            return false
+        }
+        d += 2
+    }
+    return true
+}
+
+// The prime factors, ascending, with multiplicity, onto the end of `into`:
+// 12 writes 2, 2, 3. A `u64` with no factors writes nothing.
+pub fn factors(n: u64, into: *List<u64>) {
+    rest := n
+    d: u64 = 2
+    while d <= rest / d {
+        while rest % d == 0 {
+            into.push(d)
+            rest /= d
+        }
+        d += 1
+    }
+    if rest > 1 {
+        into.push(rest)
+    }
+}
+
+// The factorial, wrapping when the run past `i64` arrives (it arrives at 21).
+pub fn factorial(n: u32) -> i64 {
+    acc: i64 = 1
+    at: u32 = 2
+    while at <= n {
+        acc *= at as i64
+        at += 1
+    }
+    return acc
+}
+
+// The binomial coefficient, multiplicatively: exact until `n = 34` for an
+// `i64`, which is far past the pools an input draws from.
+pub fn choose(n: u32, k: u32) -> i64 {
+    picked := k
+    if n - k < k {
+        picked = n - k
+    }
+    acc: i64 = 1
+    at: u32 = 0
+    while at < picked {
+        acc = acc * ((n - at) as i64) / ((at + 1) as i64)
+        at += 1
+    }
+    return acc
 }
