@@ -1,0 +1,29 @@
+//@stdin inputs/pipeline.txt
+//@stderr_empty
+package main
+
+import "std/fs"
+import "std/strings"
+
+// All of stdin, in one owned record: the reads step until the reader says
+// the end, so a pipe of any length arrives whole.
+
+fn main() {
+    if Some(book) := fs.read_stdin_lines() {
+        println($"lines={} text_len={}", book.len(), book.text().len())
+        total: i64 = 0
+        for line in book.slice() {
+            found := strings.numbers(line)
+            at: usize = 0
+            while at < found.len() {
+                total += found.get(at).unwrap_or(0)
+                at += 1
+            }
+            found.destroy()
+        }
+        println($"total={}", total)
+        book.destroy()
+    } else {
+        println("no stdin")
+    }
+}

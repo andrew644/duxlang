@@ -3,9 +3,12 @@
 // boundary — the file is the feature, and the C library already speaks it.
 //
 // A `read` hands back a view of memory the context allocated; the caller's
-// `del` reclaims it, like every other string the language builds. Text is
-// what travels: bytes past an embedded zero are the file's own business,
-// and a program that wants them reads through the boundary itself.
+// `del` reclaims it, like every other string the language builds. The read
+// keeps every byte the file holds — an embedded zero is a byte like any
+// other, and the length is what the read reported, not what a `strlen` would
+// stop at.
+
+import "std/strings"
 
 pub extern "C" {
     fn fopen(path: *c_char, mode: *c_char) -> rawptr
@@ -17,18 +20,23 @@ pub extern "C" {
     fn access(path: *c_char, mode: i32) -> i32
     fn getcwd(where_: *c_char, size: usize) -> *c_char
     fn readlink(path: *c_char, where_: *c_char, size: usize) -> c_long
+    #[c_name("read")]
+    fn read_fd(fd: i32, buf: *u8, count: usize) -> isize
 }
 
 const F_OK: i32 = 0
 const SEEK_END: i32 = 2
 const SLASH: u8 = 47
+const STDIN: i32 = 0
 
 // A name answers `true` when the directory holds it right now.
 pub fn exists(path: string) -> bool {
     return access(path, F_OK) == 0
 }
 
-// The whole file as one string, or `None` when it cannot be read.
+// The whole file as one string, or `None` when it cannot be read. The length
+// is the byte count the read reported, so a file with an embedded zero keeps
+// the bytes after it.
 pub fn read(path: string) -> Option<string> {
     stream := fopen(path, "rb")
     if stream == 0 as rawptr {
@@ -49,9 +57,8 @@ pub fn read(path: string) -> Option<string> {
         return None
     }
     seen := fread(room.data() as *u8, 1, size as usize, stream)
-    room[seen] = 0
     fclose(stream)
-    return Some(room.data() as string)
+    return Some(room[0..seen] as string)
 }
 
 
@@ -106,7 +113,9 @@ pub fn write(path: string, text: string) -> bool {
 }
 
 // Two names, one path. A slash between them is added only when neither
-// side already carries one.
+// side already carries one. Owned unless a side is empty and the other is
+// answered as it stands — one block when there is a path to build, because
+// the bytes go through a buffer and not through `+` and its temporaries.
 pub fn join(one: string, two: string) -> string {
     if one.len() == 0 {
         return two
@@ -114,10 +123,13 @@ pub fn join(one: string, two: string) -> string {
     if two.len() == 0 {
         return one
     }
-    if one[one.len() - 1] == SLASH || two[0] == SLASH {
-        return one + two
+    book := strings.Buffer.new()
+    book.push(one)
+    if one[one.len() - 1] != SLASH && two[0] != SLASH {
+        book.push_byte(SLASH)
     }
-    return one + "/" + two
+    book.push(two)
+    return book.text()
 }
 
 // The directory the program is working in, as C says it.
@@ -153,4 +165,174 @@ pub fn exe_dir() -> string {
         at -= 1
     }
     return ""
+}
+
+// How many bytes the file holds, or `None` when it cannot be opened.
+pub fn size(path: string) -> Option<i64> {
+    stream := fopen(path, "rb")
+    if stream == 0 as rawptr {
+        return None
+    }
+    if fseek(stream, 0, SEEK_END) != 0 {
+        fclose(stream)
+        return None
+    }
+    length := ftell(stream)
+    fclose(stream)
+    return Some(length as i64)
+}
+
+// Text out to a file, after whatever is already there. `true` says every
+// byte arrived.
+pub fn append(path: string, text: string) -> bool {
+    stream := fopen(path, "ab")
+    if stream == 0 as rawptr {
+        return false
+    }
+    seen := fwrite(text, 1, text.len(), stream)
+    fclose(stream)
+    return seen == text.len()
+}
+
+// The file, cut into lines, owned as one thing: the record keeps the whole
+// text alive under the parts, and one `destroy` hands both back. A `List` of
+// views alone could not own the text they point into, and a `read_lines`
+// that handed back only the list would end every run with a leak report.
+pub struct Lines {
+    whole: string,
+    parts: List<string>,
+}
+
+impl Lines {
+    fn len(self) -> usize {
+        return self.parts.len()
+    }
+
+    fn get(self, at: usize) -> Option<string> {
+        return self.parts.get(at)
+    }
+
+    // View: the lines, borrowed from the text the record keeps.
+    fn slice(self) -> []string {
+        return self.parts.slice()
+    }
+
+    // View: the whole file or stdin, newlines intact.
+    fn text(self) -> string {
+        return self.whole
+    }
+
+    fn destroy(self: *Lines) {
+        self.parts.destroy()
+        del(self.whole)
+    }
+}
+
+// The text and its lines, kept together. There is no public constructor for
+// this: a record that cannot tell an owned text from a borrowed one must not
+// be handed one.
+fn bound(book: string) -> Lines {
+    return Lines { whole: book, parts: strings.split_lines(book) }
+}
+
+// Owned: the file, as lines. The text arrives from `read` and the parts are
+// views into it, so the caller owes one `destroy` and nothing else.
+pub fn read_lines(path: string) -> Option<Lines> {
+    if Some(book) := read(path) {
+        return Some(bound(book))
+    }
+    return None
+}
+
+// Owned: all of stdin, in one string. The reads walk in 8 KiB steps until
+// the reader says the end, so a pipe of any length arrives whole. The answer
+// owns a block the caller frees with `del`.
+pub fn read_stdin() -> Option<string> {
+    book := strings.Buffer.new()
+    step := make(u8, 8192)
+    done := false
+    while !done {
+        seen := read_fd(STDIN, step.data(), 8192)
+        if seen < 0 {
+            del(step)
+            book.destroy()
+            return None
+        }
+        if seen == 0 {
+            done = true
+        } else {
+            book.push(step[0..seen as usize] as string)
+        }
+    }
+    del(step)
+    return Some(book.text())
+}
+
+// Owned: stdin, as lines — the same bytes a `read_stdin` answers, cut and
+// kept by one `Lines`.
+pub fn read_stdin_lines() -> Option<Lines> {
+    if Some(book) := read_stdin() {
+        return Some(bound(book))
+    }
+    return None
+}
+
+// The last separator's offset, counted from the end — the walk every path
+// question takes. `None` says the name carries no separator at all.
+fn last_slash(path: string) -> Option<usize> {
+    at := path.len()
+    while at > 0 {
+        at -= 1
+        if path[at] == SLASH {
+            return Some(at)
+        }
+    }
+    return None
+}
+
+// View: the path up to its last separator, without the separator — the
+// directory a name sits in. A path with no separator has nothing in front
+// of the name and answers "".
+pub fn dir(path: string) -> string {
+    if Some(at) := last_slash(path) {
+        return path[0..at]
+    }
+    return ""
+}
+
+// View: the path after its last separator — the name itself. A path with no
+// separator is all name.
+pub fn base(path: string) -> string {
+    if Some(at) := last_slash(path) {
+        return path[at + 1..path.len()]
+    }
+    return path
+}
+
+// View: after the last dot of the base, the extension without its dot. A
+// base with no dot — and an empty path — answer "".
+pub fn extension(path: string) -> string {
+    name := base(path)
+    at := name.len()
+    while at > 0 {
+        at -= 1
+        if name[at] == '.' {
+            return name[at + 1..name.len()]
+        }
+    }
+    return ""
+}
+
+// View: the base without its last extension — the name minus the `.dux`.
+// A base with no dot is all stem.
+pub fn stem(path: string) -> string {
+    name := base(path)
+    at := name.len()
+    while at > 0 {
+        at -= 1
+        if name[at] == '.' {
+            return name[0..at]
+        }
+    }
+    return name
 }

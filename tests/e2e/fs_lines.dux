@@ -1,0 +1,50 @@
+//@cwd inputs
+//@stderr_empty
+package main
+
+import "std/fs"
+
+// The file, as one owned thing: `Lines` keeps the text alive under its
+// parts, and `read` counts what it read rather than stopping at a zero.
+
+fn main() {
+    if Some(book) := fs.read_lines("scores.txt") {
+        println($"lines={} size={}", book.len(), fs.size("scores.txt").unwrap_or(-1))
+        if Some(first) := book.get(0) {
+            println($"first=[{}] len={}", first, first.len())
+        }
+        println($"missing={}", book.get(4).is_none())
+        println($"slice={}", book.slice().len())
+        println($"text_len={}", book.text().len())
+        at: usize = 0
+        while at < book.len() {
+            println($"[{}]", book.get(at).unwrap_or("?"))
+            at += 1
+        }
+        book.destroy()
+    } else {
+        println("no scores")
+    }
+
+    println($"missing_file={}", fs.read_lines("nowhere.txt").is_none())
+    println($"size_missing={}", fs.size("nowhere.txt").is_none())
+
+    if Some(book) := fs.read("nul.bin") {
+        println($"nul_len={} first={} mid={} last={}", book.len(), book[0], book[1], book[2])
+        del(book)
+    }
+    if Some(bytes) := fs.read_bytes("nul.bin") {
+        println($"bytes={}", bytes.len())
+        del(bytes)
+    }
+
+    scratch := "/tmp/dux_fs_lines_append.txt"
+    print := fs.write(scratch, "one")
+    again := fs.append(scratch, "\ntwo")
+    println($"wrote={} appended={}", print, again)
+    if Some(book) := fs.read_lines(scratch) {
+        println($"lines={} last=[{}]", book.len(), book.get(1).unwrap_or("?"))
+        book.destroy()
+    }
+    println($"grown={}", fs.size(scratch).unwrap_or(-1) == 7)
+}

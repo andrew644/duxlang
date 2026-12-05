@@ -1,0 +1,60 @@
+//@cwd inputs
+//@stdin inputs/pipeline.txt
+//@stderr_empty
+package main
+
+import "std/fs"
+import "std/strings"
+
+// The Advent shape, end to end: a puzzle input in a file, one line of the
+// same kind arriving on stdin, and the library doing the cutting and the
+// counting. One `Lines` owns the file, one `List` is owned by `main`, and
+// each line's parts are destroyed before the next line is cut.
+
+fn main() {
+    if Some(book) := fs.read_lines("input.txt") {
+        total: i64 = 0
+        scores := List<i64>.new()
+        for line in book.slice() {
+            parts := strings.split_whitespace(line)
+            if Some(first) := parts.get(0) {
+                total += strings.parse_i64(first).unwrap_or(0)
+            }
+            scores.push(strings.count_matches(line, "]") as i64)
+            parts.destroy()
+        }
+        high: i64 = 0
+        low := scores.get(0).unwrap_or(0)
+        at: usize = 0
+        while at < scores.len() {
+            held := scores.get(at).unwrap_or(0)
+            if held > high {
+                high = held
+            }
+            if held < low {
+                low = held
+            }
+            at += 1
+        }
+        println($"total={} count={} high={} low={}", total, scores.len(), high, low)
+        scores.destroy()
+        book.destroy()
+    }
+    if Some(book) := fs.read_stdin_lines() {
+        piped := strings.numbers(book.text())
+        small := piped.get(0).unwrap_or(0)
+        summed: i64 = 0
+        at: usize = 0
+        while at < piped.len() {
+            held := piped.get(at).unwrap_or(0)
+            if held < small {
+                small = held
+            }
+            summed += held
+            at += 1
+        }
+        println($"piped={} small={} summed={}", piped.len(), small, summed)
+        piped.destroy()
+        book.destroy()
+    }
+}

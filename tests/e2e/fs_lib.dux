@@ -1,5 +1,10 @@
-//@stderr dux: leaked 5 allocation(s)
+//@stderr dux: leaked 2 allocation(s)
 package main
+
+// `std/fs`: what a program asks of the tree. The two leaks pinned here are
+// `cwd` and `exe_dir`, each of which reads into a block the caller owns and
+// this program prints without freeing; every other allocation here is
+// del'd by hand.
 
 import "std/fs"
 
@@ -36,5 +41,6 @@ fn main() {
         }
     }
     del(paint)
+    del(bin)
     del(where_)
 }

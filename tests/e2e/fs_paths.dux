@@ -1,0 +1,38 @@
+//@stderr_empty
+package main
+
+import "std/fs"
+
+// The path questions are pure text: no syscall answers them and no claim of
+// existence comes with them. One separator (`/`) is the rule `join` already
+// keeps.
+
+fn show(path: string) {
+    println($"[{path}] dir=[{}] base=[{}] stem=[{}] ext=[{}]",
+            fs.dir(path), fs.base(path), fs.stem(path), fs.extension(path))
+}
+
+fn main() {
+    show("/home/andrew/repos/duxlang/example.dux")
+    show("scores.txt")
+    show("a.b.c")
+    show(".dux")
+    show("")
+    show("/")
+    show("/usr/")
+    show("example/")
+    show("duxc")
+
+    one := "/home"
+    two := "andrew"
+    plain := fs.join(one, two)
+    slashed := one + "/"
+    both := fs.join(slashed, two)
+    println($"[{}] [{}]", plain, both)
+    del(plain)
+    del(both)
+    del(slashed)
+    front := fs.join("", two)
+    back := fs.join(one, "")
+    println($"[{}] [{}]", front, back)
+}
