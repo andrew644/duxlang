@@ -69,6 +69,69 @@ impl HashMap<K, V> {
         self.count = 0
     }
 
+    // The value under the key, or the answer the caller would have written
+    // itself. Spelled once so a program counting with a table does not have to
+    // open an `Option` for every cell.
+    fn get_or(self, key: K, fallback: V) -> V {
+        return self.get(key).unwrap_or(fallback)
+    }
+
+    // Owned: the keys in slot order, which is neither sorted nor stable across
+    // a rehash — it is for walking, not for a pinned order. The caller `del`s.
+    fn keys(self) -> []K {
+        out := make(K, self.count)
+        at: usize = 0
+        seen: usize = 0
+        while seen < self.used.len() {
+            if self.used[seen] {
+                out[at] = self.keys[seen]
+                at += 1
+            }
+            seen += 1
+        }
+        return out
+    }
+
+    // Owned: the values in the same slot order as `keys`. The caller `del`s.
+    fn values(self) -> []V {
+        out := make(V, self.count)
+        at: usize = 0
+        seen: usize = 0
+        while seen < self.used.len() {
+            if self.used[seen] {
+                out[at] = self.values[seen]
+                at += 1
+            }
+            seen += 1
+        }
+        return out
+    }
+
+    // The value that was under the key, and the slot given back to the table.
+    // A key found at the slot is enough to stop: the probe for any other key
+    // that walked past it stops there too, so those are lifted out and placed
+    // again, which is a rehash over the few slots of one run.
+    fn remove(self: *HashMap<K, V>, key: K) -> Option<V> {
+        at := self.probe(key)
+        if !self.used[at] {
+            return None
+        }
+        taken := self.values[at]
+        self.used[at] = false
+        self.count -= 1
+        span := self.used.len()
+        walk := (at + 1) % span
+        while self.used[walk] {
+            held := self.keys[walk]
+            value := self.values[walk]
+            self.used[walk] = false
+            self.count -= 1
+            self.place(held, value)
+            walk = (walk + 1) % span
+        }
+        return Some(taken)
+    }
+
     // The slot where this key lives, or the first empty slot where it would
     // be placed. Probing stops at an empty slot because that is where the
     // key's own probe would have stopped too.
@@ -179,8 +242,81 @@ impl List<T> {
         self.count = 0
     }
 
+    // The first and the last, answered as `Option` so an empty list says so
+    // rather than trapping on an index of zero.
+    fn first(self) -> Option<T> {
+        if self.count == 0 {
+            return None
+        }
+        return Some(self.items[0])
+    }
+
+    fn last(self) -> Option<T> {
+        if self.count == 0 {
+            return None
+        }
+        return Some(self.items[self.count - 1])
+    }
+
+    // The whole view added on the end, growing once if the view will not fit.
+    fn push_all(self: *List<T>, more: []T) {
+        if more.len() == 0 {
+            return
+        }
+        if self.count + more.len() > self.items.len() {
+            self.grow_to(self.count + more.len())
+        }
+        at: usize = 0
+        while at < more.len() {
+            self.items[self.count + at] = more[at]
+            at += 1
+        }
+        self.count += more.len()
+    }
+
+    // The item at `at`, and every item past it stepped one place back. A `List`
+    // that drops from the front every round wants a cursor or two lists; this
+    // one is honest about the shift.
+    fn remove(self: *List<T>, at: usize) -> Option<T> {
+        if at >= self.count {
+            return None
+        }
+        taken := self.items[at]
+        walk := at
+        while walk + 1 < self.count {
+            self.items[walk] = self.items[walk + 1]
+            walk += 1
+        }
+        self.count -= 1
+        return Some(taken)
+    }
+
+    fn reverse(self: *List<T>) {
+        low: usize = 0
+        high := self.count
+        while low + 1 < high {
+            high -= 1
+            hold := self.items[low]
+            self.items[low] = self.items[high]
+            self.items[high] = hold
+            low += 1
+        }
+    }
+
     fn grow(self: *List<T>) {
-        room := self.items.len() * 2
+        self.grow_to(self.count + 1)
+    }
+
+    // Storage for at least `needed` items, doubling from whatever the `List`
+    // holds now so a long `push_all` still grows geometrically.
+    fn grow_to(self: *List<T>, needed: usize) {
+        room := self.items.len()
+        if room == 0 {
+            room = 8
+        }
+        while room < needed {
+            room *= 2
+        }
         taller := make(T, room)
         at: usize = 0
         while at < self.count {
@@ -193,8 +329,25 @@ impl List<T> {
 }
 
 impl Option<T> {
-    // `unwrap` stops the program when there is nothing to take, which waits on
-    // the runtime that says why. `unwrap_or` can answer today.
+    // The value, or the program stops. The stop is reported at the `panic`
+    // below — the runtime has no caller to name — so the sentence has to carry
+    // the whole of what it can: which door was opened.
+    fn unwrap(self) -> T {
+        match self {
+            Some(v) => return v,
+            None => panic("unwrap of a None"),
+        }
+    }
+
+    // The value, or the program stops with the reason the caller supplied,
+    // which is the difference between `unwrap of a None` and `no player one`.
+    fn expect(self, reason: string) -> T {
+        match self {
+            Some(v) => return v,
+            None => panic(reason),
+        }
+    }
+
     fn unwrap_or(self, fallback: T) -> T {
         match self {
             Some(v) => return v,
@@ -213,6 +366,61 @@ impl Option<T> {
         match self {
             Some(_) => return false,
             None => return true,
+        }
+    }
+}
+
+// `Result` read the way a program reads it at the end of a line: is it the good
+// arm, take the value out, or drop to one answer. The payload of `Err` is never
+// named in a message, because a generic body has no way to turn an arbitrary `E`
+// into text; `match` on the error when the text matters.
+impl Result<T, E> {
+    fn is_ok(self) -> bool {
+        match self {
+            Ok(_) => return true,
+            Err(_) => return false,
+        }
+    }
+
+    fn is_err(self) -> bool {
+        match self {
+            Ok(_) => return false,
+            Err(_) => return true,
+        }
+    }
+
+    fn unwrap(self) -> T {
+        match self {
+            Ok(v) => return v,
+            Err(_) => panic("unwrap of an Err"),
+        }
+    }
+
+    fn unwrap_err(self) -> E {
+        match self {
+            Ok(_) => panic("unwrap_err of an Ok"),
+            Err(e) => return e,
+        }
+    }
+
+    fn unwrap_or(self, fallback: T) -> T {
+        match self {
+            Ok(v) => return v,
+            Err(_) => return fallback,
+        }
+    }
+
+    fn ok(self) -> Option<T> {
+        match self {
+            Ok(v) => return Some(v),
+            Err(_) => return None,
+        }
+    }
+
+    fn error(self) -> Option<E> {
+        match self {
+            Ok(_) => return None,
+            Err(e) => return Some(e),
         }
     }
 }

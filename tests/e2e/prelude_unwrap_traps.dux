@@ -1,0 +1,13 @@
+//@exit 2
+//@stderr dux: panicked
+package main
+
+// `unwrap` is the door out of the program. The runtime says which door and where
+// the door is; a library function's `panic` cannot borrow its caller's line.
+
+fn main() {
+    println("before")
+    missing: Option<i32> = None
+    println($"{missing.unwrap()}")
+    println("never after the unwrap")
+}

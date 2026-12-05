@@ -677,6 +677,10 @@ pub(crate) struct Checker<'a> {
     instantiation: Vec<(String, Ty)>,
     /// A generic body is read once per instantiation, not once per call.
     read_instantiations: HashSet<String>,
+    /// The record a method being read belongs to, so a receiver written bare as
+    /// `self` has something to hold. `function` reads the owner off the call;
+    /// an instantiation has no call to read it from, so it says it here.
+    receiver: Option<Ty>,
     aliases: HashMap<String, Type>,
     /// Every `enum` in the file, over the two the universe predeclares.
     enums: HashMap<String, Shape>,
@@ -705,6 +709,7 @@ impl<'a> Checker<'a> {
             generic_methods: HashMap::new(),
             instantiation: Vec::new(),
             read_instantiations: HashSet::new(),
+            receiver: None,
             coercions: Vec::new(),
             aliases: HashMap::new(),
             enums: sums::prelude()
@@ -1201,7 +1206,18 @@ impl<'a> Checker<'a> {
         }
         let mut locals = Vec::new();
         for param in declared {
-            let ty = self.resolve_type(&param.ty);
+            let mut ty = self.resolve_type(&param.ty);
+            // A receiver written bare as `self` names no type, so nothing here
+            // answers it; what it holds is the method's own record, pointed at
+            // or not exactly as the receiver was written.
+            if param.name.name == "self" && ty == Ty::Opaque {
+                if let Some(owner) = &self.receiver {
+                    ty = match &param.ty {
+                        Type::Pointer { .. } => Ty::Targeted(Box::new(owner.clone())),
+                        _ => owner.clone(),
+                    };
+                }
+            }
             locals.push((param.name.name.clone(), ty));
         }
         let result = result.clone();
@@ -3624,6 +3640,7 @@ impl<'a> Checker<'a> {
         if given.len() != generic.params.len() {
             return Ty::Opaque;
         }
+        let saved_receiver = self.receiver.replace(seen.clone());
         let saved = std::mem::take(&mut self.instantiation);
         self.instantiation = generic
             .params
@@ -3672,6 +3689,7 @@ impl<'a> Checker<'a> {
             span,
         );
         self.instantiation = saved;
+        self.receiver = saved_receiver;
         outcome
     }
 

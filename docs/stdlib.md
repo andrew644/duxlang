@@ -123,6 +123,7 @@ row below was measured with `duxc run` against the current build, not read off t
 | module-qualified generic call with **inferred** arguments: `trans.map_all(xs, &out, &label)` | probe |
 | record containing a `List`, with methods, used across modules; `Option<Record>` matched with a pattern condition | probe |
 | tuple returns: `fn triple() -> (i64, i64, i64)`, `t.0` | probe |
+| field access through a **value** receiver of a generic record, and `make(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `make(B, self.count)` reported "`make` counts elements, and `<opaque>` is not a number" |
 | `impl Result<T, E>` in the prelude, `panic(reason)` as the last arm of a `match` | probe: `is_ok`/`unwrap`/`unwrap_or`/`ok` |
 | wrapping integer arithmetic — no overflow trap in either build | probe: `0 - (i64::MIN as u64)` answers 9223372036854775808 |
 | `for i, v in xs` over arrays and slices, `&arr` → `[]T`, `xs[a..b]` views | corpus |
@@ -138,6 +139,7 @@ row below was measured with `duxc run` against the current build, not read off t
 | a `$".."` hole may not contain a quote | tests and examples bind the text to a local first; not a library problem |
 | `#[no_context]` may not allocate (`$"{n}"` in one is E0007) | R3's split is real: predicates are `#[no_context]`, builders are not |
 | `.runes()` allocates a `[]rune` the loop cannot name | R7: `strings.for_each_rune`, `strings.rune_count` decode without allocating |
+| a `panic` reports the line of the `panic` call, not the caller's | a library function that stops the program cannot name the line the caller wrote, so its message names *what* stopped it (`unwrap of a None`) and `expect` exists to let the caller add the reason it cares about |
 | `main` takes no parameters, so a program cannot see `argv` | input arrives by file path or stdin (§12.2); argv is a language item for later (§16) |
 
 ### 3.3 The two compiler changes this library needs (§12)
@@ -211,10 +213,12 @@ impl HashMap<K, V>
 Notes.
 
 * `unwrap`/`expect` exist because `panic(reason)` exists; `docs/status.md` lists them as the
-  last thing waiting on the panic runtime, and that runtime is in. `Result::unwrap` panics
-  with the error text when the error is a `string`, and with a fixed sentence otherwise —
-  there is no "print anything" in a generic body, so the message cannot name a payload the
-  compiler has no formatter for.
+  last thing waiting on the panic runtime, and that runtime is in. The stop is reported at
+  the `panic` inside the prelude, which is the furthest the runtime can see (§3.2), so the
+  sentence says which door was opened and `expect` lets the caller supply the reason.
+  `Result::unwrap` never names the payload it holds: a generic body has no way to turn an
+  arbitrary `E` into text, so a wrong `unwrap` on a `Result<T, i32>` would not compile if
+  the message tried to print the `i32`.
 * No `Option::map`, `and_then`, `Result::map_err`: a method may not carry type parameters of
   its own (E0007), and `Option<T>`'s own `T` is not enough to name the result. `match`,
   `?` and `unwrap_or` are the composition tools. This is a language shape, not a gap here.
@@ -619,6 +623,23 @@ its input. The program's exit code and stdout already travel back unchanged.
 Both are read by `Spec::load` beside the existing `//@args`, and the release-build road
 honours them like it honours `//@args`.
 
+### 12.4 A receiver written bare as `self` carries its own record
+
+`function` gives a method's `self` the record it belongs to; the *instantiation* path
+(`generic_method` → `read_body`) only asked the written type, and a value receiver is
+written as the bare word `self`, which names no type — so `self` was typed as nothing and
+every field of it came back opaque. It hid behind an opaque type that unifies with anything,
+until `make(T, n)` — the one place that inspects an argument's kind rather than unifying it —
+said `make counts elements, and <opaque> is not a number`.
+
+* The checker now carries the record being instantiated and binds a bare `self` to it,
+  pointed at or not exactly as the receiver was written. A pointer receiver already worked,
+  which is why `List::grow` was fine and a value receiver reading `self.count` was not.
+* Unblocks: every value-receiver method that reads a field of a generic record and
+  allocates — `HashMap::keys`, `HashMap::values` — and gives the checker a real type for
+  `self.items[at]` instead of one that agrees to anything.
+* Pinned by `prelude_collections`, which is the fixture that found it.
+
 ---
 
 ## 13. The use case, end to end
@@ -721,7 +742,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | # | step | proofs added |
 |---|---|---|
 | 0 | this document | — |
-| 1 | the two compiler enablers: view↔text cast, stdin for `duxc run`, harness `//@stdin`/`//@cwd` | `bytes_and_text`, driver tests |
+| 1 | the two compiler enablers: view↔text cast, stdin for `duxc run`, harness `//@stdin`/`//@cwd` | `bytes_and_text`, `stdin_reaches_the_program`, `run_from_a_directory`, driver tests |
 | 2 | prelude: `Option`/`Result` methods, `List` methods, `HashMap` methods | `prelude_unwrap`, `prelude_unwrap_traps`, `prelude_collections` |
 | 3 | `std/strings`: order, questions, byte classes, trim, rune walk, `#[no_context]` where it applies | `strings_text`, `strings_runes`, `strings_trim` |
 | 4 | `std/strings`: `split_whitespace`, `split_matches`, `Buffer`, `join`, `replace`, `repeat`, case | `strings_split`, `strings_buffer` |

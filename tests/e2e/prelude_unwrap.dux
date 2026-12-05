@@ -1,0 +1,34 @@
+package main
+
+// The prelude answers the two questions every `Option` and `Result` gets: is the
+// value there, and what is it when it is not.
+
+fn score(name: string) -> Result<i64, string> {
+    if name == "dux" {
+        return Ok(7)
+    }
+    return Err("no such player")
+}
+
+fn halves(v: i64) -> Option<i64> {
+    if v % 2 == 0 {
+        return Some(v / 2)
+    }
+    return None
+}
+
+fn main() {
+    here: Option<i32> = Some(6)
+    println($"{} {} {}", here.unwrap(), here.expect("must be here"), here.is_some())
+    if Some(folded) := halves(20) {
+        println($"{} {}", folded, halves(21).unwrap_or(-1))
+    }
+
+    println($"{} {}", score("dux").unwrap(), score("other").unwrap_or(0))
+    println($"{} {}", score("dux").is_ok(), score("other").is_err())
+    println($"{} {}", score("other").ok().unwrap_or(-1), score("dux").error().is_none())
+    println($"{}", score("other").unwrap_err())
+    if Some(why) := score("other").error() {
+        println(why)
+    }
+}

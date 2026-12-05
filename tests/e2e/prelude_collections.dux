@@ -1,0 +1,78 @@
+//@stderr_empty
+package main
+
+// The methods `List` and `HashMap` are used through, written beside the types.
+
+fn main() {
+    xs := List<i32>.new()
+    xs.push(1)
+    xs.push_all(&[4, 5, 6])
+    xs.push(2)
+    front := xs.first().unwrap()
+    back := xs.last().unwrap()
+    println($"{} {} {} {}", xs.len(), front, back, xs.is_empty())
+
+    xs.reverse()
+    head := xs.slice()[0]
+    tail := xs.slice()[xs.len() - 1]
+    println($"{} {}", head, tail)
+
+    if Some(taken) := xs.remove(0) {
+        println($"took={}", taken)
+    }
+    println($"{} {}", xs.len(), xs.remove(99).is_none())
+    xs.destroy()
+
+    words := HashMap<string, i32>.new()
+    words.insert("one", 1)
+    words.insert("two", 2)
+    words.insert("three", 3)
+    println($"{} {} {}", words.get_or("two", 0), words.get_or("nine", 9), words.has("one"))
+    if Some(gone) := words.remove("two") {
+        println($"gone={} len={} has={}", gone, words.len(), words.has("two"))
+    }
+    names := words.keys()
+    at: usize = 0
+    while at < names.len() {
+        value := words.get_or(names[at], 0)
+        println($"{}={}", names[at], value)
+        at += 1
+    }
+    del(names)
+    vals := words.values()
+    shown: i32 = 0
+    for v in vals {
+        shown += v
+    }
+    println($"shown={}", shown)
+    del(vals)
+    words.destroy()
+
+    table := HashMap<i64, i64>.new()
+    fill: i64 = 0
+    while fill < 24 {
+        table.insert(fill, fill * 2)
+        fill += 1
+    }
+    cut: i64 = 0
+    while cut < 24 {
+        table.remove(cut)
+        cut += 2
+    }
+    lost: i64 = 0
+    walk: i64 = 1
+    while walk < 24 {
+        if !table.has(walk) {
+            lost += 1
+        }
+        walk += 2
+    }
+    kept := table.keys()
+    total: i64 = 0
+    for k in kept {
+        total += table.get_or(k, 0)
+    }
+    del(kept)
+    println($"{} {} lost={} total={}", table.len(), table.has(0), lost, total)
+    table.destroy()
+}
