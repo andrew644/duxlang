@@ -9719,7 +9719,7 @@ impl Emitter {
             ..
         } = base
         {
-            // `Vec<i32>.new()`: the base is a type, not a value, and the
+            // `List<i32>.new()`: the base is a type, not a value, and the
             // method is called on it rather than on a receiver.
             if qualifier.is_empty() && !written.is_empty() {
                 let plain = format!("{type_name}.{}", name.name);
@@ -12021,7 +12021,7 @@ impl Emitter {
     }
 
     /// A method of a generic `impl` called on the type itself, as in
-    /// `Vec<i32>.new()`: the type arguments are written, and there is no
+    /// `List<i32>.new()`: the type arguments are written, and there is no
     /// receiver to pass.
     fn static_generic_method(
         &mut self,

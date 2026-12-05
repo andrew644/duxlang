@@ -3415,7 +3415,7 @@ impl<'a> Checker<'a> {
             }
         }
         if let Expr::Field { base, name, .. } = callee {
-            // `Vec<i32>.new()`: a method of a generic `impl` called on the
+            // `List<i32>.new()`: a method of a generic `impl` called on the
             // type, which says what the `impl`'s parameters stand for.
             if let Expr::Path {
                 qualifier,

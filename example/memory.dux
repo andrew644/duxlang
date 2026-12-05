@@ -2,7 +2,7 @@ package main
 
 import "std/mem"
 
-// `Vec`, `String`, `HashMap`, `Option`, `Result` need no import: they live in
+// `List`, `String`, `HashMap`, `Option`, `Result` need no import: they live in
 // the implicitly-imported prelude (DESIGN.md §3.1).
 
 // Every function that (transitively) allocates carries a hidden trailing
@@ -11,11 +11,11 @@ import "std/mem"
 // a user slot. `#[no_context]` opts out (see `doubling` below).
 
 fn build_labels(n: i32) -> []string {
-    out: Vec<string> = Vec<string>.new()     // allocated from context.allocator
+    out: List<string> = List<string>.new()     // allocated from context.allocator
     for i in 0..n {
         out.push($"label-{i}")                       // string `+` and `$".."` allocate too
     }
-    return out.slice()                               // Vec<T> -> []T view
+    return out.slice()                               // List<T> -> []T view
 }
 
 fn main() {

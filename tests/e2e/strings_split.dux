@@ -3,7 +3,7 @@ package main
 
 import "std/strings"
 
-fn tell(parts: Vec<string>) {
+fn tell(parts: List<string>) {
     println($"count={}", parts.len())
     at: usize = 0
     while at < parts.len() {

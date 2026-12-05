@@ -52,7 +52,7 @@ Decided across two review rounds, written down so a disagreement is easy to poin
 13. Implicit numeric conversion exactly when the destination is lossless for the
     source (`i32 -> i64`, `u16 -> i32` free; `i64 -> i32`, `i32 -> u32` need `as`).
 14. LSP is a goal, so the front end is arena-allocated, immutable and error tolerant.
-15. Prelude: `Option`, `Result`, `Vec`, `String`, `HashMap` and the methods on primitives need
+15. Prelude: `Option`, `Result`, `List`, `String`, `HashMap` and the methods on primitives need
     no import. Everything else (`mem`, `fmt`, `math`, `fs`, `c`) is a namespace from an import.
 16. **Statements end at a newline.** No semicolon is needed at the end of a line, and none is
     forbidden: `;` also ends a statement, and it is *required* between clauses that share one
@@ -89,10 +89,10 @@ this compiler build yet"*, which is a milestone gap and never a verdict on the s
 4. **Slices vs arrays.** `[T; N]` fixed arrays (Rust), `[]T` = `{ ptr, len }`
    value (Odin's `[^]T`), `&arr` and `&arr[1..3]` produce `[]T`. Note this
    differs from Rust, where `[T]` is unsized and `&[T]` is the fat pointer.
-5. **`Vec<T>` / `HashMap<K, V>` as stdlib types** (with `context`), replacing the
+5. **`List<T>` / `HashMap<K, V>` as stdlib types** (with `context`), replacing the
    earlier `[dynamic]T` / `map[K]V` built-in-syntax default. Constructor
-   `Vec<string>.new()` is clunky — candidates: `Vec::<string>.new()`,
-   `new_vec(string)`, or make `new` a keyword operator: `new Vec<string>()`.
+   `List<string>.new()` is clunky — candidates: `List::<string>.new()`,
+   `new_list(string)`, or make `new` a keyword operator: `new List<string>()`.
 6. **Function pointer type** `fn(i32) -> i32` and taking one with `&f`.
    Alternative: keep Odin's `proc(i32) -> i32` for the *type*, since `fn` now
    declares functions.

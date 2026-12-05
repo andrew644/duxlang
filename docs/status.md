@@ -64,7 +64,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   to try first, which is how a standard library under development is tried out.
   A `std/` directory beside a program is an ordinary module directory and
   cannot stand in for the real one. Written there, in Dux: `Option::unwrap_or`,
-  `is_some` and `is_none`; `Vec<T>`, growing through the context; `HashMap<K,
+  `is_some` and `is_none`; `List<T>`, growing through the context; `HashMap<K,
   V>`, open addressing probed by the builtin `hash`. `std/strings` carries
   `less`, `starts_with`, `ends_with`, `find`, `contains`, `repeat`, `split` and
   `split_lines` under its name, and `parse_int`, `parse_i64` and `parse_usize`

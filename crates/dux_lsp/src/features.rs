@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn types_say_themselves() {
         let named = Type::Named {
-            name: "Vec".to_string(),
+            name: "List".to_string(),
             args: vec![Type::Named {
                 name: "i32".to_string(),
                 args: Vec::new(),
@@ -633,11 +633,11 @@ mod tests {
             }],
             span: Span::new(FileId(0), 0, 1),
         };
-        assert_eq!(type_text(&named), "Vec<i32>");
+        assert_eq!(type_text(&named), "List<i32>");
         let slice = Type::Slice {
             element: Box::new(named.clone()),
             span: Span::new(FileId(0), 0, 1),
         };
-        assert_eq!(type_text(&slice), "[]Vec<i32>");
+        assert_eq!(type_text(&slice), "[]List<i32>");
     }
 }

@@ -2098,7 +2098,7 @@ impl<'a> Parser<'a> {
         span
     }
 
-    /// `Vec<string>.new()` and `mem.Arena<i32>::new` put a type argument list in
+    /// `List<string>.new()` and `mem.Arena<i32>::new` put a type argument list in
     /// an expression path. Only commit to it when a `>` is followed by `.` or
     /// `::`, so `a < b` stays a comparison.
     fn at_type_argument_list(&self) -> bool {

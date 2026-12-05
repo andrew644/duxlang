@@ -1,9 +1,9 @@
 package main
 
-// `Vec<T>` is the prelude's growable array: `make` and `del` through the
+// `List<T>` is the prelude's growable array: `make` and `del` through the
 // hidden context, written in Dux, not built in.
 
-fn fill(xs: *Vec<i32>, n: i32) {
+fn fill(xs: *List<i32>, n: i32) {
     at: i32 = 0
     while at < n {
         xs.push(at)
@@ -12,7 +12,7 @@ fn fill(xs: *Vec<i32>, n: i32) {
 }
 
 fn main() {
-    xs := Vec<i32>.new()
+    xs := List<i32>.new()
     println($"fresh={} {}", xs.len(), xs.is_empty())
     xs.push(1)
     xs.push(2)
@@ -23,7 +23,7 @@ fn main() {
         println($"pop={} len={}", last, xs.len())
     }
 
-    many := Vec<i32>.new()
+    many := List<i32>.new()
     fill(&many, 100)
     total: i64 = 0
     at: usize = 0
@@ -35,7 +35,7 @@ fn main() {
     }
     println($"grown={} sum={}", many.len(), total)
 
-    words := Vec<string>.new()
+    words := List<string>.new()
     words.push("dux")
     words.push("lang")
     println($"word={} {}", words.get(0).unwrap_or("?"), words.len())

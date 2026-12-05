@@ -84,8 +84,8 @@ fn after(text: string, needle: string, low: usize) -> Option<usize> {
 // text does. An empty `sep` cuts nothing and the text comes back as the one
 // part. The list belongs to the caller: `destroy` hands its storage back, and
 // the parts need no handing back of their own.
-pub fn split(text: string, sep: string) -> Vec<string> {
-    parts: Vec<string> = Vec<string>.new()
+pub fn split(text: string, sep: string) -> List<string> {
+    parts: List<string> = List<string>.new()
     if sep.len() == 0 {
         parts.push(text)
         return parts
@@ -107,8 +107,8 @@ pub fn split(text: string, sep: string) -> Vec<string> {
 // return a windows line ending carries. A text that ends in a line ending
 // does not gain an empty line after it, and an empty text has no lines.
 // Views, as from `split`.
-pub fn split_lines(text: string) -> Vec<string> {
-    lines: Vec<string> = Vec<string>.new()
+pub fn split_lines(text: string) -> List<string> {
+    lines: List<string> = List<string>.new()
     at: usize = 0
     while at < text.len() {
         cut := at

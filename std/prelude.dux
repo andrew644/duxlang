@@ -116,17 +116,17 @@ impl HashMap<K, V> {
     }
 }
 
-// `Vec<T>` is a growable array written against the context, as DESIGN D13
+// `List<T>` is a growable array written against the context, as DESIGN D13
 // asks: the storage comes from `make` and goes back with `del`, and nothing
 // here is a builtin.
-struct Vec<T> {
+struct List<T> {
     items: []T,
     count: usize,
 }
 
-impl Vec<T> {
-    fn new() -> Vec<T> {
-        return Vec<T> { items: make(T, 8), count: 0 }
+impl List<T> {
+    fn new() -> List<T> {
+        return List<T> { items: make(T, 8), count: 0 }
     }
 
     fn len(self) -> usize {
@@ -137,7 +137,7 @@ impl Vec<T> {
         return self.count == 0
     }
 
-    fn push(self: *Vec<T>, value: T) {
+    fn push(self: *List<T>, value: T) {
         if self.count >= self.items.len() {
             self.grow()
         }
@@ -152,7 +152,7 @@ impl Vec<T> {
         return None
     }
 
-    fn pop(self: *Vec<T>) -> Option<T> {
+    fn pop(self: *List<T>) -> Option<T> {
         if self.count == 0 {
             return None
         }
@@ -160,26 +160,26 @@ impl Vec<T> {
         return Some(self.items[self.count])
     }
 
-    fn clear(self: *Vec<T>) {
+    fn clear(self: *List<T>) {
         self.count = 0
     }
 
-    // The view a `Vec` is holding: the filled prefix, no copy and no
+    // The view a `List` is holding: the filled prefix, no copy and no
     // allocation.
     fn slice(self) -> []T {
         return self.items[0..self.count]
     }
 
     // The storage is one block from the context; handing it back early is the
-    // program saying it is done, and using the `Vec` after is the program's
+    // program saying it is done, and using the `List` after is the program's
     // mistake to make.
-    fn destroy(self: *Vec<T>) {
+    fn destroy(self: *List<T>) {
         del(self.items)
         self.items = self.items[0..0]
         self.count = 0
     }
 
-    fn grow(self: *Vec<T>) {
+    fn grow(self: *List<T>) {
         room := self.items.len() * 2
         taller := make(T, room)
         at: usize = 0
