@@ -24,3 +24,57 @@ size = 4096
 size zero = 0
 size minus none
 size plus = 7
+twin = -2147483648
+i8 = 127
+i8 top = -128
+i8 over none
+i8 under none
+i16 = -32768
+i16 over none
+u8 = 255
+u8 over none
+u8 minus none
+u16 = 65535
+u16 over none
+u32 = 4294967295
+u32 over none
+u64 = 9223372036854775807
+u64 minus none
+radix two = 11
+radix two minus = -11
+radix eight = 511
+radix ten letters = 10
+radix sixteen = 255
+radix sixteen caps = 48879
+radix sixteen blanks = -31
+radix thirty six = 1269
+radix digit too big none
+radix letters in two none
+radix one none
+radix thirty seven none
+radix empty none
+radix sign only none
+radix tail none
+radix wide = 9223372036854775807
+radix over none
+number=true number=false number=false
+count=4 2 -4 7 -8
+count=0
+count=2 -1 2
+whole = 42
+fraction = -3.5
+leading dot = 0.5
+trailing dot none
+exponent = 1500
+exponent minus = 0.0015
+exponent caps = 200
+blanks = -0.25
+no digits none
+plus dot = 0.5
+bare sign none
+e no digits none
+tail none
+inf none
+nan none
+f32 = -2.5
+f32 whole = 7

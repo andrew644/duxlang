@@ -688,3 +688,329 @@ pub fn parse_usize(text: string) -> Option<usize> {
     }
     return Some((0 - got.value) as usize)
 }
+
+// The whole family reads by the one rule `number` states — blanks, a sign,
+// digits, blanks, the end — and digits past what the type holds are `None`
+// rather than a wrapped number. `parse_int` stays the `i32` everyone already
+// writes; `parse_i32` is its twin spelled in the family's voice.
+
+pub fn parse_i8(text: string) -> Option<i8> {
+    got := number(text)
+    if !got.held {
+        return None
+    }
+    if got.minus {
+        if got.value < -128 {
+            return None
+        }
+        return Some(got.value as i8)
+    }
+    if got.value < -127 {
+        return None
+    }
+    return Some((0 - got.value) as i8)
+}
+
+pub fn parse_i16(text: string) -> Option<i16> {
+    got := number(text)
+    if !got.held {
+        return None
+    }
+    if got.minus {
+        if got.value < -32768 {
+            return None
+        }
+        return Some(got.value as i16)
+    }
+    if got.value < -32767 {
+        return None
+    }
+    return Some((0 - got.value) as i16)
+}
+
+pub fn parse_i32(text: string) -> Option<i32> {
+    return parse_int(text)
+}
+
+pub fn parse_u8(text: string) -> Option<u8> {
+    got := number(text)
+    if !got.held || got.minus {
+        return None
+    }
+    if got.value < -255 {
+        return None
+    }
+    return Some((0 - got.value) as u8)
+}
+
+pub fn parse_u16(text: string) -> Option<u16> {
+    got := number(text)
+    if !got.held || got.minus {
+        return None
+    }
+    if got.value < -65535 {
+        return None
+    }
+    return Some((0 - got.value) as u16)
+}
+
+pub fn parse_u32(text: string) -> Option<u32> {
+    got := number(text)
+    if !got.held || got.minus {
+        return None
+    }
+    if got.value < -4294967295 {
+        return None
+    }
+    return Some((0 - got.value) as u32)
+}
+
+// The largest `u64` this reads is the largest `i64` — the shared read counts
+// digits only that far, and a longer run is `None` rather than a wrapped one.
+pub fn parse_u64(text: string) -> Option<u64> {
+    got := number(text)
+    if !got.held || got.minus {
+        return None
+    }
+    return Some((0 - got.value) as u64)
+}
+
+// Whether the text reads as a whole number — the question `parse_i64` answers
+// without the number attached.
+pub fn is_number(text: string) -> bool {
+    return parse_i64(text).is_some()
+}
+
+// The value `radix` gives the byte, or -1 when the byte is no digit of it.
+#[no_context]
+fn digit_in(b: u8, radix: u32) -> i32 {
+    value: i32 = -1
+    if is_digit(b) {
+        value = (b - '0') as i32
+    } else if is_alpha(b) {
+        value = (upper_byte(b) - 'A') as i32 + 10
+    }
+    if value >= radix as i32 {
+        return -1
+    }
+    return value
+}
+
+// The `i64` the text names in `radix` (2 through 36): the same rule as the
+// family — blanks, a sign, digits of the radix, blanks, the end — and the
+// same answer for digits past an `i64`, which is `None`. `0x` and `0b` mark
+// nothing; the radix is what the caller says it is.
+pub fn parse_radix(text: string, radix: u32) -> Option<i64> {
+    if radix < 2 || radix > 36 {
+        return None
+    }
+    at: usize = 0
+    while at < text.len() && is_space(text[at]) {
+        at += 1
+    }
+    minus := false
+    if at < text.len() && (text[at] == '+' || text[at] == '-') {
+        minus = text[at] == '-'
+        at += 1
+    }
+    floor := 0 - (9223372036854775807 / (radix as i64))
+    past := 9223372036854775807 % (radix as i64)
+    seen := false
+    flew := false
+    value: i64 = 0
+    while at < text.len() {
+        bit := digit_in(text[at], radix)
+        if bit < 0 {
+            break
+        }
+        seen = true
+        if !flew {
+            if value < floor || (value == floor && (bit as i64) > past) {
+                flew = true
+            } else {
+                value = value * (radix as i64) - (bit as i64)
+            }
+        }
+        at += 1
+    }
+    if !seen || flew {
+        return None
+    }
+    while at < text.len() && is_space(text[at]) {
+        at += 1
+    }
+    if at != text.len() {
+        return None
+    }
+    if minus {
+        return Some(value)
+    }
+    return Some(0 - value)
+}
+
+struct Decoding {
+    held: bool,
+    minus: bool,
+    digits: i64,
+    scale: i32,
+}
+
+// Blanks, a sign, digits, a fraction, an `e`/`E` exponent, blanks, the end.
+// The digits gather into one integer and `scale` counts the decimal places
+// they owe. Past what an `i64` can count the digits stop being gathered and
+// only the scale moves — which is where this reader stops being bit-exact, a
+// border no Advent input comes near. No `inf`, no `nan`, no hex float, and a
+// dot must have a digit after it — a trailing `5.` is `None`, a leading `.5`
+// is a half.
+fn decimal(text: string) -> Decoding {
+    out := Decoding { held: false, minus: false, digits: 0, scale: 0 }
+    at: usize = 0
+    while at < text.len() && is_space(text[at]) {
+        at += 1
+    }
+    if at < text.len() && (text[at] == '+' || text[at] == '-') {
+        out.minus = text[at] == '-'
+        at += 1
+    }
+    seen := false
+    flew := false
+    while at < text.len() && is_digit(text[at]) {
+        seen = true
+        if flew {
+            out.scale += 1
+        } else {
+            bit := (text[at] - '0') as i64
+            if out.digits > 922337203685477580 || (out.digits == 922337203685477580 && bit > 7) {
+                flew = true
+                out.scale += 1
+            } else {
+                out.digits = out.digits * 10 + bit
+            }
+        }
+        at += 1
+    }
+    if at < text.len() && text[at] == '.' && at + 1 < text.len() && is_digit(text[at + 1]) {
+        at += 1
+        while at < text.len() && is_digit(text[at]) {
+            seen = true
+            if !flew {
+                bit := (text[at] - '0') as i64
+                if out.digits > 922337203685477580 || (out.digits == 922337203685477580 && bit > 7) {
+                    flew = true
+                } else {
+                    out.digits = out.digits * 10 + bit
+                    out.scale -= 1
+                }
+            }
+            at += 1
+        }
+    }
+    if !seen {
+        return out
+    }
+    if at < text.len() && (text[at] == 'e' || text[at] == 'E') {
+        at += 1
+        step: i32 = 1
+        if at < text.len() && (text[at] == '+' || text[at] == '-') {
+            if text[at] == '-' {
+                step = 0 - 1
+            }
+            at += 1
+        }
+        if at >= text.len() || !is_digit(text[at]) {
+            return out
+        }
+        power: i64 = 0
+        while at < text.len() && is_digit(text[at]) {
+            if power < 1000000 {
+                power = power * 10 + (text[at] - '0') as i64
+            }
+            at += 1
+        }
+        out.scale += (power as i32) * step
+    }
+    while at < text.len() && is_space(text[at]) {
+        at += 1
+    }
+    if at == text.len() {
+        out.held = true
+    }
+    return out
+}
+
+// The `f64` the text names: the gathered digits scaled once at the end, by
+// multiplying or dividing by ten. A number too big for the type arrives at
+// the infinities the type holds, and too small arrives at zero.
+pub fn parse_f64(text: string) -> Option<f64> {
+    got := decimal(text)
+    if !got.held {
+        return None
+    }
+    value := got.digits as f64
+    step: i32 = 0
+    while step < got.scale {
+        value = value * 10.0
+        step += 1
+    }
+    while step > got.scale {
+        value = value / 10.0
+        step -= 1
+    }
+    if got.minus {
+        value = 0.0 - value
+    }
+    return Some(value)
+}
+
+// The `f32` the text names — the `f64` read, then stepped down.
+pub fn parse_f32(text: string) -> Option<f32> {
+    if Some(value) := parse_f64(text) {
+        return Some(value as f32)
+    }
+    return None
+}
+
+// Every whole number in the text, in the order they stand: a sign glued to a
+// run of digits belongs to the number, and every other sign is punctuation.
+// This is the parse that survives "the separators are punctuation and the
+// minus signs are part of the numbers". A run too long for an `i64` is walked
+// past rather than kept wrapped. The list is the caller's to `destroy`; the
+// numbers in it are values.
+pub fn numbers(text: string) -> List<i64> {
+    found: List<i64> = List<i64>.new()
+    at: usize = 0
+    while at < text.len() {
+        lead := text[at]
+        signed := lead == '-' || lead == '+'
+        if (signed && at + 1 < text.len() && is_digit(text[at + 1])) || is_digit(lead) {
+            minus := lead == '-'
+            low := at
+            if signed {
+                low += 1
+            }
+            flew := false
+            value: i64 = 0
+            while low < text.len() && is_digit(text[low]) {
+                bit := (text[low] - '0') as i64
+                if value < -922337203685477580 || (value == -922337203685477580 && bit > 8) {
+                    flew = true
+                }
+                if !flew {
+                    value = value * 10 - bit
+                }
+                low += 1
+            }
+            at = low
+            if !flew {
+                if minus {
+                    found.push(value)
+                } else {
+                    found.push(0 - value)
+                }
+            }
+        } else {
+            at += 1
+        }
+    }
+    return found
+}

@@ -24,6 +24,72 @@ fn tellsize(label: string, value: Option<usize>) {
     }
 }
 
+fn tell8(label: string, value: Option<i8>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellu8(label: string, value: Option<u8>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tell16(label: string, value: Option<i16>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellu16(label: string, value: Option<u16>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellu32(label: string, value: Option<u32>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellu64(label: string, value: Option<u64>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellf(label: string, value: Option<f64>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellf32(label: string, value: Option<f32>) {
+    match value {
+        Some(n) => println($"{label} = {}", n),
+        None => println($"{label} none"),
+    }
+}
+
+fn tellbook(book: List<i64>) {
+    print($"count={}", book.len())
+    at: usize = 0
+    while at < book.len() {
+        print($" {}", book.get(at).unwrap_or(0))
+        at += 1
+    }
+    println("")
+}
+
 fn main() {
     tell("42", strings.parse_int("42"))
     tell("-7", strings.parse_int("-7"))
@@ -51,4 +117,69 @@ fn main() {
     tellsize("size zero", strings.parse_usize("0"))
     tellsize("size minus", strings.parse_usize("-1"))
     tellsize("size plus", strings.parse_usize("+7"))
+
+    tell("twin", strings.parse_i32(" -2147483648 "))
+    tell8("i8", strings.parse_i8("127"))
+    tell8("i8 top", strings.parse_i8("-128"))
+    tell8("i8 over", strings.parse_i8("128"))
+    tell8("i8 under", strings.parse_i8("-129"))
+    tell16("i16", strings.parse_i16("-32768"))
+    tell16("i16 over", strings.parse_i16("32768"))
+    tellu8("u8", strings.parse_u8("255"))
+    tellu8("u8 over", strings.parse_u8("256"))
+    tellu8("u8 minus", strings.parse_u8("-1"))
+    tellu16("u16", strings.parse_u16("65535"))
+    tellu16("u16 over", strings.parse_u16("65536"))
+    tellu32("u32", strings.parse_u32("4294967295"))
+    tellu32("u32 over", strings.parse_u32("4294967296"))
+    tellu64("u64", strings.parse_u64("9223372036854775807"))
+    tellu64("u64 minus", strings.parse_u64("-2"))
+
+    tell64("radix two", strings.parse_radix("1011", 2))
+    tell64("radix two minus", strings.parse_radix("-1011", 2))
+    tell64("radix eight", strings.parse_radix("777", 8))
+    tell64("radix ten letters", strings.parse_radix("10", 10))
+    tell64("radix sixteen", strings.parse_radix("ff", 16))
+    tell64("radix sixteen caps", strings.parse_radix("BEef", 16))
+    tell64("radix sixteen blanks", strings.parse_radix("  -1f ", 16))
+    tell64("radix thirty six", strings.parse_radix("z9", 36))
+    tell64("radix digit too big", strings.parse_radix("19", 2))
+    tell64("radix letters in two", strings.parse_radix("ab", 2))
+    tell64("radix one", strings.parse_radix("1", 1))
+    tell64("radix thirty seven", strings.parse_radix("z", 37))
+    tell64("radix empty", strings.parse_radix("", 16))
+    tell64("radix sign only", strings.parse_radix("-", 16))
+    tell64("radix tail", strings.parse_radix("ffz", 16))
+    tell64("radix wide", strings.parse_radix("7fffffffffffffff", 16))
+    tell64("radix over", strings.parse_radix("8000000000000000", 16))
+
+    println($"number={} number={} number={}",
+            strings.is_number(" -42 "), strings.is_number("4.5"), strings.is_number("x"))
+    book := strings.numbers("x=2, y=-4; z=+7 -8 9000000000000000000000")
+    tellbook(book)
+    book.destroy()
+    none := strings.numbers("no digits here")
+    tellbook(none)
+    none.destroy()
+    glued := strings.numbers("a-1b2")
+    tellbook(glued)
+    glued.destroy()
+
+    tellf("whole", strings.parse_f64("42"))
+    tellf("fraction", strings.parse_f64("-3.5"))
+    tellf("leading dot", strings.parse_f64(".5"))
+    tellf("trailing dot", strings.parse_f64("5."))
+    tellf("exponent", strings.parse_f64("1.5e3"))
+    tellf("exponent minus", strings.parse_f64("1.5e-3"))
+    tellf("exponent caps", strings.parse_f64("2E+2"))
+    tellf("blanks", strings.parse_f64("  -0.25 "))
+    tellf("no digits", strings.parse_f64("-."))
+    tellf("plus dot", strings.parse_f64("+.5"))
+    tellf("bare sign", strings.parse_f64("-"))
+    tellf("e no digits", strings.parse_f64("1e"))
+    tellf("tail", strings.parse_f64("1.5x"))
+    tellf("inf", strings.parse_f64("inf"))
+    tellf("nan", strings.parse_f64("nan"))
+    tellf32("f32", strings.parse_f32("-2.5"))
+    tellf32("f32 whole", strings.parse_f32("7"))
 }
