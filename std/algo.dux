@@ -1,0 +1,199 @@
+// `std/algo`. Walking, filling, and reshaping a slice. The question that
+// separates this from `std/search` and `std/sort` is "make something else
+// out of them": the answer is written, not found or ordered.
+//
+// The producing forms — `map`, `keep_if`, `keep_map`, `rows` — write into a
+// `*List` the caller owns and answer nothing: nothing is silently allocated,
+// and the caller's pattern is three lines (make the list, call, use and
+// destroy). The in-place forms write through the view they are handed; only
+// `sorted`-style allocation would need a context, and there is none here —
+// which is why nearly everything carries `#[no_context]`.
+//
+// The operator-driven forms need `+`, `*`, `==`, or `<` on the element;
+// text is not one of those, and comes to `map` and `keep_if` with a named
+// callback instead.
+
+// Every element, once, in order. The callback is `#[no_context]` and so
+// cannot print a number — `for_each` is for writing through pointers,
+// calling C, or feeding a `Buffer`; a program that prints a slice prints in
+// a `for`.
+#[no_context]
+pub fn for_each<T>(xs: []T, visit: fn(T)) {
+    at: usize = 0
+    while at < xs.len() {
+        visit(xs[at])
+        at += 1
+    }
+}
+
+// The sum, with the type's own zero for an empty slice.
+#[no_context]
+pub fn sum<T>(xs: []T) -> T {
+    total: T = 0
+    at: usize = 0
+    while at < xs.len() {
+        total += xs[at]
+        at += 1
+    }
+    return total
+}
+
+// The product, with the type's own one for an empty slice.
+#[no_context]
+pub fn product<T>(xs: []T) -> T {
+    total: T = 1
+    at: usize = 0
+    while at < xs.len() {
+        total *= xs[at]
+        at += 1
+    }
+    return total
+}
+
+// Every element, turned and kept: `into` ends with `turn(x)` for each `x`,
+// in order.
+pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
+    at: usize = 0
+    while at < xs.len() {
+        into.push(turn(xs[at]))
+        at += 1
+    }
+}
+
+// Every element the test accepts, in order, onto the end of `into`.
+pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
+    at: usize = 0
+    while at < xs.len() {
+        if keep(xs[at]) {
+            into.push(xs[at])
+        }
+        at += 1
+    }
+}
+
+// Every element the reader answers something for, in order: the turn that
+// answers `None` drops its element, which is the filter and the map in one
+// walk.
+pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
+    at: usize = 0
+    while at < xs.len() {
+        if Some(v) := turn(xs[at]) {
+            into.push(v)
+        }
+        at += 1
+    }
+}
+
+// The fold: `start`, then `fold` over every element in order.
+#[no_context]
+pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
+    acc := start
+    at: usize = 0
+    while at < xs.len() {
+        acc = fold(acc, xs[at])
+        at += 1
+    }
+    return acc
+}
+
+// The slice, back to front, in place.
+#[no_context]
+pub fn reverse<T>(xs: []T) {
+    low: usize = 0
+    high := xs.len()
+    while low + 1 < high {
+        high -= 1
+        hold := xs[low]
+        xs[low] = xs[high]
+        xs[high] = hold
+        low += 1
+    }
+}
+
+// The slice stepped left by `by`, in place: by 0 or by its own length leaves
+// it alone, and more than that wraps around.
+#[no_context]
+pub fn rotate_left<T>(xs: []T, by: usize) {
+    if xs.len() < 2 {
+        return
+    }
+    step := by % xs.len()
+    if step == 0 {
+        return
+    }
+    reverse(xs)
+    reverse(xs[0..xs.len() - step])
+    reverse(xs[xs.len() - step..xs.len()])
+}
+
+// Every element set to `value`.
+#[no_context]
+pub fn fill<T>(xs: []T, value: T) {
+    at: usize = 0
+    while at < xs.len() {
+        xs[at] = value
+        at += 1
+    }
+}
+
+// `from` written over `into`, as many elements as the shorter of the two
+// holds — and that count is the answer.
+#[no_context]
+pub fn copy_into<T>(from: []T, into: []T) -> usize {
+    room := into.len()
+    if from.len() < room {
+        room = from.len()
+    }
+    at: usize = 0
+    while at < room {
+        into[at] = from[at]
+        at += 1
+    }
+    return room
+}
+
+// A sorted slice, with runs of equal elements stepped over in place: the
+// answer is the length of what is left at the front, and `xs[0..dedup(xs)]`
+// is the deduplicated view. The view carries no capacity, so nothing here
+// shrinks it, and requiring sorted input is what keeps the walk at one pass.
+#[no_context]
+pub fn dedup<T>(xs: []T) -> usize {
+    if xs.len() == 0 {
+        return 0
+    }
+    write: usize = 1
+    at: usize = 1
+    while at < xs.len() {
+        if xs[at] != xs[write - 1] {
+            xs[write] = xs[at]
+            write += 1
+        }
+        at += 1
+    }
+    return write
+}
+
+// The grid idiom: a flat slice plus a width, and one row-view per walk —
+// no copy, no `Grid` type. A last run shorter than the width is still a row.
+pub fn rows<T>(grid: []T, width: usize, into: *List<[]T>) {
+    if width == 0 {
+        return
+    }
+    start: usize = 0
+    while start < grid.len() {
+        stop := start + width
+        if stop > grid.len() {
+            stop = grid.len()
+        }
+        into.push(grid[start..stop])
+        start = stop
+    }
+}
+
+// The two elements, exchanged.
+#[no_context]
+pub fn swap<T>(xs: []T, a: usize, b: usize) {
+    hold := xs[a]
+    xs[a] = xs[b]
+    xs[b] = hold
+}

@@ -1,0 +1,26 @@
+sum=40 product=6
+empty_sum=0 empty_product=1
+[mapped] 8 2 14 4 14 18 6 14
+[kept] 4 2
+[kept_map] 7 7 9 7
+folded=40
+word_map [ay] [b] [ay] [c]
+walked=40
+[reversed] 5 4 3 2 1
+[rot0] 5 4 3 2 1
+[rot_len] 5 4 3 2 1
+[rot2] 3 2 1 5 4
+[swapped] 4 2 1 5 3
+[one] 9
+[filled] 6 6 6 6
+copied=2
+[overlapped] 1 2 6 6
+[deduped] 1 2 3 4
+kept=4
+lone=1
+none_dup=0
+rows=3
+row 0 0 0 1 1 1 0 1
+row 1 0 1 0 1 1 0 0
+row 2 1 1 0 1 0 0 1
+ragged=3 last=2

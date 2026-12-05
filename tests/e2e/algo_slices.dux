@@ -1,0 +1,153 @@
+//@stderr_empty
+package main
+
+import "std/algo"
+import "std/strings"
+
+// Walking, filling, and reshaping: every form here, on a full slice, an
+// empty one, and the edges the docs promise. The callbacks are all
+// `#[no_context]`, so none of them builds a thing — they answer values and
+// views only, which is what a callback in this library can do.
+
+global total: i64 = 0
+
+#[no_context]
+fn doubled(v: i64) -> i64 {
+    return v * 2
+}
+
+#[no_context]
+fn even(v: i64) -> bool {
+    return v % 2 == 0
+}
+
+#[no_context]
+fn only_big(v: i64) -> Option<i64> {
+    if v > 5 {
+        return Some(v)
+    }
+    return None
+}
+
+#[no_context]
+fn add(acc: i64, v: i64) -> i64 {
+    return acc + v
+}
+
+#[no_context]
+fn shout_total(v: i64) {
+    total += v
+}
+
+#[no_context]
+fn tag(word: string) -> string {
+    if strings.starts_with(word, "a") {
+        return "ay"
+    }
+    return word
+}
+
+fn show(label: string, xs: []i64) {
+    print($"[{}]", label)
+    at: usize = 0
+    while at < xs.len() {
+        print($" {}", xs[at])
+        at += 1
+    }
+    println("")
+}
+
+fn main() {
+    numbers: [i64; 8] = [4, 1, 7, 2, 7, 9, 3, 7]
+    nothing := make(i64, 0)
+
+    three: [i64; 3] = [1, 2, 3]
+    println($"sum={} product={}", algo.sum(&numbers), algo.product(&three))
+    println($"empty_sum={} empty_product={}", algo.sum(nothing), algo.product(nothing))
+
+    doubled_list := List<i64>.new()
+    algo.map(&numbers, &doubled_list, &doubled)
+    show("mapped", doubled_list.slice())
+    evens := List<i64>.new()
+    algo.keep_if(&numbers, &evens, &even)
+    show("kept", evens.slice())
+    bigs := List<i64>.new()
+    algo.keep_map(&numbers, &bigs, &only_big)
+    show("kept_map", bigs.slice())
+    println($"folded={}", algo.reduce(&numbers, 0 as i64, &add))
+    doubled_list.destroy()
+    evens.destroy()
+    bigs.destroy()
+
+    words := List<string>.new()
+    parts := strings.split("a b a c", " ")
+    algo.map(parts.slice(), &words, &tag)
+    print("word_map")
+    for word in words.slice() {
+        print($" [{}]", word)
+    }
+    println("")
+    words.destroy()
+    parts.destroy()
+
+    total = 0
+    algo.for_each(&numbers, &shout_total)
+    println($"walked={}", total)
+
+    trail: [i64; 5] = [1, 2, 3, 4, 5]
+    algo.reverse(&trail)
+    show("reversed", &trail)
+    algo.rotate_left(&trail, 0 as usize)
+    show("rot0", &trail)
+    algo.rotate_left(&trail, 5 as usize)
+    show("rot_len", &trail)
+    algo.rotate_left(&trail, 2 as usize)
+    show("rot2", &trail)
+    algo.swap(&trail, 0 as usize, 4 as usize)
+    show("swapped", &trail)
+
+    one: [i64; 1] = [9]
+    algo.reverse(&one)
+    algo.rotate_left(&one, 3 as usize)
+    show("one", &one)
+
+    hole := make(i64, 4)
+    algo.fill(hole, 6)
+    show("filled", hole)
+    short: [i64; 3] = [1, 2, 3]
+    println($"copied={}", algo.copy_into(&short, hole[0..2]))
+    show("overlapped", hole)
+    del(hole)
+
+    lined: [i64; 7] = [1, 1, 2, 2, 2, 3, 4]
+    kept := algo.dedup(&lined)
+    show("deduped", lined[0..kept])
+    println($"kept={}", kept)
+    lone: [i64; 1] = [5]
+    println($"lone={}", algo.dedup(&lone))
+    println($"none_dup={}", algo.dedup(nothing))
+
+    cells: [i64; 21] = [0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1]
+    book := List<[]i64>.new()
+    algo.rows(&cells, 7 as usize, &book)
+    println($"rows={}", book.len())
+    at: usize = 0
+    while at < book.len() {
+        if Some(row) := book.get(at) {
+            print($"row {}", at)
+            walk: usize = 0
+            while walk < row.len() {
+                print($" {}", row[walk])
+                walk += 1
+            }
+            println("")
+        }
+        at += 1
+    }
+    ragged := List<[]i64>.new()
+    algo.rows(&numbers, 3 as usize, &ragged)
+    println($"ragged={} last={}", ragged.len(), ragged.get(2).unwrap_or(nothing).len())
+    ragged.destroy()
+    book.destroy()
+    del(nothing)
+}
