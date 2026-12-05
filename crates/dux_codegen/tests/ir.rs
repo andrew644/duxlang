@@ -1073,6 +1073,31 @@ fn main() {
 }
 
 #[test]
+fn a_view_of_bytes_and_text_are_one_view_said_twice() {
+    let ir = build(
+        "package main
+fn main() {
+    room := make(u8, 4)
+    text := room as string
+    back := text as []u8
+    if back.len() > 2 { println(\"long\") }
+    del(room)
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        !ir.contains("@strlen"),
+        "a `[]u8` already carries its count, so crossing to text measures nothing:\n{ir}"
+    );
+    assert!(
+        ir.contains("insertvalue { ptr, i64 } undef, ptr %")
+            && ir.contains("extractvalue { ptr, i64 } %load, 1"),
+        "the cast rebuilds the view from the address and count it already had:\n{ir}"
+    );
+}
+
+#[test]
 fn indexing_a_slice_walks_the_data_it_carries() {
     let ir = build(
         "package main

@@ -19,6 +19,8 @@ struct Spec {
     release: bool,
     debug_only: bool,
     program_args: Vec<String>,
+    stdin: Option<PathBuf>,
+    working_dir: Option<PathBuf>,
 }
 
 impl Spec {
@@ -41,6 +43,8 @@ impl Spec {
             release: false,
             debug_only: false,
             program_args: Vec::new(),
+            stdin: None,
+            working_dir: None,
         };
         for line in source.lines() {
             let Some(directive) = line.trim().strip_prefix("//@") else {
@@ -71,6 +75,18 @@ impl Spec {
                 Some("release") => spec.release = true,
                 Some("debug_only") => spec.debug_only = true,
                 Some("args") => spec.program_args = words.map(String::from).collect(),
+                Some("stdin") => {
+                    let name = words
+                        .next()
+                        .unwrap_or_else(|| panic!("{}: `//@stdin` needs a file", spec.name));
+                    spec.stdin = Some(Path::new(FIXTURE_DIR).join(name));
+                }
+                Some("cwd") => {
+                    let name = words
+                        .next()
+                        .unwrap_or_else(|| panic!("{}: `//@cwd` needs a directory", spec.name));
+                    spec.working_dir = Some(Path::new(FIXTURE_DIR).join(name));
+                }
                 Some(other) => panic!("{}: unknown directive `//@{other}`", spec.name),
                 None => {}
             }
@@ -109,6 +125,14 @@ fn duxc(spec: &Spec, verb: &str) -> Run {
         if !spec.program_args.is_empty() {
             command.arg("--");
             command.args(&spec.program_args);
+        }
+        if let Some(dir) = &spec.working_dir {
+            command.current_dir(dir);
+        }
+        if let Some(input) = &spec.stdin {
+            let file = std::fs::File::open(input)
+                .unwrap_or_else(|e| panic!("{}: `//@stdin` {}: {e}", spec.name, input.display()));
+            command.stdin(std::process::Stdio::from(file));
         }
     }
     let output = command.output().expect("duxc is runnable");

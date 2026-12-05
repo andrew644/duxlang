@@ -1,0 +1,16 @@
+//@cwd inputs
+//@stderr_empty
+package main
+
+// A fixture can name the directory its program works in, so a file is read by
+// the short name the program itself would write.
+
+import "std/fs"
+
+fn main() {
+    here := fs.exists("pipeline.txt")
+    if Some(text) := fs.read("pipeline.txt") {
+        println($"here={} len={}", here, text.len())
+        del(text)
+    }
+}

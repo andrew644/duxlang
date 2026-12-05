@@ -1,0 +1,37 @@
+//@stderr_empty
+package main
+
+// `[]u8` and `string` are the same view saying different things about the bytes,
+// so a written `as` crosses between them and touches nothing: the length is the
+// length the program wrote, not one a `strlen` measured afterwards.
+
+fn show(text: string) {
+    first := text[0]
+    mid := text[text.len() / 2]
+    println($"len={} first={} mid={}", text.len(), first, mid)
+}
+
+fn main() {
+    room := make(u8, 7)
+    room[0] = 'd' as u8
+    room[1] = 'u' as u8
+    room[2] = 'x' as u8
+    room[3] = 0
+    room[4] = 'l' as u8
+    room[5] = 'a' as u8
+    room[6] = 'n' as u8
+
+    text := room[0..7] as string
+    show(text)
+
+    back := text as []u8
+    println($"bytes={} last={} zero_at={}", back.len(), back[6], back[3])
+
+    middle := back[2..5] as string
+    show(middle)
+
+    word := room[0..3] as string
+    println($"cut={} {}", word.len(), word)
+
+    del(room)
+}

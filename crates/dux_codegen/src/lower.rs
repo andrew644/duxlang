@@ -9170,6 +9170,15 @@ impl Emitter {
                 ty: to,
             });
         }
+        // A `string` is a `{ data, len }` view over bytes and `[]u8` is that same
+        // view saying what the bytes are, so the two cross by rebuilding the view
+        // from its own two words: no copy, and no `strlen` measuring a text whose
+        // length the program already told us. Any other element is refused — the
+        // bytes of a `[]u32` are not a text.
+        if crosses_between_text_and_bytes(from, to) {
+            let (data, len) = self.slice_parts(value)?;
+            return Some(self.view_as(to, data, len));
+        }
         if from.is_integral() && to.is_integral() {
             let cast = self
                 .builder
@@ -11254,6 +11263,14 @@ fn compound_op(op: dux_ast::AssignOp) -> Option<BinaryOp> {
 /// aligned to sixteen bytes by the target layout - exactly the shape clang
 /// gives `long double`. inkwell does not wrap the type; LLVM's C API does,
 /// which is where every other compiler gets it from.
+/// The one pair of views that are the same thing said two ways: `string` and
+/// `[]u8`. Both are `{ data, len }` over bytes, so a written `as` between them
+/// re-says the same view and touches no byte.
+fn crosses_between_text_and_bytes(from: DuxType, to: DuxType) -> bool {
+    let bytes = |ty: DuxType| ty == DuxType::Str || ty.slice_element() == Some(DuxType::U8);
+    from != to && bytes(from) && bytes(to)
+}
+
 fn wide_float_type(context: &inkwell::context::Context) -> FloatType<'_> {
     unsafe {
         FloatType::new(inkwell::llvm_sys::core::LLVMX86FP80TypeInContext(

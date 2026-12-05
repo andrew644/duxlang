@@ -856,6 +856,9 @@ pub fn run(
     let artifact = build(request, None)?;
     let output = std::process::Command::new(&artifact.executable)
         .args(args)
+        // The program's input is the caller's to give: `duxc run day.dux < input.txt`
+        // reaches the program, which is how a program that reads its own text runs.
+        .stdin(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| {

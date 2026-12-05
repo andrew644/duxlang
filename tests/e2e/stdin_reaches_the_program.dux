@@ -1,0 +1,23 @@
+//@stdin inputs/pipeline.txt
+//@stderr_empty
+package main
+
+// `duxc run` hands the program the stdin it was given, so a program that reads
+// its input from a pipe is runnable — and testable — like any other.
+
+extern "C" {
+    fn read(fd: i32, buf: *u8, count: usize) -> isize
+}
+
+fn main() {
+    room := make(u8, 4096)
+    seen := read(0, room.data(), 4095)
+    if seen < 0 {
+        println("nothing")
+    } else {
+        room[seen as usize] = 0
+        text := room.data() as string
+        println($"seen={} ends_newline={}", text.len(), text[text.len() - 1] == 10)
+    }
+    del(room)
+}
