@@ -1,0 +1,296 @@
+// `std/search`. Everything here reads a `[]T` and never writes it: the
+// question is "is it there" and "where". Nothing allocates, so everything
+// carries `#[no_context]` and an address, and the callbacks the
+// callback-driven forms take are the same `#[no_context]` functions every
+// other module passes as `&name`.
+//
+// The operator-driven forms need `==` or `<` on the element: whole numbers
+// and `rune`s substitute, `string` does not — text finds its answer in the
+// callback forms, handed `&strings.less`. An empty slice answers `None`, 0,
+// or the truth about a question nobody was asked (`all` and `none` are true
+// of nothing, `any` is false): the question is answered, not crashed on.
+
+// The first index where `xs[at]` is `value`, or `None`.
+#[no_context]
+pub fn find<T>(xs: []T, value: T) -> Option<usize> {
+    at: usize = 0
+    while at < xs.len() {
+        if xs[at] == value {
+            return Some(at)
+        }
+        at += 1
+    }
+    return None
+}
+
+// The last index where `xs[at]` is `value`: walk back and take the first
+// match.
+#[no_context]
+pub fn find_last<T>(xs: []T, value: T) -> Option<usize> {
+    at := xs.len()
+    while at > 0 {
+        at -= 1
+        if xs[at] == value {
+            return Some(at)
+        }
+    }
+    return None
+}
+
+// The first index whose element the test accepts.
+#[no_context]
+pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
+    at: usize = 0
+    while at < xs.len() {
+        if test(xs[at]) {
+            return Some(at)
+        }
+        at += 1
+    }
+    return None
+}
+
+// The last index whose element the test accepts.
+#[no_context]
+pub fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
+    at := xs.len()
+    while at > 0 {
+        at -= 1
+        if test(xs[at]) {
+            return Some(at)
+        }
+    }
+    return None
+}
+
+#[no_context]
+pub fn contains<T>(xs: []T, value: T) -> bool {
+    return find(xs, value).is_some()
+}
+
+#[no_context]
+pub fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool {
+    return find_if(xs, test).is_some()
+}
+
+// How many elements are `value`.
+#[no_context]
+pub fn count<T>(xs: []T, value: T) -> usize {
+    seen: usize = 0
+    at: usize = 0
+    while at < xs.len() {
+        if xs[at] == value {
+            seen += 1
+        }
+        at += 1
+    }
+    return seen
+}
+
+// How many elements the test accepts.
+#[no_context]
+pub fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize {
+    seen: usize = 0
+    at: usize = 0
+    while at < xs.len() {
+        if test(xs[at]) {
+            seen += 1
+        }
+        at += 1
+    }
+    return seen
+}
+
+#[no_context]
+pub fn any<T>(xs: []T, test: fn(T) -> bool) -> bool {
+    return find_if(xs, test).is_some()
+}
+
+#[no_context]
+pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool {
+    at: usize = 0
+    while at < xs.len() {
+        if !test(xs[at]) {
+            return false
+        }
+        at += 1
+    }
+    return true
+}
+
+#[no_context]
+pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool {
+    return find_if(xs, test).is_none()
+}
+
+// The least element — the first least, when several tie, so "the earliest
+// one" needs no tie-break.
+#[no_context]
+pub fn min<T>(xs: []T) -> Option<T> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if xs[at] < xs[best] {
+            best = at
+        }
+        at += 1
+    }
+    return Some(xs[best])
+}
+
+// The greatest element — the first greatest, when several tie.
+#[no_context]
+pub fn max<T>(xs: []T) -> Option<T> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if xs[at] > xs[best] {
+            best = at
+        }
+        at += 1
+    }
+    return Some(xs[best])
+}
+
+// The index of the first least element.
+#[no_context]
+pub fn min_at<T>(xs: []T) -> Option<usize> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if xs[at] < xs[best] {
+            best = at
+        }
+        at += 1
+    }
+    return Some(best)
+}
+
+// The index of the first greatest element.
+#[no_context]
+pub fn max_at<T>(xs: []T) -> Option<usize> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if xs[at] > xs[best] {
+            best = at
+        }
+        at += 1
+    }
+    return Some(best)
+}
+
+// The least element under `before` — the text and record form of `min`,
+// handed the same comparator `sort.sort` takes.
+#[no_context]
+pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if before(xs[at], xs[best]) {
+            best = at
+        }
+        at += 1
+    }
+    return Some(xs[best])
+}
+
+// The greatest element under `before`.
+#[no_context]
+pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
+    if xs.len() == 0 {
+        return None
+    }
+    best: usize = 0
+    at: usize = 1
+    while at < xs.len() {
+        if before(xs[best], xs[at]) {
+            best = at
+        }
+        at += 1
+    }
+    return Some(xs[best])
+}
+
+// The index of `value` in a slice ordered by `<`, or `None`. Garbage on
+// input that is not sorted — `sort.is_sorted` is the check.
+#[no_context]
+pub fn binary_search<T>(xs: []T, value: T) -> Option<usize> {
+    at := lower_bound(xs, value)
+    if at < xs.len() && xs[at] == value {
+        return Some(at)
+    }
+    return None
+}
+
+// The first index whose element is not less than `value` — on a sorted
+// slice, the shape that turns "how many are at most k" into one call.
+// Garbage on input that is not sorted.
+#[no_context]
+pub fn lower_bound<T>(xs: []T, value: T) -> usize {
+    low: usize = 0
+    high := xs.len()
+    while low < high {
+        mid := low + (high - low) / 2
+        if xs[mid] < value {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    return low
+}
+
+// The first index whose element is greater than `value` — and on a sorted
+// slice, `upper_bound - lower_bound` is how many elements equal it. Garbage
+// on input that is not sorted.
+#[no_context]
+pub fn upper_bound<T>(xs: []T, value: T) -> usize {
+    low: usize = 0
+    high := xs.len()
+    while low < high {
+        mid := low + (high - low) / 2
+        if xs[mid] < value || xs[mid] == value {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    return low
+}
+
+// The index of `value` in a slice ordered by `before`, or `None`: the text
+// and record form of `binary_search`, so one `&strings.less` serves sorting
+// and searching alike.
+#[no_context]
+pub fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize> {
+    low: usize = 0
+    high := xs.len()
+    while low < high {
+        mid := low + (high - low) / 2
+        if before(xs[mid], value) {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    if low < xs.len() && !before(value, xs[low]) {
+        return Some(low)
+    }
+    return None
+}

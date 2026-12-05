@@ -1,0 +1,116 @@
+//@stderr_empty
+package main
+
+import "std/search"
+
+// Every finder on four answers an empty slice, a hit, a miss, and duplicates
+// can give. The predicates are `#[no_context]` — that is what gives them an
+// address to hand over.
+
+#[no_context]
+fn over_five(v: i64) -> bool {
+    return v > 5
+}
+
+#[no_context]
+fn even(v: i64) -> bool {
+    return v % 2 == 0
+}
+
+fn show(label: string, xs: []i64) {
+    print($"[{}]", label)
+    if Some(at) := search.find(xs, 7) {
+        print($" at={}", at)
+    } else {
+        print(" at=-")
+    }
+    if Some(at) := search.find_last(xs, 7) {
+        print($" last={}", at)
+    } else {
+        print(" last=-")
+    }
+    if Some(at) := search.find_if(xs, &over_five) {
+        print($" over={}", at)
+    } else {
+        print(" over=-")
+    }
+    if Some(at) := search.find_last_if(xs, &over_five) {
+        print($" over_last={}", at)
+    } else {
+        print(" over_last=-")
+    }
+    print($" has={} has_if={} count={} count_if={}",
+          search.contains(xs, 7), search.contains_if(xs, &over_five),
+          search.count(xs, 7), search.count_if(xs, &even))
+    print($" any={} all={} none={}",
+          search.any(xs, &over_five), search.all(xs, &over_five), search.none(xs, &over_five))
+    if Some(v) := search.min(xs) {
+        print($" min={}", v)
+    } else {
+        print(" min=-")
+    }
+    if Some(v) := search.max(xs) {
+        print($" max={}", v)
+    } else {
+        print(" max=-")
+    }
+    if Some(at) := search.min_at(xs) {
+        print($" min_at={}", at)
+    } else {
+        print(" min_at=-")
+    }
+    if Some(at) := search.max_at(xs) {
+        print($" max_at={}", at)
+    } else {
+        print(" max_at=-")
+    }
+    println("")
+}
+
+struct Weight {
+    name: u8,
+    kilos: i64,
+}
+
+#[no_context]
+fn lighter(a: Weight, b: Weight) -> bool {
+    return a.kilos < b.kilos
+}
+
+fn main() {
+    nothing := make(i64, 0)
+    show("empty", nothing)
+    del(nothing)
+
+    one: [i64; 1] = [4]
+    show("one", &one)
+
+    many: [i64; 6] = [9, 4, 7, 2, 7, 5]
+    show("many", &many)
+
+    high: [i64; 3] = [8, 9, 10]
+    show("all high", &high)
+
+    below: [i64; 2] = [1, 2]
+    show("all low", &below)
+
+    first := search.min(&many).unwrap_or(0)
+    last := search.max(&many).unwrap_or(0)
+    println($"min={} max={}", first, last)
+
+    herd := [Weight { name: 'c' as u8, kilos: 5 }, Weight { name: 'a' as u8, kilos: 1 }, Weight { name: 'b' as u8, kilos: 1 }]
+    if Some(lightest) := search.min_by(&herd, &lighter) {
+        println($"lightest={}", lightest.name)
+    }
+    if Some(heaviest) := search.max_by(&herd, &lighter) {
+        println($"heaviest={}", heaviest.name)
+    }
+    if Some(at) := search.find_if(&herd, &lighter_c) {
+        println($"at={}", at)
+    }
+}
+
+#[no_context]
+fn lighter_c(w: Weight) -> bool {
+    return w.kilos == 1
+}

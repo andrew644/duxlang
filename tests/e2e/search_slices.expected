@@ -1,0 +1,9 @@
+[empty] at=- last=- over=- over_last=- has=false has_if=false count=0 count_if=0 any=false all=true none=true min=- max=- min_at=- max_at=-
+[one] at=- last=- over=- over_last=- has=false has_if=false count=0 count_if=1 any=false all=false none=true min=4 max=4 min_at=0 max_at=0
+[many] at=2 last=4 over=0 over_last=4 has=true has_if=true count=2 count_if=2 any=true all=false none=false min=2 max=9 min_at=3 max_at=0
+[all high] at=- last=- over=0 over_last=2 has=false has_if=true count=0 count_if=2 any=true all=true none=false min=8 max=10 min_at=0 max_at=2
+[all low] at=- last=- over=- over_last=- has=false has_if=false count=0 count_if=1 any=false all=false none=true min=1 max=2 min_at=0 max_at=1
+min=2 max=9
+lightest=97
+heaviest=99
+at=1

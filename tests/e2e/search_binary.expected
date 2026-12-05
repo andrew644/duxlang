@@ -1,0 +1,12 @@
+first_eight=5
+low2=1 high2=4 twos=3
+between=5 at_least=0 at_most=9
+missing=true
+edges=0 8
+empty=true bound=0
+single=0 low=0 high=1
+beta=1
+first_zulu=2
+gone=true
+least=[alpha]
+greatest=[zulu]

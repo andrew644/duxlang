@@ -1,0 +1,51 @@
+//@stderr_empty
+package main
+
+import "std/search"
+import "std/strings"
+
+// The halving searches, pinned against their precondition: sorted input.
+// `lower_bound` is the one call for "how many are at most k", and the gap
+// between the two bounds is the count of equal elements.
+
+fn main() {
+    rows: [i64; 9] = [1, 2, 2, 2, 5, 8, 8, 13, 21]
+
+    if Some(at) := search.binary_search(&rows, 8) {
+        println($"first_eight={}", at)
+    }
+    println($"low2={} high2={} twos={}",
+            search.lower_bound(&rows, 2), search.upper_bound(&rows, 2),
+            search.upper_bound(&rows, 2) - search.lower_bound(&rows, 2))
+    println($"between={} at_least={} at_most={}",
+            search.lower_bound(&rows, 6), search.lower_bound(&rows, 0),
+            search.lower_bound(&rows, 22))
+    println($"missing={}", search.binary_search(&rows, 4).is_none())
+    println($"edges={} {}", search.binary_search(&rows, 1).unwrap_or(0),
+            search.binary_search(&rows, 21).unwrap_or(0))
+
+    empty := make(i64, 0)
+    println($"empty={} bound={}", search.binary_search(empty, 1).is_none(),
+            search.lower_bound(empty, 1))
+    del(empty)
+
+    single: [i64; 1] = [3]
+    println($"single={} low={} high={}", search.binary_search(&single, 3).unwrap_or(0),
+            search.lower_bound(&single, 3), search.upper_bound(&single, 3))
+
+    words := strings.split("alpha, beta, zulu, zulu", ", ")
+    if Some(at) := search.search_by(words.slice(), "beta", &strings.less) {
+        println($"beta={}", at)
+    }
+    if Some(at) := search.search_by(words.slice(), "zulu", &strings.less) {
+        println($"first_zulu={}", at)
+    }
+    println($"gone={}", search.search_by(words.slice(), "kappa", &strings.less).is_none())
+    if Some(word) := search.min_by(words.slice(), &strings.less) {
+        println($"least=[{}]", word)
+    }
+    if Some(word) := search.max_by(words.slice(), &strings.less) {
+        println($"greatest=[{}]", word)
+    }
+    words.destroy()
+}
