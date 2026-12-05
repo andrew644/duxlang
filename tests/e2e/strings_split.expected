@@ -26,3 +26,25 @@ count=2
 count=1
 [solo]
 count=0
+count=2
+[a]
+[bb]
+count=0
+count=0
+count=4
+[one]
+[two]
+[three]
+[four]
+count=3
+[a]
+[b]
+[c]
+count=1
+[lead and trail]
+count=1
+[dux]
+count=3
+[a]
+[b]
+[c]

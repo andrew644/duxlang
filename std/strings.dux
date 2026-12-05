@@ -117,17 +117,17 @@ pub fn contains(text: string, needle: string) -> bool {
     return find(text, needle).is_some()
 }
 
-// Text `count` times over. Each `+` builds from the context, and the copies
-// under the last one are the runtime's to reclaim; the answer is the caller's
-// to `del`.
+// Text `count` times over, built in one block: the buffer's storage is the
+// answer and the caller's `del` hands it back. The earlier shape — `out = out
+// + text` in a loop — allocated `count` strings and kept the last.
 pub fn repeat(text: string, count: usize) -> string {
-    out := ""
+    book := Buffer.new()
     at: usize = 0
     while at < count {
-        out = out + text
+        book.push(text)
         at += 1
     }
-    return out
+    return book.text()
 }
 
 // The text cut at every match of `sep`. Each part is a view of the text it was
@@ -174,6 +174,213 @@ pub fn split_lines(text: string) -> List<string> {
         at = cut + 1
     }
     return lines
+}
+
+// The words of a text: runs of blanks are one separator, so no empty part
+// comes back — the line "  a  b " holds two parts, not four. Views, as from
+// `split`.
+pub fn split_whitespace(text: string) -> List<string> {
+    return split_by(text, true, "")
+}
+
+// The text cut at every run of the `cutset` bytes, no empty parts: `"a,,b"`
+// split on `" ,"` is `[a, b]`. An empty `cutset` cuts nothing and the text
+// comes back as the one part. Views, as from `split`.
+pub fn split_matches(text: string, cutset: string) -> List<string> {
+    return split_by(text, false, cutset)
+}
+
+// The loop both cuts share: a byte is a separator when every blank counts
+// (`blanks` says so) or when it is one of the `cutset` bytes. A run of
+// separators ends a part; a text that starts or ends in one gains no empty
+// part at that end.
+fn split_by(text: string, blanks: bool, cutset: string) -> List<string> {
+    parts: List<string> = List<string>.new()
+    at: usize = 0
+    while at < text.len() {
+        while at < text.len() && separates(text[at], blanks, cutset) {
+            at += 1
+        }
+        if at >= text.len() {
+            return parts
+        }
+        cut := at
+        while cut < text.len() && !separates(text[cut], blanks, cutset) {
+            cut += 1
+        }
+        parts.push(text[at..cut])
+        at = cut
+    }
+    return parts
+}
+
+fn separates(b: u8, blanks: bool, cutset: string) -> bool {
+    if blanks {
+        return is_space(b)
+    }
+    return in_cutset(b, cutset)
+}
+
+// One growable span of bytes: the answer to "`a + b` allocates and the
+// temporary is nobody's to free". One block that doubles, one `text()` view
+// at the end, one `destroy` — or no `destroy` when the buffer's storage is
+// handed out as the answer and a `del` is the caller's to make.
+pub struct Buffer {
+    items: List<u8>,
+}
+
+impl Buffer {
+    fn new() -> Buffer {
+        return Buffer { items: List<u8>.new() }
+    }
+
+    fn len(self) -> usize {
+        return self.items.len()
+    }
+
+    fn is_empty(self) -> bool {
+        return self.items.is_empty()
+    }
+
+    // View: the bytes so far, valid until the next `push` — a push is the only
+    // thing that can move the storage. A program that wants a lasting copy
+    // says `buf.text() + ""`.
+    fn text(self) -> string {
+        return self.items.slice() as string
+    }
+
+    // View: the same storage, spoken of as bytes.
+    fn bytes(self) -> []u8 {
+        return self.items.slice()
+    }
+
+    fn push_byte(self: *Buffer, b: u8) {
+        self.items.push(b)
+    }
+
+    fn push(self: *Buffer, text: string) {
+        at: usize = 0
+        while at < text.len() {
+            self.items.push(text[at])
+            at += 1
+        }
+    }
+
+    // The rune as the bytes that spell it: one to four, by how many bits the
+    // code point needs. A negative code point is no code point and is written
+    // as the replacement, as a short sequence is when text is decoded.
+    fn push_rune(self: *Buffer, r: rune) {
+        code := r as i64
+        if code < 0 || code > 0x10FFFF {
+            code = 0xFFFD
+        }
+        if code < 0x80 {
+            self.push_byte(code as u8)
+        } else if code < 0x800 {
+            self.push_byte((0xC0 | (code >> 6)) as u8)
+            self.push_byte((0x80 | (code & 0x3F)) as u8)
+        } else if code < 0x10000 {
+            self.push_byte((0xE0 | (code >> 12)) as u8)
+            self.push_byte((0x80 | ((code >> 6) & 0x3F)) as u8)
+            self.push_byte((0x80 | (code & 0x3F)) as u8)
+        } else {
+            self.push_byte((0xF0 | (code >> 18)) as u8)
+            self.push_byte((0x80 | ((code >> 12) & 0x3F)) as u8)
+            self.push_byte((0x80 | ((code >> 6) & 0x3F)) as u8)
+            self.push_byte((0x80 | (code & 0x3F)) as u8)
+        }
+    }
+
+    // The digits straight into the storage, `i64::MIN` included: the magnitude
+    // is counted in `u64`, where negating the smallest number wraps to the
+    // count it owes rather than overflowing.
+    fn push_int(self: *Buffer, value: i64) {
+        if value == 0 {
+            self.push_byte('0' as u8)
+            return
+        }
+        magnitude: u64 = value as u64
+        if value < 0 {
+            self.push_byte('-' as u8)
+            magnitude = 0 - (value as u64)
+        }
+        room := make(u8, 20)
+        used: usize = 20
+        while magnitude > 0 {
+            used -= 1
+            room[used] = ('0' as u8) + (magnitude % 10) as u8
+            magnitude /= 10
+        }
+        self.push(room[used..20] as string)
+        del(room)
+    }
+
+    fn clear(self: *Buffer) {
+        self.items.clear()
+    }
+
+    fn destroy(self: *Buffer) {
+        self.items.destroy()
+    }
+}
+
+// Owned: the parts with `sep` between each neighbour. An empty `parts` builds
+// the empty string; one part answers a copy of itself.
+pub fn join(parts: []string, sep: string) -> string {
+    book := Buffer.new()
+    at: usize = 0
+    while at < parts.len() {
+        if at > 0 {
+            book.push(sep)
+        }
+        book.push(parts[at])
+        at += 1
+    }
+    return book.text()
+}
+
+// Owned: the text with every match of `from` read as `to` instead — the
+// matches do not overlap, and one that has been replaced is walked past.
+// An empty `from` matches nothing and the answer is a copy of the text.
+pub fn replace(text: string, from: string, to: string) -> string {
+    book := Buffer.new()
+    at: usize = 0
+    while at < text.len() {
+        if from.len() > 0 {
+            if at + from.len() <= text.len() && text[at..at + from.len()] == from {
+                book.push(to)
+                at += from.len()
+                continue
+            }
+        }
+        book.push_byte(text[at])
+        at += 1
+    }
+    return book.text()
+}
+
+// Owned: the text with every ASCII byte in its upper case. Bytes outside
+// ASCII — and every byte of a multi-byte sequence — come back as they went
+// in, because an ASCII case map has no answer for them.
+pub fn to_upper(text: string) -> string {
+    book := Buffer.new()
+    at: usize = 0
+    while at < text.len() {
+        book.push_byte(upper_byte(text[at]))
+        at += 1
+    }
+    return book.text()
+}
+
+// Owned: the text with every ASCII byte in its lower case.
+pub fn to_lower(text: string) -> string {
+    book := Buffer.new()
+    at: usize = 0
+    while at < text.len() {
+        book.push_byte(lower_byte(text[at]))
+        at += 1
+    }
+    return book.text()
 }
 
 // The blanks a number may be wrapped in, which are the ones `isspace` names.

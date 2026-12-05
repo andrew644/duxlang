@@ -1,0 +1,81 @@
+//@stderr_empty
+package main
+
+import "std/strings"
+
+// One growable span, one view at the end, one hand-back: the `Buffer` is the
+// answer to a loop of `+` whose temporaries are nobody's to free.
+
+fn main() {
+    book := strings.Buffer.new()
+    println($"empty={} len={}", book.is_empty(), book.len())
+
+    at: usize = 0
+    while at < 40 {
+        book.push("ab")
+        at += 1
+    }
+    println($"grown={} len={}", book.len() == 80, book.len())
+
+    book.clear()
+    println($"cleared={} len={}", book.is_empty(), book.len())
+
+    book.push("dux")
+    book.push_byte('!' as u8)
+    book.push_rune(0x41 as rune)
+    book.push_rune(0xE9 as rune)
+    book.push_rune(0x20AC as rune)
+    book.push_rune(0x1F600 as rune)
+    println($"bytes={} runes={}", book.len(), strings.rune_count(book.text()))
+
+    book.push_int(0)
+    book.push_int(-1)
+    book.push_int(9223372036854775807)
+    book.push_int(-9223372036854775807 - 1)
+    held := book.text()
+    first := held[0]
+    println($"len={} first={} [{}]", book.len(), first, held)
+
+    book.push(" tail")
+    println($"after_push=[{}]", book.text())
+    tail := book.bytes()
+    println($"bytes_len={} last={}", tail.len(), tail[tail.len() - 1])
+    book.destroy()
+
+    words := strings.split("a,b,c", ",")
+    line := strings.join(words.slice(), " | ")
+    println($"[{}] len={}", line, line.len())
+    del(line)
+    none := strings.join([], ", ")
+    println($"[{}] len={}", none, none.len())
+    del(none)
+    words.destroy()
+
+    path := "aXXbXXc"
+    once := strings.replace(path, "XX", "-")
+    println($"[{}]", once)
+    del(once)
+    away := strings.replace(path, "XX", "")
+    println($"[{}]", away)
+    del(away)
+    missing := strings.replace(path, "y", "-")
+    println($"[{}] same={}", missing, missing == path)
+    del(missing)
+    empty_from := strings.replace(path, "", "-")
+    println($"[{}] same={}", empty_from, empty_from == path)
+    del(empty_from)
+
+    three := strings.repeat("ha", 3)
+    println($"[{}] len={}", three, three.len())
+    del(three)
+    zero := strings.repeat("ha", 0)
+    println($"[{}] len={}", zero, zero.len())
+    del(zero)
+
+    mixed := "aÄz1!"
+    up := strings.to_upper(mixed)
+    down := strings.to_lower(up)
+    println($"[{}] len={} [{}]", up, up.len(), down)
+    del(up)
+    del(down)
+}

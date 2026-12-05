@@ -1,0 +1,16 @@
+empty=true len=0
+grown=true len=80
+cleared=true len=0
+bytes=14 runes=8
+len=56 first=100 [dux!Aé€😀0-19223372036854775807-9223372036854775808]
+after_push=[dux!Aé€😀0-19223372036854775807-9223372036854775808 tail]
+bytes_len=61 last=108
+[a | b | c] len=9
+[] len=0
+[a-b-c]
+[abc]
+[aXXbXXc] same=true
+[aXXbXXc] same=true
+[hahaha] len=6
+[] len=0
+[AÄZ1!] len=6 [aÄz1!]

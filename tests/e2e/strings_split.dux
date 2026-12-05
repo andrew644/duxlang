@@ -52,4 +52,36 @@ fn main() {
     ten := strings.split_lines("")
     defer ten.destroy()
     tell(ten)
+
+    eleven := strings.split_whitespace("  a  bb ")
+    defer eleven.destroy()
+    tell(eleven)
+
+    twelve := strings.split_whitespace("  ")
+    defer twelve.destroy()
+    tell(twelve)
+
+    thirteen := strings.split_whitespace("")
+    defer thirteen.destroy()
+    tell(thirteen)
+
+    fourteen := strings.split_whitespace("one two\tthree\nfour")
+    defer fourteen.destroy()
+    tell(fourteen)
+
+    fifteen := strings.split_matches("a,,b,c", ",")
+    defer fifteen.destroy()
+    tell(fifteen)
+
+    sixteen := strings.split_matches(",,lead and trail,,", ",")
+    defer sixteen.destroy()
+    tell(sixteen)
+
+    seventeen := strings.split_matches("dux", "")
+    defer seventeen.destroy()
+    tell(seventeen)
+
+    eighteen := strings.split_matches("a1b2c", "12")
+    defer eighteen.destroy()
+    tell(eighteen)
 }

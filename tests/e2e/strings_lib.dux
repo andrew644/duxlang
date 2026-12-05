@@ -1,8 +1,9 @@
-//@stderr dux: leaked 2 allocation(s)
+//@stderr_empty
 package main
 
 // `std/strings`: the questions a `string` answers, written in Dux against
-// `.len()`, byte indexing, `[a..b]`, `==` and `+`.
+// `.len()`, byte indexing, `[a..b]`, `==` and `+`. `repeat` is one block
+// now, so the program that `del`s its answer owes the allocator nothing.
 
 import "std/strings"
 
