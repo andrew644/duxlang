@@ -13,7 +13,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `memory.dux` | compiles, runs — rebinding `context` to `mem.Arena` redirects the stdlib, the concatenation and a function that does not know; a nested block's scratch is destroyed on the way out, memory the arena never handed out falls through to the context behind it, and one `destroy` takes the block back | — |
 | `strings.dux` | compiles and runs until `cstr.len()`: concatenation, byte slicing, raw and escaped literals, `c".."`, `.len()`, `.bytes()`, `.runes()` — which decodes UTF-8 into `[]rune` — and `fmt.println` all lower | a `.len()` at a `rawptr`: the byte length of a C string, which needs a `strlen` rule of its own |
 | `sum_types.dux` | compiles, runs; variants, payloads, guards, or-patterns, ranges and exhaustiveness all reach machine code, and the dispatch is the `switch` on the tag | — |
-| `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std/prelude` hands every program `unwrap_or`, `is_some` and `is_none` | `.trim()`, and `unwrap`, which stops the program (the panic runtime); file reading waits on `std/fs`, so the example reads text handed to it |
+| `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std/prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
 | `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `mod` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
@@ -35,8 +35,9 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **A trap stops the program with a message.** A `match` whose arms could all
   decline — which the checker rules out, so it means a bug — stops the program
   with `dux: no \`match\` arm matched`; a debug-mode bounds check uses the same
-  trap and names the `file:line` the index was written at. `panic` and
-  `unwrap` still wait on that runtime for their own messages.
+  trap and names the `file:line` the index was written at. `panic(reason)`
+  stops in that same voice and reports its own line — the furthest the runtime
+  can see — which is what `Option::unwrap` and `Result::unwrap` stop with.
 - **A sum type is not printable yet.** A `$".."` hole takes numbers, `bool`s,
   text, pointers and records (a record says itself field by field, since the
   compiler knows its shape); a variant prints nothing until the prelude gives
@@ -65,13 +66,19 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   A `std/` directory beside a program is an ordinary module directory and
   cannot stand in for the real one. Written there, in Dux: `Option::unwrap_or`,
   `is_some` and `is_none`; `List<T>`, growing through the context; `HashMap<K,
-  V>`, open addressing probed by the builtin `hash`. `std/strings` carries
-  `less`, `starts_with`, `ends_with`, `find`, `contains`, `repeat`, `split` and
-  `split_lines` under its name, and `parse_int`, `parse_i64` and `parse_usize`
-  answer `Option` where C answers `0`.
-  The library grows a piece at a time: `unwrap` stops the program, which
-  waits on the runtime that says why, and a call asking for a method a sum
-  type does not have stays silent for that reason.
+  V>`, open addressing probed by the builtin `hash`, and the methods a first
+  five minutes reaches for: `first`, `last`, `push_all`, `remove`, `reverse`,
+  `get_or`, `keys`, `values`. `std/strings` is the text module — order
+  (`less`/`greater`), scanning (`find_from`, `find_last`, `count_matches`),
+  byte classes, trims that answer views, an in-place rune walk, `Buffer`,
+  `split_whitespace`, `join`, `replace`, one-allocation `repeat`, the whole
+  parse family through `parse_radix` and `numbers`. `std/fs` reads and writes
+  files that keep their NULs, cuts one owned `Lines` out of either a file or
+  stdin, and answers `dir`/`base`/`stem`/`extension` as pure text. `std/sort`
+  is a stable bottom-up merge, `std/search` asks whether-and-where, `std/algo`
+  reshapes, and `std/math` carries the ring (`wrap`, `gcd`,
+  `chinese_remainder`), the roots (`isqrt` that is exact where `sqrt(v as
+  f64)` is not) and the counts.
 - **A method reads its receiver through an address, so a receiver a call built
   gets one.** `make().scale(2.0)` puts the record in a slot of its own and
   borrows that; `"dux".len()` and `"dux".bytes()` do the same to a view that
@@ -320,6 +327,57 @@ a zero `global`, a table read through its module and a copy that leaves the
 original alone, in the debug and the release build; `array_longer_than_its_type.dux`
 pins the refusal.
 
+## What changed this session — the standard library faces its Advent (D34–D36)
+
+The driving use case for this pass was the Advent program — read a puzzle
+input, cut it into numbers and words, put them in a `List`, sort and search
+them, print the answers — and the library is now complete against it.
+`docs/stdlib.md` is the design; `tests/e2e/aoc_calibration.dux` is the proof,
+reading `input.txt` by its short name, the same kind of input arriving on
+stdin, and one pair of pinned answers coming from both.
+
+- **`[]u8` and `string` cross with a written `as` (D34).** The cast rebuilds
+  the view from its own two words — no copy, no `strlen` — so `fs.read`
+  counts what it read (a file's embedded NUL keeps the bytes after it) and
+  `strings.Buffer` answers its storage as text. `bytes_and_text` pins the
+  round trip; `[]u32 as string` stays refused.
+- **`duxc run` hands the program its stdin (D36), and the harness grew
+  `//@stdin` and `//@cwd`**, so "all of stdin" and "a file by its short
+  name" are pinned in both builds.
+- **The prelude learned the methods every program reaches for first:**
+  `Option::unwrap`/`expect` over the panic runtime, the seven `Result`
+  methods, `List::first`/`last`/`push_all`/`remove`/`reverse` and
+  `HashMap::get_or`/`keys`/`values`/`remove` (backward-shift deletion, no
+  tombstones). Finding it out, `HashMap::keys` caught a checker gap: a
+  value-receiver `self` inside an instantiated generic was typed as nothing.
+- **`std/strings` grew to the whole text toolbox:** scanning
+  (`find_from`/`find_last`/`count_matches`), byte classes as `u8` predicates,
+  trims that answer views, `rune_count`/`for_each_rune` decoding in place
+  (an allocation the caller can name is one it cannot free), `Buffer` as the
+  one growable span with one `destroy`, `join`/`replace`/`repeat`/`to_upper`/
+  `to_lower` standing on it, and the parse family from `parse_i8` through
+  `parse_radix` to `numbers("x=2, y=-4") == [2, -4]`. `repeat` no longer
+  allocates one string per copy — the old leak count in `strings_lib` was
+  the pin that said so.
+- **`std/fs` owns "the file, as lines":** one `Lines` record keeping the text
+  alive under its views, one `destroy` for both; `read_stdin` walking 8 KiB
+  steps to the end of the pipe; `size`, `append`, and `dir`/`base`/`stem`/
+  `extension` as pure text on the name.
+- **Three new modules and a numeric toolbox:** `std/search` (the operator
+  forms and the callback forms, `binary_search`/`lower_bound` stating their
+  sorted precondition), `std/sort` (stable bottom-up merge, one scratch
+  allocation, in place through the view — the slice is the interface),
+  `std/algo` (output into the caller's `*List`, `dedup` answering a length,
+  `rows` handing out row-views of a flat grid), and `std/math` grown from one
+  `sqrt` to the ring (`wrap`, `gcd`, `extended_gcd`, `chinese_remainder`), the
+  exact roots (`isqrt` by Newton over division — `sqrt(v as f64) as i64` is
+  the classic wrong answer), factors and the counts.
+- **Every module keeps the same house rules (D35):** view-or-owned said in
+  the comment's first word, `#[no_context]` on everything that allocates
+  nothing — which is what gives a comparator its address — failure as a
+  value, and `destroy`/`del` on the caller's side of every boundary. The
+  fixtures keep the debug allocator silent about all of it.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,
@@ -341,3 +399,10 @@ everything else keeps running. A directory lends the `*_test.dux`
 files under it at any depth, and no path means the current one. `assert(cond)` stops the
 program where the condition says no in every build; `debug_assert`
 stands aside under `--release`.
+
+The e2e fixtures speak beside `//@args`: `//@stdin <file>` feeds the program
+a checked-in file through the pipe `duxc run` now hands down, `//@cwd <dir>`
+runs it with a checked-in directory as its working directory, and both ride
+the release road like every other directive. `tests/e2e/aoc_calibration.dux`
+is the shape they exist for: a puzzle input read by its short name, the same
+kind of input arriving on stdin, and answers pinned from both.
