@@ -240,7 +240,7 @@ fn a_condition_that_is_not_bool_is_e0202() {
 }
 
 fn main() {
-    while flag() {
+    for flag() {
         println(\"x\")
     }
 }

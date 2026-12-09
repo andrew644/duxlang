@@ -378,6 +378,33 @@ stdin, and one pair of pinned answers coming from both.
   value, and `destroy`/`del` on the caller's side of every boundary. The
   fixtures keep the debug allocator silent about all of it.
 
+## What changed this session — `for` reads a condition too (D37)
+
+`while` is out of the language. A loop that runs while a `bool` holds is
+`for cond { }`, which is how the other three `for` shapes already read: what
+stands before the `{` is what the loop runs on — a condition, a counter
+(`for i := 0, i < 3, i += 1`), or what a collection gives up (`for v in xs`) —
+and `for { }` stands before nothing and runs until its body says stop.
+
+- **The pattern condition came with it.** `for Some(node) := cursor { }` binds
+  in the head exactly where `while Some(node) := cursor { }` used to, so
+  `if P := e` and `for P := e` are still the two spellings of a pattern
+  condition (D27), and the walk of a niche-linked list did not change shape.
+- **`while` stays reserved, and says what to write instead.** The word is
+  still a keyword, so an old program is refused by name — *there is no
+  `while`: a loop over a condition is written `for cond { }`* — instead of
+  being read as an identifier it has never seen. `while_is_not_a_loop.dux`
+  pins the refusal in both builds.
+- **The head is told apart without guessing.** A `for` whose clauses bind or
+  step (`for i := 0, i < 3, i += 1`) is still the three-clause loop, `in` is
+  still iteration, and anything else that runs straight into the `{` is the
+  condition — including a pattern, whose `:=` is only a condition binding
+  when no top-level `,` came before it.
+- **`for_condition.dux`** pins the whole family running: a `bool` binding, a
+  comparison, `continue` and `break` inside a condition loop, a pattern
+  condition counting down through `Option<i32>`, and `for { }` leaving by
+  `break` — in the debug build and the release one.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

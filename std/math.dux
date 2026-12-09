@@ -70,7 +70,7 @@ pub fn pow<T>(base: T, exponent: u32) -> T {
     acc: T = 1
     b := base
     e := exponent
-    while e > 0 {
+    for e > 0 {
         if e % 2 == 1 {
             acc = acc * b
         }
@@ -94,7 +94,7 @@ fn magnitude(v: i64) -> u64 {
 pub fn gcd(a: i64, b: i64) -> i64 {
     x := magnitude(a)
     y := magnitude(b)
-    while y != 0 {
+    for y != 0 {
         hold := x % y
         x = y
         y = hold
@@ -120,7 +120,7 @@ pub fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64) {
     s: i64 = 0
     old_t: i64 = 0
     t: i64 = 1
-    while r != 0 {
+    for r != 0 {
         q := old_r / r
         hold := old_r - q * r
         old_r = r
@@ -166,7 +166,7 @@ pub fn isqrt(v: i64) -> i64 {
     }
     x := v
     settled := false
-    while !settled {
+    for !settled {
         y := x - (x - v / x) / 2
         if y >= x {
             settled = true
@@ -174,10 +174,10 @@ pub fn isqrt(v: i64) -> i64 {
             x = y
         }
     }
-    while x + 1 <= v / (x + 1) {
+    for x + 1 <= v / (x + 1) {
         x += 1
     }
-    while x > v / x {
+    for x > v / x {
         x -= 1
     }
     return x
@@ -196,7 +196,7 @@ pub fn is_prime(v: i64) -> bool {
         return false
     }
     d: i64 = 3
-    while d <= v / d {
+    for d <= v / d {
         if v % d == 0 {
             return false
         }
@@ -210,8 +210,8 @@ pub fn is_prime(v: i64) -> bool {
 pub fn factors(n: u64, into: *List<u64>) {
     rest := n
     d: u64 = 2
-    while d <= rest / d {
-        while rest % d == 0 {
+    for d <= rest / d {
+        for rest % d == 0 {
             into.push(d)
             rest /= d
         }
@@ -226,7 +226,7 @@ pub fn factors(n: u64, into: *List<u64>) {
 pub fn factorial(n: u32) -> i64 {
     acc: i64 = 1
     at: u32 = 2
-    while at <= n {
+    for at <= n {
         acc *= at as i64
         at += 1
     }
@@ -242,7 +242,7 @@ pub fn choose(n: u32, k: u32) -> i64 {
     }
     acc: i64 = 1
     at: u32 = 0
-    while at < picked {
+    for at < picked {
         acc = acc * ((n - at) as i64) / ((at + 1) as i64)
         at += 1
     }

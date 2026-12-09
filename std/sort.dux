@@ -44,7 +44,7 @@ pub fn sort_ascending<T>(xs: []T) {
 pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
     copy := make(T, xs.len())
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         copy[at] = xs[at]
         at += 1
     }
@@ -56,7 +56,7 @@ pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
 pub fn sorted_ascending<T>(xs: []T) -> []T {
     copy := make(T, xs.len())
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         copy[at] = xs[at]
         at += 1
     }
@@ -67,7 +67,7 @@ pub fn sorted_ascending<T>(xs: []T) -> []T {
 // Whether every neighbour already stands in order.
 pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if before(xs[at], xs[at - 1]) {
             return false
         }
@@ -78,7 +78,7 @@ pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
 
 pub fn is_sorted_ascending<T>(xs: []T) -> bool {
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] < xs[at - 1] {
             return false
         }
@@ -92,9 +92,9 @@ pub fn is_sorted_ascending<T>(xs: []T) -> bool {
 // span, reused every pass.
 fn merge_up<T>(xs: []T, scratch: []T, before: fn(T, T) -> bool) {
     width: usize = 1
-    while width < xs.len() {
+    for width < xs.len() {
         low: usize = 0
-        while low + width < xs.len() {
+        for low + width < xs.len() {
             mid := low + width
             high := low + width + width
             if high > xs.len() {
@@ -109,9 +109,9 @@ fn merge_up<T>(xs: []T, scratch: []T, before: fn(T, T) -> bool) {
 
 fn run_up<T>(xs: []T, scratch: []T) {
     width: usize = 1
-    while width < xs.len() {
+    for width < xs.len() {
         low: usize = 0
-        while low + width < xs.len() {
+        for low + width < xs.len() {
             mid := low + width
             high := low + width + width
             if high > xs.len() {
@@ -132,7 +132,7 @@ fn merge_two<T>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize,
     left := low
     right := mid
     at := low
-    while at < high {
+    for at < high {
         if left < mid {
             if right < high && before(xs[right], xs[left]) {
                 scratch[at] = xs[right]
@@ -154,7 +154,7 @@ fn merge_pair<T>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize) {
     left := low
     right := mid
     at := low
-    while at < high {
+    for at < high {
         if left < mid {
             if right < high && xs[right] < xs[left] {
                 scratch[at] = xs[right]
@@ -174,7 +174,7 @@ fn merge_pair<T>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize) {
 
 fn copy_back<T>(xs: []T, scratch: []T, low: usize, high: usize) {
     at := low
-    while at < high {
+    for at < high {
         xs[at] = scratch[at]
         at += 1
     }

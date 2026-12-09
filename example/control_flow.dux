@@ -7,7 +7,7 @@ fn main() {
     }
 
     x: i32 = 0
-    while x < 3 {
+    for x < 3 {                               // the condition loop: a `bool` before the block
         x += 1
     }
 

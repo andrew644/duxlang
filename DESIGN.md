@@ -151,9 +151,9 @@ Summary of the surface (details and rationale in `example/README.md`):
 | methods | `impl S { fn m(self) -> R, fn set(self: *S, …) }`, call site auto-`&` for pointer receivers |
 | pointers | `&x` address-of, `*p` load/store, `p.field` auto-deref, `p + 1` arithmetic, `rawptr` untyped |
 | optionality | `*T` never null; `Option<*T>` is the only nullable pointer; `None` is the only null |
-| patterns | condition position takes a pattern: `if Some(x) := opt { }`, `while Some(node) := cursor { }` — runs on match, binds the payload, else falls through |
+| patterns | condition position takes a pattern: `if Some(x) := opt { }`, `for Some(node) := cursor { }` — runs on match, binds the payload, else falls through |
 | aggregates | `[T; N]` array (value), `[]T` slice `{ ptr, len }`, `&arr`, `&arr[a..b]`, `(A, B)` tuple |
-| control flow | `if`/`else if`, `while`, `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for _ in 0..n`, `for _ in 0..=n`, `loop`, `break`, `continue`, `defer` |
+| control flow | `if`/`else if`, `for cond` (a `bool` loop — there is no `while`), `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for _ in 0..n`, `for _ in 0..=n`, `for { }` / `loop`, `break`, `continue`, `defer` |
 | expressions | `match` and `if … else` are expressions in value position, statements elsewhere |
 | bitwise | `a & b` meet · `a \| b` join · `a ^ b` differ · `~a` turn over · `a << n` / `a >> n` step — whole numbers only, and tighter than the comparisons (D30) |
 | sum types | `match v { E::A => …, E::B(x) => …, 1..=3 => …, x if x < 0 => …, _ => … }` |
@@ -186,10 +186,10 @@ struct      := "struct" Ident ("<" idents ">")? "{" (Ident ":" type ",")* "}"
 enum        := "enum" Ident ("<" idents ">")? "{" variant ("," variant)* "}"
 variant     := Ident ("(" type ("," type)* ")" | "{" fields "}")?
 binding     := Ident ":=" expr | Ident ":" type ("=" expr)? | "global" Ident ":" type "=" expr | "const" Ident ":" type "=" expr
-cond        := expr | pattern ":=" expr              // if / while accept a pattern condition
+cond        := expr | pattern ":=" expr              // if / for accept a pattern condition
 type        := "*" type | "[]" type | "[" type ";" expr "]" | Ident ("<" types ">")? | "(" types ")" | "fn" sig
 stmt        := binding | expr | "return" expr? | "defer" stmt | "break" | "continue" | block | attr_item
-for         := "for" (c_for | iter | iter_indexed)? block
+for         := "for" (cond | c_for | iter | iter_indexed)? block
 c_for       := binding "," expr "," expr            // for i := 1, i <= 100, i += 1
 iter        := pattern "in" expr                     // for v in xs
 iter_index  := Ident "," pattern "in" expr           // for i, v in xs
@@ -280,7 +280,7 @@ enum Shape { Circle(f32), Rect { w: f32, h: f32 }, Empty }
 - Variant indices are declaration order, stable per source file.
 - `match` must be exhaustive; `_ =>` or an `else =>` tail makes it total. Non-exhaustive
   without a wildcard is an error (`E0133`), demotable to a warning by flag only.
-- Pattern conditions — `if P := e { … }`, `while P := e { … }` — desugar to `match` with a
+- Pattern conditions — `if P := e { … }`, `for P := e { … }` — desugar to `match` with a
   non-matching fallthrough arm. They are in v1 because `Option` is the only null, so single
   variant probing is the most common shape in the language. (Owner's syntax, round 2.)
 - Checked / unchecked variant access: `v.to(Circle) -> Option<f32>` and
@@ -742,7 +742,7 @@ registry, hot reload.
 | D24 | No `unsafe` keyword | decided |
 | D25 | E2E harness with `.expected` files gate every commit; `example/*.dux` graduate into it | decided |
 | D26 | Declaration forms `x := e` / `x: T = e` / `x: T`, plain `=` assigns, **no `let`, no `mut`**; `const` + `global` at module scope | decided (owner, round 2) |
-| D27 | Pattern conditions `if P := e` / `while P := e` instead of `if let` / `while let` | decided (owner, round 2) |
+| D27 | Pattern conditions `if P := e` / `for P := e` instead of `if let` / `while let` | decided (owner, round 2; the loop renamed by D37) |
 | D28 | Statements end at a newline, `;` or `}` — no semicolon required, none forbidden; `;` is mandatory only between clauses on one line. The lexer flags "newline preceded this token", the parser applies it at statement boundaries | decided (implemented in M0) |
 | D29 | `println(s)` lowers to `puts(s)`, `print(s)` to `fputs(s, stdout)` — the compiler never appends a newline to a literal it is already emitting | decided (M0) |
 | D30 | **Bitwise operators** `& \| ^ << >> ~` and their compound forms, on whole numbers only. They bind **tighter than the comparisons** (Rust's ladder, not C's), so `flags & MASK != 0` asks about a bit. A shift keeps the type of the value it steps and reads the other side only as a count; a count that reaches the width is a step off the end of the value — the debug build stops where it happened, the release build steps by the low bits of the count. An untyped constant shifts mathematically and still has to fit what it is poured into. `~` turns a whole number over; `bool` keeps `!` | decided (xudlib prerequisite L-1) |
@@ -752,6 +752,7 @@ registry, hot reload.
 | D34 | **Bytes and text cross with a written `as`.** `[]u8` and `string` are the same two-word view over a span of bytes, so the cast — in both directions — rebuilds the view from its own data and count: no copy, no `strlen`. That is what lets `fs.read` hand back the byte count `fread` reported rather than the bytes up to the first NUL, and a `strings.Buffer` answer its storage as text. It stays a **written** `as`: no implicit coercion, and the element must be `u8`, because that is the only element whose bytes are the text's bytes — `[]u32 as string` remains refused | decided |
 | D35 | **The standard library's rules are stated once.** A result is either a **view** — borrowed, allocated by nothing, never `del`'d — or **owned**, and the function's comment says which in its first word. Every collection belongs to the caller; a function that would only append takes `into: *List<T>` and returns nothing. A function that allocates nothing is `#[no_context]`, which is what gives it an address, and the address is what a comparator or predicate is passed as — so an algorithm comes in whichever of two shapes fits: **operator-driven** (`min<T>`, `sort_ascending<T>`), reading `<` and `==` straight, or **callback-driven** (`find_if<T>`, `sort<T>`), taking a named `#[no_context]` function, which is the shape text and records use. Failure is a value — `Option` where the answer may be missing, `bool` for a question, `panic` only through `unwrap`/`expect`/`assert`. Byte classes are ASCII and total; rune walks decode in place and allocate nothing. Sorts are stable; searches state their precondition in one line | decided |
 | D36 | **`duxc run` gives the program its stdin, and the harness names the surroundings.** The child inherits the parent's stdin, so `duxc run solution.dux --release < input.txt` works — which is how a program that reads its input from a pipe is compiled, run and tested by the compiler driver at all. The e2e fixtures gained `//@stdin <file>` and `//@cwd <dir>` (both resolved under `tests/e2e/`), and the release road honours them the way it honours `//@args`, so "the file, as lines" and "all of stdin" are pinned behaviour, not aspirational ones | decided |
+| D37 | **`for` is the only loop keyword that tests anything.** A loop over a condition is `for cond { }` — the head is a `bool`, or a pattern that binds (`for Some(node) := cursor { }`) — and `while` is gone. One keyword now owns the whole family, read the same way each time: what is written before the `{` is what the loop runs on, whether that is a condition (`for full(bag)`), a counter (`for i := 0, i < 3, i += 1`), or what the collection gives up (`for v in xs`); `for { }` tests nothing and runs until its body says stop. `while` stays **reserved** so an old program is refused by name — *there is no `while`: a loop over a condition is written `for cond { }`* — rather than read as an identifier it has never seen | decided (owner) |
 
 ---
 

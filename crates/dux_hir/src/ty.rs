@@ -3863,18 +3863,18 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Stmt::While { cond, body, .. } => {
-                let bound = self.condition(cond);
-                self.block(body);
-                if bound {
-                    self.scopes.pop();
-                }
-            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::For { kind, body, span } => {
                 let _ = span;
                 self.scopes.push(Vec::new());
                 match kind {
+                    ForKind::Condition { cond } => {
+                        let bound = self.condition(cond);
+                        self.block(body);
+                        if bound {
+                            self.scopes.pop();
+                        }
+                    }
                     ForKind::ThreeClause { init, cond, step } => {
                         self.statement(init);
                         let bound = self.condition(cond);

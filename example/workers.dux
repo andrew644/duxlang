@@ -13,7 +13,7 @@ global second: i32 = 0
 
 fn to_hundred(where_: *i32) {
     at: i32 = 0
-    while at < 100 {
+    for at < 100 {
         *where_ += 1
         at += 1
     }

@@ -26,7 +26,7 @@ fn by_group(a: Pair, b: Pair) -> bool {
 fn show(label: string, xs: []i64) {
     print($"[{}]", label)
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         print($" {}", xs[at])
         at += 1
     }
@@ -36,7 +36,7 @@ fn show(label: string, xs: []i64) {
 fn show_pairs(label: string, xs: []Pair) {
     print($"[{}]", label)
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         print($" {}/{}", xs[at].group, xs[at].order)
         at += 1
     }

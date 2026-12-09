@@ -761,16 +761,14 @@ impl Printer {
                 }
                 out
             }
-            Stmt::While { cond, body, .. } => format!(
-                "{p}while {} {{\n{}{p}}}",
-                self.condition(cond, level),
-                self.block(body, level + 1)
-            ),
             Stmt::Loop { body, .. } => {
                 format!("{p}loop {{\n{}{p}}}", self.block(body, level + 1))
             }
             Stmt::For { kind, body, .. } => {
                 let head = match kind {
+                    ForKind::Condition { cond } => {
+                        format!("{p}for {} {{", self.condition(cond, level))
+                    }
                     ForKind::ThreeClause { init, cond, step } => format!(
                         "{p}for {}, {}, {} {{",
                         self.stmt(init, level).trim_start(),

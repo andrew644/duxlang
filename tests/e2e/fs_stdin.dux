@@ -15,7 +15,7 @@ fn main() {
         for line in book.slice() {
             found := strings.numbers(line)
             at: usize = 0
-            while at < found.len() {
+            for at < found.len() {
                 total += found.get(at).unwrap_or(0)
                 at += 1
             }

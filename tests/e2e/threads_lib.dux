@@ -6,7 +6,7 @@ global counted: i32 = 0
 
 fn tally() {
     at: i32 = 0
-    while at < 1000 {
+    for at < 1000 {
         counted += 1
         at += 1
     }

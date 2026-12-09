@@ -6,7 +6,7 @@ import "std/strings"
 fn tell(parts: List<string>) {
     println($"count={}", parts.len())
     at: usize = 0
-    while at < parts.len() {
+    for at < parts.len() {
         println($"[{}]", parts.get(at).unwrap_or("?"))
         at += 1
     }

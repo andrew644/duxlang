@@ -403,11 +403,6 @@ fn dump_stmt(stmt: &Stmt, level: usize) -> String {
             out.push('\n');
             out
         }
-        Stmt::While { cond, body, .. } => format!(
-            "{pad}while {} {{\n{}{pad}}}\n",
-            dump_cond(cond),
-            dump_block(body, level + 1)
-        ),
         Stmt::Loop { body, .. } => {
             format!("{pad}loop {{\n{}{pad}}}\n", dump_block(body, level + 1))
         }
@@ -416,6 +411,11 @@ fn dump_stmt(stmt: &Stmt, level: usize) -> String {
             body,
             span: _,
         } => match kind {
+            ForKind::Condition { cond } => format!(
+                "{pad}for {} {{\n{}{pad}}}\n",
+                dump_cond(cond),
+                dump_block(body, level + 1)
+            ),
             ForKind::ThreeClause { init, cond, step } => format!(
                 "{pad}for {}, {}, {} {{\n{}{pad}}}\n",
                 dump_stmt(init, 0).trim_end(),

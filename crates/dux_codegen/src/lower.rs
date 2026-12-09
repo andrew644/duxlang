@@ -4264,11 +4264,11 @@ impl Emitter {
                 else_branch,
                 ..
             } => self.if_stmt(module, cond, then_branch, else_branch.as_deref()),
-            Stmt::While { cond, body, .. } => self.while_stmt(module, cond, body),
             Stmt::Loop { body, .. } => self.loop_stmt(module, body),
             Stmt::For { kind, body, .. } => {
                 use dux_ast::ForKind;
                 match kind {
+                    ForKind::Condition { cond } => self.for_condition_stmt(module, cond, body),
                     ForKind::ThreeClause { init, cond, step } => {
                         self.for_stmt(module, init, cond, step, body)
                     }
@@ -5249,10 +5249,10 @@ impl Emitter {
         self.scopes.pop();
     }
 
-    fn while_stmt(&mut self, module: &Module<'static>, cond: &Expr, body: &Block) {
-        let cond_block = self.new_block("while.cond");
-        let body_block = self.new_block("while.body");
-        let exit_block = self.new_block("while.end");
+    fn for_condition_stmt(&mut self, module: &Module<'static>, cond: &Expr, body: &Block) {
+        let cond_block = self.new_block("for.cond");
+        let body_block = self.new_block("for.body");
+        let exit_block = self.new_block("for.end");
         self.br(cond_block);
 
         self.builder.position_at_end(cond_block);
@@ -11465,13 +11465,10 @@ impl Scan {
                     self.stmt(other);
                 }
             }
-            Stmt::While { cond, body, .. } => {
-                self.expr(cond);
-                self.block(body);
-            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::For { kind, body, .. } => {
                 match kind {
+                    ForKind::Condition { cond } => self.expr(cond),
                     ForKind::ThreeClause { init, cond, step } => {
                         self.stmt(init);
                         self.expr(cond);

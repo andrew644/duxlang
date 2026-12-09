@@ -22,7 +22,7 @@ pub fn less(a: string, b: string) -> bool {
         shared = b.len()
     }
     at: usize = 0
-    while at < shared {
+    for at < shared {
         if a[at] != b[at] {
             return a[at] < b[at]
         }
@@ -68,7 +68,7 @@ pub fn find_from(text: string, needle: string, low: usize) -> Option<usize> {
         return None
     }
     at := low
-    while at + needle.len() <= text.len() {
+    for at + needle.len() <= text.len() {
         if text[at..at + needle.len()] == needle {
             return Some(at)
         }
@@ -86,7 +86,7 @@ pub fn find_last(text: string, needle: string) -> Option<usize> {
         return None
     }
     at := text.len() - needle.len() + 1
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if text[at..at + needle.len()] == needle {
             return Some(at)
@@ -105,7 +105,7 @@ pub fn count_matches(text: string, needle: string) -> usize {
     }
     seen: usize = 0
     here := find_from(text, needle, 0)
-    while Some(at) := here {
+    for Some(at) := here {
         seen += 1
         here = find_from(text, needle, at + needle.len())
     }
@@ -123,7 +123,7 @@ pub fn contains(text: string, needle: string) -> bool {
 pub fn repeat(text: string, count: usize) -> string {
     book := Buffer.new()
     at: usize = 0
-    while at < count {
+    for at < count {
         book.push(text)
         at += 1
     }
@@ -143,7 +143,7 @@ pub fn split(text: string, sep: string) -> List<string> {
     }
     at: usize = 0
     next := find_from(text, sep, at)
-    while next.is_some() {
+    for next.is_some() {
         if Some(cut) := next {
             parts.push(text[at..cut])
             at = cut + sep.len()
@@ -161,9 +161,9 @@ pub fn split(text: string, sep: string) -> List<string> {
 pub fn split_lines(text: string) -> List<string> {
     lines: List<string> = List<string>.new()
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         cut := at
-        while cut < text.len() && text[cut] != '\n' {
+        for cut < text.len() && text[cut] != '\n' {
             cut += 1
         }
         last := cut
@@ -197,15 +197,15 @@ pub fn split_matches(text: string, cutset: string) -> List<string> {
 fn split_by(text: string, blanks: bool, cutset: string) -> List<string> {
     parts: List<string> = List<string>.new()
     at: usize = 0
-    while at < text.len() {
-        while at < text.len() && separates(text[at], blanks, cutset) {
+    for at < text.len() {
+        for at < text.len() && separates(text[at], blanks, cutset) {
             at += 1
         }
         if at >= text.len() {
             return parts
         }
         cut := at
-        while cut < text.len() && !separates(text[cut], blanks, cutset) {
+        for cut < text.len() && !separates(text[cut], blanks, cutset) {
             cut += 1
         }
         parts.push(text[at..cut])
@@ -260,7 +260,7 @@ impl Buffer {
 
     fn push(self: *Buffer, text: string) {
         at: usize = 0
-        while at < text.len() {
+        for at < text.len() {
             self.items.push(text[at])
             at += 1
         }
@@ -306,7 +306,7 @@ impl Buffer {
         }
         room := make(u8, 20)
         used: usize = 20
-        while magnitude > 0 {
+        for magnitude > 0 {
             used -= 1
             room[used] = ('0' as u8) + (magnitude % 10) as u8
             magnitude /= 10
@@ -329,7 +329,7 @@ impl Buffer {
 pub fn join(parts: []string, sep: string) -> string {
     book := Buffer.new()
     at: usize = 0
-    while at < parts.len() {
+    for at < parts.len() {
         if at > 0 {
             book.push(sep)
         }
@@ -345,7 +345,7 @@ pub fn join(parts: []string, sep: string) -> string {
 pub fn replace(text: string, from: string, to: string) -> string {
     book := Buffer.new()
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         if from.len() > 0 {
             if at + from.len() <= text.len() && text[at..at + from.len()] == from {
                 book.push(to)
@@ -365,7 +365,7 @@ pub fn replace(text: string, from: string, to: string) -> string {
 pub fn to_upper(text: string) -> string {
     book := Buffer.new()
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         book.push_byte(upper_byte(text[at]))
         at += 1
     }
@@ -376,7 +376,7 @@ pub fn to_upper(text: string) -> string {
 pub fn to_lower(text: string) -> string {
     book := Buffer.new()
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         book.push_byte(lower_byte(text[at]))
         at += 1
     }
@@ -467,7 +467,7 @@ fn whole(text: string, at: usize, width: usize) -> bool {
         return false
     }
     step: usize = 1
-    while step < width {
+    for step < width {
         if !continuation(text[at + step]) {
             return false
         }
@@ -482,7 +482,7 @@ fn whole(text: string, at: usize, width: usize) -> bool {
 fn decode(text: string, at: usize, width: usize) -> rune {
     value := (text[at] as i32) & (0x7F >> width as i32)
     step: usize = 1
-    while step < width {
+    for step < width {
         value = value << 6 | (text[at + step] as i32) & 0x3F
         step += 1
     }
@@ -496,7 +496,7 @@ fn decode(text: string, at: usize, width: usize) -> rune {
 #[no_context]
 pub fn for_each_rune(text: string, visit: fn(rune)) {
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         lead := text[at]
         if lead < 0x80 {
             visit(lead as rune)
@@ -526,7 +526,7 @@ pub fn for_each_rune(text: string, visit: fn(rune)) {
 pub fn rune_count(text: string) -> usize {
     seen: usize = 0
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         lead := text[at]
         if lead >= 0xC0 {
             width := sequence_width(lead)
@@ -551,7 +551,7 @@ pub fn rune_count(text: string) -> usize {
 #[no_context]
 fn in_cutset(b: u8, cutset: string) -> bool {
     at: usize = 0
-    while at < cutset.len() {
+    for at < cutset.len() {
         if cutset[at] == b {
             return true
         }
@@ -565,7 +565,7 @@ fn in_cutset(b: u8, cutset: string) -> bool {
 #[no_context]
 pub fn trim_left(text: string) -> string {
     at: usize = 0
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     return text[at..text.len()]
@@ -574,7 +574,7 @@ pub fn trim_left(text: string) -> string {
 #[no_context]
 pub fn trim_right(text: string) -> string {
     high := text.len()
-    while high > 0 && is_space(text[high - 1]) {
+    for high > 0 && is_space(text[high - 1]) {
         high -= 1
     }
     return text[0..high]
@@ -590,11 +590,11 @@ pub fn trim(text: string) -> string {
 #[no_context]
 pub fn trim_matches(text: string, cutset: string) -> string {
     low: usize = 0
-    while low < text.len() && in_cutset(text[low], cutset) {
+    for low < text.len() && in_cutset(text[low], cutset) {
         low += 1
     }
     high := text.len()
-    while high > low && in_cutset(text[high - 1], cutset) {
+    for high > low && in_cutset(text[high - 1], cutset) {
         high -= 1
     }
     return text[low..high]
@@ -615,7 +615,7 @@ struct Reading {
 fn number(text: string) -> Reading {
     out := Reading { held: false, minus: false, value: 0 }
     at: usize = 0
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     if at < text.len() && (text[at] == '+' || text[at] == '-') {
@@ -624,7 +624,7 @@ fn number(text: string) -> Reading {
     }
     seen: usize = 0
     flew := false
-    while at < text.len() && text[at] >= '0' && text[at] <= '9' {
+    for at < text.len() && text[at] >= '0' && text[at] <= '9' {
         bit := text[at] - '0'
         at += 1
         seen += 1
@@ -637,7 +637,7 @@ fn number(text: string) -> Reading {
         }
         out.value = out.value * 10 - bit as i64
     }
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     out.held = seen > 0 && !flew && at == text.len()
@@ -805,7 +805,7 @@ pub fn parse_radix(text: string, radix: u32) -> Option<i64> {
         return None
     }
     at: usize = 0
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     minus := false
@@ -818,7 +818,7 @@ pub fn parse_radix(text: string, radix: u32) -> Option<i64> {
     seen := false
     flew := false
     value: i64 = 0
-    while at < text.len() {
+    for at < text.len() {
         bit := digit_in(text[at], radix)
         if bit < 0 {
             break
@@ -836,7 +836,7 @@ pub fn parse_radix(text: string, radix: u32) -> Option<i64> {
     if !seen || flew {
         return None
     }
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     if at != text.len() {
@@ -865,7 +865,7 @@ struct Decoding {
 fn decimal(text: string) -> Decoding {
     out := Decoding { held: false, minus: false, digits: 0, scale: 0 }
     at: usize = 0
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     if at < text.len() && (text[at] == '+' || text[at] == '-') {
@@ -874,7 +874,7 @@ fn decimal(text: string) -> Decoding {
     }
     seen := false
     flew := false
-    while at < text.len() && is_digit(text[at]) {
+    for at < text.len() && is_digit(text[at]) {
         seen = true
         if flew {
             out.scale += 1
@@ -891,7 +891,7 @@ fn decimal(text: string) -> Decoding {
     }
     if at < text.len() && text[at] == '.' && at + 1 < text.len() && is_digit(text[at + 1]) {
         at += 1
-        while at < text.len() && is_digit(text[at]) {
+        for at < text.len() && is_digit(text[at]) {
             seen = true
             if !flew {
                 bit := (text[at] - '0') as i64
@@ -921,7 +921,7 @@ fn decimal(text: string) -> Decoding {
             return out
         }
         power: i64 = 0
-        while at < text.len() && is_digit(text[at]) {
+        for at < text.len() && is_digit(text[at]) {
             if power < 1000000 {
                 power = power * 10 + (text[at] - '0') as i64
             }
@@ -929,7 +929,7 @@ fn decimal(text: string) -> Decoding {
         }
         out.scale += (power as i32) * step
     }
-    while at < text.len() && is_space(text[at]) {
+    for at < text.len() && is_space(text[at]) {
         at += 1
     }
     if at == text.len() {
@@ -948,11 +948,11 @@ pub fn parse_f64(text: string) -> Option<f64> {
     }
     value := got.digits as f64
     step: i32 = 0
-    while step < got.scale {
+    for step < got.scale {
         value = value * 10.0
         step += 1
     }
-    while step > got.scale {
+    for step > got.scale {
         value = value / 10.0
         step -= 1
     }
@@ -979,7 +979,7 @@ pub fn parse_f32(text: string) -> Option<f32> {
 pub fn numbers(text: string) -> List<i64> {
     found: List<i64> = List<i64>.new()
     at: usize = 0
-    while at < text.len() {
+    for at < text.len() {
         lead := text[at]
         signed := lead == '-' || lead == '+'
         if (signed && at + 1 < text.len() && is_digit(text[at + 1])) || is_digit(lead) {
@@ -990,7 +990,7 @@ pub fn numbers(text: string) -> List<i64> {
             }
             flew := false
             value: i64 = 0
-            while low < text.len() && is_digit(text[low]) {
+            for low < text.len() && is_digit(text[low]) {
                 bit := (text[low] - '0') as i64
                 if value < -922337203685477580 || (value == -922337203685477580 && bit > 8) {
                     flew = true

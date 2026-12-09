@@ -11,7 +11,7 @@ fn main() {
     println($"empty={} len={}", book.is_empty(), book.len())
 
     at: usize = 0
-    while at < 40 {
+    for at < 40 {
         book.push("ab")
         at += 1
     }

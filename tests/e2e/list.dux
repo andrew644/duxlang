@@ -5,7 +5,7 @@ package main
 
 fn fill(xs: *List<i32>, n: i32) {
     at: i32 = 0
-    while at < n {
+    for at < n {
         xs.push(at)
         at += 1
     }
@@ -27,7 +27,7 @@ fn main() {
     fill(&many, 100)
     total: i64 = 0
     at: usize = 0
-    while at < many.len() {
+    for at < many.len() {
         if Some(v) := many.get(at) {
             total += v as i64
         }

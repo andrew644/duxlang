@@ -46,7 +46,7 @@ fn main() {
     }
 
     n := 0
-    while n < area(Size { w: 1, h: 3 }) {
+    for n < area(Size { w: 1, h: 3 }) {
         n += 1
     }
     println($"{n}")

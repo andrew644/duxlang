@@ -529,7 +529,7 @@ pub enum Expr {
         fields: Vec<(Ident, Expr)>,
         span: Span,
     },
-    /// The condition of `if P := e` / `while P := e`: a pattern matched against
+    /// The condition of `if P := e` / `for P := e`: a pattern matched against
     /// a value, binding on success.
     CondBinding {
         pattern: Pattern,
@@ -675,11 +675,6 @@ pub enum Stmt {
         else_branch: Option<Box<Stmt>>,
         span: Span,
     },
-    While {
-        cond: Expr,
-        body: Block,
-        span: Span,
-    },
     Loop {
         body: Block,
         span: Span,
@@ -699,11 +694,16 @@ pub enum Stmt {
     },
 }
 
-/// `for` has three shapes that share a body: the C-style three clause form
-/// (comma separated, `fizzbuzz.dux`), iteration over values or index+value, and
-/// a bare `for { }` which is an infinite loop.
+/// `for` has four shapes that share a body: a condition (`for full(bag) { }`,
+/// the loop `while` used to spell), the C-style three clause form (comma
+/// separated, `fizzbuzz.dux`), iteration over values or index+value, and a bare
+/// `for { }` which lowers to `Stmt::Loop`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForKind {
+    /// The loop a `bool` runs: the body runs for as long as the condition holds.
+    Condition {
+        cond: Expr,
+    },
     ThreeClause {
         init: Box<Stmt>,
         cond: Expr,
@@ -728,7 +728,6 @@ impl Stmt {
             | Stmt::Defer { span, .. }
             | Stmt::Block { span, .. }
             | Stmt::If { span, .. }
-            | Stmt::While { span, .. }
             | Stmt::Loop { span, .. }
             | Stmt::For { span, .. }
             | Stmt::Match { span, .. }

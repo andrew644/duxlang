@@ -7,7 +7,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 
 **Your edits are folded in everywhere** (round 2): no `let`, no `mut`, `x := e` /
 `x: T = e` / `x: T`, assignment is plain `=`, and pattern conditions
-(`if Some(x) := opt`, `while Some(node) := cursor`) replace `if let` / `while let`.
+(`if Some(x) := opt`, `for Some(node) := cursor`) replace `if let` / `while let`.
 
 | file | demonstrates |
 |---|---|
@@ -17,7 +17,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
 | `sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
 | `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms |
-| `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `while P := e`, `[]T` slices, `rawptr` |
+| `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
 | `memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
 | `control_flow.dux` | all loop forms, `loop`, ranges, `if`/`match` as expressions, `defer` order |
 | `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
@@ -33,7 +33,7 @@ Decided across two review rounds, written down so a disagreement is easy to poin
    `x: T` declares zero-initialised storage, and a bare `x = e` assigns to an existing
    binding. No `let`, no `mut` — bindings are mutable, and `p.field = v` through a pointer
    is ordinary assignment. Shadowing is legal in a nested block, illegal in the same one.
-2. Condition position takes a **pattern**: `if Some(x) := opt { }`, `while Some(node) := cursor { }`.
+2. Condition position takes a **pattern**: `if Some(x) := opt { }`, `for Some(node) := cursor { }`.
    The block runs when the pattern matches (and binds its payload); otherwise control passes
    to the `else` block or the next statement. This replaced `if let` / `while let`.
 3. Domain is games/engine work; no GC, no runtime, no borrow checker, no async in v1.

@@ -280,19 +280,19 @@ impl<'a> Resolver<'a> {
                     self.stmt(other);
                 }
             }
-            Stmt::While { cond, body, .. } => {
-                self.scopes.push(Vec::new());
-                let binders = self.condition_uses(cond);
-                self.bind_all(binders);
-                self.block(body);
-                self.scopes.pop();
-            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::Match { subject, arms, .. } => {
                 self.expr(subject);
                 self.arms(arms);
             }
             Stmt::For { kind, body, .. } => match kind {
+                ForKind::Condition { cond } => {
+                    self.scopes.push(Vec::new());
+                    let binders = self.condition_uses(cond);
+                    self.bind_all(binders);
+                    self.block(body);
+                    self.scopes.pop();
+                }
                 ForKind::ThreeClause { init, cond, step } => {
                     self.scopes.push(Vec::new());
                     self.stmt(init);

@@ -1,0 +1,49 @@
+//@stderr_empty
+// The condition loop is `for cond { }`. There is no `while`: `for` reads a
+// `bool`, a pattern that binds in the head, or nothing at all before its block.
+
+fn take(left: *i32) -> Option<i32> {
+    if *left <= 0 {
+        return None
+    }
+    *left -= 1
+    return Some(*left + 1)
+}
+
+fn main() {
+    ticks: i32 = 0
+    running := true
+    for running {
+        ticks += 1
+        if ticks == 3 {
+            running = false
+        }
+    }
+    println($"bool={ticks}")
+
+    at: i32 = 0
+    for at < 5 {
+        at += 1
+        if at == 2 {
+            continue
+        }
+        if at == 4 {
+            break
+        }
+        println($"step={at}")
+    }
+
+    left: i32 = 3
+    for Some(held) := take(&left) {
+        println($"took={held} left={left}")
+    }
+
+    rounds: i32 = 0
+    for {
+        rounds += 1
+        if rounds == 2 {
+            break
+        }
+    }
+    println($"rounds={rounds} left={left}")
+}

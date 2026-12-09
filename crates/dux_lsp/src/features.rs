@@ -233,7 +233,6 @@ fn block_of(stmt: &Stmt) -> Option<&Block> {
     match stmt {
         Stmt::Block { block, .. } => Some(block),
         Stmt::If { then_branch, .. } => Some(then_branch),
-        Stmt::While { body, .. } => Some(body),
         Stmt::Loop { body, .. } => Some(body),
         Stmt::For { body, .. } => Some(body),
         Stmt::Defer { stmt, .. } => block_of(stmt),

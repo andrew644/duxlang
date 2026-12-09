@@ -94,8 +94,11 @@ fn every_clean_e2e_fixture_survives_a_format_round_trip() {
     }
     assert_eq!(
         rejected,
-        vec!["unterminated_string.dux".to_string()],
-        "only the fixture that cannot lex may refuse to format"
+        vec![
+            "unterminated_string.dux".to_string(),
+            "while_is_not_a_loop.dux".to_string(),
+        ],
+        "only a fixture the language itself refuses may refuse to format"
     );
     assert!(formatted >= 4, "the runnable fixtures must format");
 }

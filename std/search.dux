@@ -14,7 +14,7 @@
 #[no_context]
 pub fn find<T>(xs: []T, value: T) -> Option<usize> {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] == value {
             return Some(at)
         }
@@ -28,7 +28,7 @@ pub fn find<T>(xs: []T, value: T) -> Option<usize> {
 #[no_context]
 pub fn find_last<T>(xs: []T, value: T) -> Option<usize> {
     at := xs.len()
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if xs[at] == value {
             return Some(at)
@@ -41,7 +41,7 @@ pub fn find_last<T>(xs: []T, value: T) -> Option<usize> {
 #[no_context]
 pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if test(xs[at]) {
             return Some(at)
         }
@@ -54,7 +54,7 @@ pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
 #[no_context]
 pub fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
     at := xs.len()
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if test(xs[at]) {
             return Some(at)
@@ -78,7 +78,7 @@ pub fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool {
 pub fn count<T>(xs: []T, value: T) -> usize {
     seen: usize = 0
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] == value {
             seen += 1
         }
@@ -92,7 +92,7 @@ pub fn count<T>(xs: []T, value: T) -> usize {
 pub fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize {
     seen: usize = 0
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if test(xs[at]) {
             seen += 1
         }
@@ -109,7 +109,7 @@ pub fn any<T>(xs: []T, test: fn(T) -> bool) -> bool {
 #[no_context]
 pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if !test(xs[at]) {
             return false
         }
@@ -132,7 +132,7 @@ pub fn min<T>(xs: []T) -> Option<T> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] < xs[best] {
             best = at
         }
@@ -149,7 +149,7 @@ pub fn max<T>(xs: []T) -> Option<T> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] > xs[best] {
             best = at
         }
@@ -166,7 +166,7 @@ pub fn min_at<T>(xs: []T) -> Option<usize> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] < xs[best] {
             best = at
         }
@@ -183,7 +183,7 @@ pub fn max_at<T>(xs: []T) -> Option<usize> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] > xs[best] {
             best = at
         }
@@ -201,7 +201,7 @@ pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if before(xs[at], xs[best]) {
             best = at
         }
@@ -218,7 +218,7 @@ pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
     }
     best: usize = 0
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if before(xs[best], xs[at]) {
             best = at
         }
@@ -245,7 +245,7 @@ pub fn binary_search<T>(xs: []T, value: T) -> Option<usize> {
 pub fn lower_bound<T>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
-    while low < high {
+    for low < high {
         mid := low + (high - low) / 2
         if xs[mid] < value {
             low = mid + 1
@@ -263,7 +263,7 @@ pub fn lower_bound<T>(xs: []T, value: T) -> usize {
 pub fn upper_bound<T>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
-    while low < high {
+    for low < high {
         mid := low + (high - low) / 2
         if xs[mid] < value || xs[mid] == value {
             low = mid + 1
@@ -281,7 +281,7 @@ pub fn upper_bound<T>(xs: []T, value: T) -> usize {
 pub fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize> {
     low: usize = 0
     high := xs.len()
-    while low < high {
+    for low < high {
         mid := low + (high - low) / 2
         if before(xs[mid], value) {
             low = mid + 1

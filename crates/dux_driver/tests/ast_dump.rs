@@ -60,7 +60,7 @@ fn interpolation_keeps_written_and_positional_holes_apart() {
 #[test]
 fn control_flow_renders_nested_shape() {
     let text = dump_source(
-        "package main\nfn main() {\n    for i := 0, i < 3, i += 1 {\n        if i == 1 { continue }\n        else if i == 2 { break }\n    }\n    while x < 4 { x -= 1 }\n    loop { defer println(\"b\") }\n}\n",
+        "package main\nfn main() {\n    for i := 0, i < 3, i += 1 {\n        if i == 1 { continue }\n        else if i == 2 { break }\n    }\n    for x < 4 { x -= 1 }\n    loop { defer println(\"b\") }\n}\n",
     );
     assert!(text.contains("for i := 0, (i < 3), i += 1 {"), "{text}");
     assert!(
@@ -69,6 +69,6 @@ fn control_flow_renders_nested_shape() {
         ),
         "{text}"
     );
-    assert!(text.contains("while (x < 4) {\n    x -= 1\n  }"), "{text}");
+    assert!(text.contains("for (x < 4) {\n    x -= 1\n  }"), "{text}");
     assert!(text.contains("defer println(\"b\")"), "{text}");
 }

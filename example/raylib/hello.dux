@@ -23,7 +23,7 @@ fn main() {
 
         // `WindowShouldClose` answers in C's bool, which is its own type (D18);
     // `as bool` says the one thing that is true about it.
-    while !(rl.WindowShouldClose() as bool) {
+    for !(rl.WindowShouldClose() as bool) {
         mouse := rl.GetMousePosition()
         rl.BeginDrawing()
         rl.ClearBackground(white)

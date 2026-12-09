@@ -52,7 +52,7 @@ impl HashMap<K, V> {
 
     fn clear(self: *HashMap<K, V>) {
         at: usize = 0
-        while at < self.used.len() {
+        for at < self.used.len() {
             self.used[at] = false
             at += 1
         }
@@ -82,7 +82,7 @@ impl HashMap<K, V> {
         out := make(K, self.count)
         at: usize = 0
         seen: usize = 0
-        while seen < self.used.len() {
+        for seen < self.used.len() {
             if self.used[seen] {
                 out[at] = self.keys[seen]
                 at += 1
@@ -97,7 +97,7 @@ impl HashMap<K, V> {
         out := make(V, self.count)
         at: usize = 0
         seen: usize = 0
-        while seen < self.used.len() {
+        for seen < self.used.len() {
             if self.used[seen] {
                 out[at] = self.values[seen]
                 at += 1
@@ -121,7 +121,7 @@ impl HashMap<K, V> {
         self.count -= 1
         span := self.used.len()
         walk := (at + 1) % span
-        while self.used[walk] {
+        for self.used[walk] {
             held := self.keys[walk]
             value := self.values[walk]
             self.used[walk] = false
@@ -138,7 +138,7 @@ impl HashMap<K, V> {
     fn probe(self, key: K) -> usize {
         span := self.used.len()
         at := hash(key) % span
-        while self.used[at] && self.keys[at] != key {
+        for self.used[at] && self.keys[at] != key {
             at = (at + 1) % span
         }
         return at
@@ -167,7 +167,7 @@ impl HashMap<K, V> {
         self.used = make(bool, span)
         self.count = 0
         at: usize = 0
-        while at < used.len() {
+        for at < used.len() {
             if used[at] {
                 self.place(keys[at], values[at])
             }
@@ -267,7 +267,7 @@ impl List<T> {
             self.grow_to(self.count + more.len())
         }
         at: usize = 0
-        while at < more.len() {
+        for at < more.len() {
             self.items[self.count + at] = more[at]
             at += 1
         }
@@ -283,7 +283,7 @@ impl List<T> {
         }
         taken := self.items[at]
         walk := at
-        while walk + 1 < self.count {
+        for walk + 1 < self.count {
             self.items[walk] = self.items[walk + 1]
             walk += 1
         }
@@ -294,7 +294,7 @@ impl List<T> {
     fn reverse(self: *List<T>) {
         low: usize = 0
         high := self.count
-        while low + 1 < high {
+        for low + 1 < high {
             high -= 1
             hold := self.items[low]
             self.items[low] = self.items[high]
@@ -314,12 +314,12 @@ impl List<T> {
         if room == 0 {
             room = 8
         }
-        while room < needed {
+        for room < needed {
             room *= 2
         }
         taller := make(T, room)
         at: usize = 0
-        while at < self.count {
+        for at < self.count {
             taller[at] = self.items[at]
             at += 1
         }

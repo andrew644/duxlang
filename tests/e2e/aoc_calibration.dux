@@ -38,7 +38,7 @@ fn main() {
         small := search.min(piped.slice()).unwrap_or(0)
         summed: i64 = 0
         at: usize = 0
-        while at < piped.len() {
+        for at < piped.len() {
             summed += piped.get(at).unwrap_or(0)
             at += 1
         }

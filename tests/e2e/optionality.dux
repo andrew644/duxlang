@@ -10,7 +10,7 @@ struct Node {
 fn total(head: Option<*Node>) -> i32 {
     sum := 0
     walk := head
-    while Some(node) := walk {
+    for Some(node) := walk {
         sum = sum + (*node).value
         walk = (*node).next
     }

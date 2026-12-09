@@ -22,7 +22,7 @@ fn main() {
     head := Node { value: 1, next: Some(&tail) }
     cursor: Option<*Node> = Some(&head)
     hops: i32 = 0
-    while Some(node) := cursor {            // pattern condition: bind while it matches
+    for Some(node) := cursor {            // pattern condition: bind while it matches
         hops += 1
         cursor = node.next                  // `node.value` auto-dereferences
     }

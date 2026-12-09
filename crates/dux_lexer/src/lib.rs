@@ -23,6 +23,9 @@ pub enum Keyword {
     Extern,
     If,
     Else,
+    /// `while` has no grammar of its own — a loop over a condition is
+    /// `for cond { }` — and the word stays reserved so a program that still
+    /// writes it is refused by name rather than read as an identifier.
     While,
     For,
     In,

@@ -108,7 +108,7 @@ fn a_milestone_gap_that_would_degrade_the_ast_refuses_formatting() {
     let file = dir.join("streams.dux");
     std::fs::write(
         &file,
-        "fn main() {\n    for stream() {\n        println(\"x\")\n    }\n}\n",
+        "fn main() {\n    for value: i32 in xs {\n        println(\"x\")\n    }\n}\n",
     )
     .unwrap();
 
@@ -118,7 +118,7 @@ fn a_milestone_gap_that_would_degrade_the_ast_refuses_formatting() {
     assert!(
         std::fs::read_to_string(&file)
             .unwrap()
-            .contains("for stream()"),
+            .contains("for value: i32 in xs"),
         "the formatter must never emit a file with the refused loop rewritten"
     );
 }

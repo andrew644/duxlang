@@ -20,14 +20,14 @@ fn main() {
 
     many := HashMap<i32, i32>.new()
     at: i32 = 0
-    while at < 100 {
+    for at < 100 {
         many.insert(at, 1000 + at)
         at += 1
     }
     println($"grown={}", many.len())
     bad: i32 = 0
     probe: i32 = 0
-    while probe < 100 {
+    for probe < 100 {
         if Some(v) := many.get(probe) {
             if v != 1000 + probe {
                 bad += 1

@@ -10,8 +10,8 @@ fn note(msg: string) {
 }
 
 fn early(k: i64) {
-    while k > 0 {
-        defer note("while arm")
+    for k > 0 {
+        defer note("for arm")
         {
             defer note("nested arm")
         }
@@ -20,7 +20,7 @@ fn early(k: i64) {
         }
         k = k - 1
     }
-    println("while done")
+    println("for done")
 }
 
 fn main() {

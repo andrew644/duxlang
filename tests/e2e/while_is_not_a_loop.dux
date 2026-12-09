@@ -1,0 +1,10 @@
+//@expect-error E0005
+package main
+
+fn main() {
+    n: i32 = 0
+    while n < 3 {
+        n += 1
+    }
+    println($"{n}")
+}

@@ -291,7 +291,7 @@ fn main() {
 fn take(n: i32) {}
 
 fn main() {
-    while Some(n) := next() {
+    for Some(n) := next() {
         take(n)
     }
 }

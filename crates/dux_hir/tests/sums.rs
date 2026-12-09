@@ -765,7 +765,7 @@ fn lookup() -> i32 {
     assert_eq!(
         codes(
             "fn main() {
-    while Some(n) := lookup() {
+    for Some(n) := lookup() {
         println($\"{}\", n)
     }
 }

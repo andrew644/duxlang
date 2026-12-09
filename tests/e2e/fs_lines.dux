@@ -17,7 +17,7 @@ fn main() {
         println($"slice={}", book.slice().len())
         println($"text_len={}", book.text().len())
         at: usize = 0
-        while at < book.len() {
+        for at < book.len() {
             println($"[{}]", book.get(at).unwrap_or("?"))
             at += 1
         }

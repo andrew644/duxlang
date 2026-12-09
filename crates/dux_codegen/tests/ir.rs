@@ -438,19 +438,19 @@ fn three_clause_for_lowers_to_cond_body_step_exit() {
 }
 
 #[test]
-fn while_and_loop_bind_break_and_continue() {
+fn a_condition_loop_and_a_bare_loop_bind_break_and_continue() {
     let ir = build(
-        "package main\nfn main() {\n    x := 0\n    while x < 4 {\n        x += 1\n        if x == 2 { continue }\n        if x >= 3 { break }\n    }\n}",
+        "package main\nfn main() {\n    x := 0\n    for x < 4 {\n        x += 1\n        if x == 2 { continue }\n        if x >= 3 { break }\n    }\n}",
     )
     .expect("builds")
     .ir_text();
-    assert!(ir.contains("br label %while.cond"), "{ir}");
+    assert!(ir.contains("br label %for.cond"), "{ir}");
     assert!(
-        ir.contains("br label %while.end"),
+        ir.contains("br label %for.end"),
         "break exits the loop:\n{ir}"
     );
     assert!(
-        ir.contains("br i1") && ir.contains("label %while.body, label %while.end"),
+        ir.contains("br i1") && ir.contains("label %for.body, label %for.end"),
         "continue goes back to the condition through the body block:\n{ir}"
     );
 }

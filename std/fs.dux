@@ -158,7 +158,7 @@ pub fn exe_dir() -> string {
     room[seen as usize] = 0
     path := room.data() as string
     at := path.len()
-    while at > 0 {
+    for at > 0 {
         if path[at - 1] == SLASH {
             return path[0..at - 1]
         }
@@ -251,7 +251,7 @@ pub fn read_stdin() -> Option<string> {
     book := strings.Buffer.new()
     step := make(u8, 8192)
     done := false
-    while !done {
+    for !done {
         seen := read_fd(STDIN, step.data(), 8192)
         if seen < 0 {
             del(step)
@@ -281,7 +281,7 @@ pub fn read_stdin_lines() -> Option<Lines> {
 // question takes. `None` says the name carries no separator at all.
 fn last_slash(path: string) -> Option<usize> {
     at := path.len()
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if path[at] == SLASH {
             return Some(at)
@@ -314,7 +314,7 @@ pub fn base(path: string) -> string {
 pub fn extension(path: string) -> string {
     name := base(path)
     at := name.len()
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if name[at] == '.' {
             return name[at + 1..name.len()]
@@ -328,7 +328,7 @@ pub fn extension(path: string) -> string {
 pub fn stem(path: string) -> string {
     name := base(path)
     at := name.len()
-    while at > 0 {
+    for at > 0 {
         at -= 1
         if name[at] == '.' {
             return name[0..at]

@@ -15,7 +15,7 @@ fn main() {
     println($"total={total}")
 
     x := 0
-    while x < 10 {
+    for x < 10 {
         x += 3
     }
     println($"x={x}")

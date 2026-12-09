@@ -8,9 +8,9 @@ loop arm
 loop arm
 nested continue
 nested arm
-while arm
+for arm
 nested arm
-while arm
+for arm
 in match
 match arm
 end

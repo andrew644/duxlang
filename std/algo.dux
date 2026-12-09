@@ -20,7 +20,7 @@
 #[no_context]
 pub fn for_each<T>(xs: []T, visit: fn(T)) {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         visit(xs[at])
         at += 1
     }
@@ -31,7 +31,7 @@ pub fn for_each<T>(xs: []T, visit: fn(T)) {
 pub fn sum<T>(xs: []T) -> T {
     total: T = 0
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         total += xs[at]
         at += 1
     }
@@ -43,7 +43,7 @@ pub fn sum<T>(xs: []T) -> T {
 pub fn product<T>(xs: []T) -> T {
     total: T = 1
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         total *= xs[at]
         at += 1
     }
@@ -54,7 +54,7 @@ pub fn product<T>(xs: []T) -> T {
 // in order.
 pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         into.push(turn(xs[at]))
         at += 1
     }
@@ -63,7 +63,7 @@ pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
 // Every element the test accepts, in order, onto the end of `into`.
 pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if keep(xs[at]) {
             into.push(xs[at])
         }
@@ -76,7 +76,7 @@ pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
 // walk.
 pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         if Some(v) := turn(xs[at]) {
             into.push(v)
         }
@@ -89,7 +89,7 @@ pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
 pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
     acc := start
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         acc = fold(acc, xs[at])
         at += 1
     }
@@ -101,7 +101,7 @@ pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
 pub fn reverse<T>(xs: []T) {
     low: usize = 0
     high := xs.len()
-    while low + 1 < high {
+    for low + 1 < high {
         high -= 1
         hold := xs[low]
         xs[low] = xs[high]
@@ -130,7 +130,7 @@ pub fn rotate_left<T>(xs: []T, by: usize) {
 #[no_context]
 pub fn fill<T>(xs: []T, value: T) {
     at: usize = 0
-    while at < xs.len() {
+    for at < xs.len() {
         xs[at] = value
         at += 1
     }
@@ -145,7 +145,7 @@ pub fn copy_into<T>(from: []T, into: []T) -> usize {
         room = from.len()
     }
     at: usize = 0
-    while at < room {
+    for at < room {
         into[at] = from[at]
         at += 1
     }
@@ -163,7 +163,7 @@ pub fn dedup<T>(xs: []T) -> usize {
     }
     write: usize = 1
     at: usize = 1
-    while at < xs.len() {
+    for at < xs.len() {
         if xs[at] != xs[write - 1] {
             xs[write] = xs[at]
             write += 1
@@ -180,7 +180,7 @@ pub fn rows<T>(grid: []T, width: usize, into: *List<[]T>) {
         return
     }
     start: usize = 0
-    while start < grid.len() {
+    for start < grid.len() {
         stop := start + width
         if stop > grid.len() {
             stop = grid.len()

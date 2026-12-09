@@ -1117,7 +1117,7 @@ impl<'a> Parser<'a> {
                 }
             }
             TokenKind::Keyword(Keyword::If) => self.if_statement(),
-            TokenKind::Keyword(Keyword::While) => self.while_statement(),
+            TokenKind::Keyword(Keyword::While) => self.refuse_while(),
             TokenKind::Keyword(Keyword::Loop) => {
                 self.bump();
                 let body = self.block();
@@ -1231,12 +1231,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn while_statement(&mut self) -> Stmt {
+    /// `while` is not in the language: the condition loop is `for cond { }`. The
+    /// word stays reserved so an old program is told what to write instead of
+    /// being read as an identifier it has never seen.
+    fn refuse_while(&mut self) -> Stmt {
         let token = self.bump_span();
-        let cond = self.condition();
-        let body = self.block();
-        let span = token.merge(body.span);
-        Stmt::While { cond, body, span }
+        self.diagnostics.push(
+            Diagnostic::error(
+                CODE_UNEXPECTED_TOKEN,
+                "there is no `while`: a loop over a condition is written `for cond { }`",
+            )
+            .with_span(token)
+            .with_note(
+                "`for` carries every loop: `for cond { }`, `for init, cond, step { }`, `for v in xs { }`, `for { }`",
+            ),
+        );
+        self.skip_to_statement_end();
+        Stmt::Error { span: token }
     }
 
     fn for_statement(&mut self) -> Stmt {
@@ -1247,16 +1258,43 @@ impl<'a> Parser<'a> {
             return Stmt::Loop { body, span };
         }
         let save = self.cursor;
+        let saved_diagnostics = self.diagnostics.len();
         if let Some(kind) = self.for_clauses() {
             let body = self.block();
             let span = token.merge(body.span);
             return Stmt::For { kind, body, span };
         }
         self.cursor = save;
+        self.diagnostics.truncate(saved_diagnostics);
+        if let Some(cond) = self.for_condition() {
+            let body = self.block();
+            let span = token.merge(body.span);
+            return Stmt::For {
+                kind: ForKind::Condition { cond },
+                body,
+                span,
+            };
+        }
+        self.cursor = save;
         let offending = self.peek().clone();
         self.unsupported(&offending, "this `for` form".to_string());
         self.skip_to_statement_end();
         Stmt::Error { span: token }
+    }
+
+    /// The head of `for cond { }`, pattern conditions included. `None` when the
+    /// head does not run straight into the body, which is the shape the clause
+    /// forms take.
+    fn for_condition(&mut self) -> Option<Expr> {
+        let save = self.cursor;
+        let mark = self.diagnostics.len();
+        let cond = self.condition();
+        if self.at_punct(Punct::LBrace) {
+            return Some(cond);
+        }
+        self.cursor = save;
+        self.diagnostics.truncate(mark);
+        None
     }
 
     /// `for v in xs`, `for i, v in xs`, `for x := 0, x < n, x += 1`, or a range
@@ -3395,13 +3433,17 @@ struct Block {
         for source in [
             "fn f(o: Option<i32>) {\n    if Some(x) := o {\n        print(x)\n    }\n}",
             "fn f(s: Shape) {\n    if Shape::Rect { w, h } := s {\n        print(w)\n    }\n}",
-            "fn f(o: Option<*Node>) {\n    while Some(node) := cursor {\n        print(node)\n    }\n}",
+            "fn f(o: Option<*Node>) {\n    for Some(node) := cursor {\n        print(node)\n    }\n}",
         ] {
             let (program, diagnostics) = parse_text(source);
             assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
             let function = program.find_function("f").unwrap();
             let cond = match &function.body.stmts[0] {
-                Stmt::If { cond, .. } | Stmt::While { cond, .. } => cond,
+                Stmt::If { cond, .. }
+                | Stmt::For {
+                    kind: ForKind::Condition { cond },
+                    ..
+                } => cond,
                 other => panic!("expected a conditional, found {other:?}"),
             };
             let Expr::CondBinding { pattern, .. } = cond else {
@@ -3895,7 +3937,7 @@ struct Block {
     #[test]
     fn control_flow_parses_including_a_match_in_value_position() {
         let (program, diagnostics) = parse_text(
-            "fn f() { if x { y() } else if z { w() } else { v() }; while a { b() }; for i := 0, i < 3, i += 1 { c() }; for v in xs { d() }; for i, v in xs { e() }; for { f() }; break; continue; g := match x { _ => 1 } }",
+            "fn f() { if x { y() } else if z { w() } else { v() }; for a { b() }; for i := 0, i < 3, i += 1 { c() }; for v in xs { d() }; for i, v in xs { e() }; for { f() }; break; continue; g := match x { _ => 1 } }",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let statements = &program.find_function("f").unwrap().body.stmts;
@@ -3906,7 +3948,13 @@ struct Block {
                 ..
             }
         ));
-        assert!(matches!(&statements[1], Stmt::While { .. }));
+        assert!(matches!(
+            &statements[1],
+            Stmt::For {
+                kind: ForKind::Condition { .. },
+                ..
+            }
+        ));
         let Stmt::For {
             kind: ForKind::ThreeClause { .. },
             ..
@@ -3940,7 +3988,7 @@ struct Block {
     #[test]
     fn a_pattern_condition_binds_in_the_head() {
         let (program, diagnostics) =
-            parse_text("fn f() { if Ok(n) := parse(x) { use_it(n) }\n    while Some(node) := cursor { step() } }");
+            parse_text("fn f() { if Ok(n) := parse(x) { use_it(n) }\n    for Some(node) := cursor { step() } }");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let statements = &program.find_function("f").unwrap().body.stmts;
         assert!(matches!(
@@ -3952,11 +4000,46 @@ struct Block {
         ));
         assert!(matches!(
             &statements[1],
-            Stmt::While {
-                cond: Expr::CondBinding { .. },
+            Stmt::For {
+                kind: ForKind::Condition {
+                    cond: Expr::CondBinding { .. },
+                },
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_for_over_a_bool_is_the_condition_loop() {
+        let (program, diagnostics) = parse_text(
+            "fn f() { for bag.has(\"hp\") { take() }\n    for !empty { fill() }\n    for ready { go() } }",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let statements = &program.find_function("f").unwrap().body.stmts;
+        for statement in statements {
+            assert!(
+                matches!(
+                    statement,
+                    Stmt::For {
+                        kind: ForKind::Condition { .. },
+                        ..
+                    }
+                ),
+                "expected a condition loop, found {statement:?}");
+        }
+    }
+
+    #[test]
+    fn while_is_refused_and_named() {
+        let (_, diagnostics) = parse_text("fn f() { while a { b() } }");
+        let reports: Vec<String> = diagnostics
+            .iter()
+            .map(|report| report.message.clone())
+            .collect();
+        assert_eq!(
+            reports,
+            vec!["there is no `while`: a loop over a condition is written `for cond { }`"]
+        );
     }
 
     #[test]

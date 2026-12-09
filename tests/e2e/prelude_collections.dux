@@ -33,7 +33,7 @@ fn main() {
     }
     names := words.keys()
     at: usize = 0
-    while at < names.len() {
+    for at < names.len() {
         value := words.get_or(names[at], 0)
         println($"{}={}", names[at], value)
         at += 1
@@ -50,18 +50,18 @@ fn main() {
 
     table := HashMap<i64, i64>.new()
     fill: i64 = 0
-    while fill < 24 {
+    for fill < 24 {
         table.insert(fill, fill * 2)
         fill += 1
     }
     cut: i64 = 0
-    while cut < 24 {
+    for cut < 24 {
         table.remove(cut)
         cut += 2
     }
     lost: i64 = 0
     walk: i64 = 1
-    while walk < 24 {
+    for walk < 24 {
         if !table.has(walk) {
             lost += 1
         }

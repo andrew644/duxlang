@@ -64,7 +64,7 @@ impl Cell<T> {
     fn hops(self: Cell<T>) -> i32 {
         count: i32 = 1
         cursor: Option<*Cell<T>> = self.next
-        while Some(cell) := cursor {
+        for Some(cell) := cursor {
             count += 1
             cursor = cell.next
         }
@@ -108,7 +108,7 @@ fn main() {
     println($"only={}", p.only())
     cursor: Option<*Cell<string>> = Some(&top)
     hops: i32 = 0
-    while Some(cell) := cursor {
+    for Some(cell) := cursor {
         hops += 1
         cursor = cell.next
     }
