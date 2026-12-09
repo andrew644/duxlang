@@ -3734,6 +3734,21 @@ impl<'a> Checker<'a> {
     // ----------------------------------------------------------- statements
 
     fn function(&mut self, function: &dux_ast::FnDecl, receiver: Option<&str>, owner: &Ty) {
+        if function.body.stmts.is_empty() {
+            // An empty body is not a body that does nothing; it is nothing to
+            // compile, and every call to it would be left without a symbol.
+            self.report(
+                function.name.span,
+                Diagnostic::error(
+                    code::EMPTY_BODY,
+                    format!("the body of `{}` is blank", function.name.name),
+                )
+                .with_note(
+                    "a body says what to do, and doing nothing says `return`; a function that \
+                     lives outside Dux is declared in an `extern \"C\" { }` block",
+                ),
+            );
+        }
         self.result = match &function.return_ty {
             Some(ty) => self.resolve_type(ty),
             None => Ty::Unit,

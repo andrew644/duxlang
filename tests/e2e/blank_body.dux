@@ -1,0 +1,13 @@
+//@expect-error E0206
+// A body is what a function means. Nothing in it is nothing to compile, and
+// every call would be left without a symbol; `duxc check` says so here rather
+// than leaving the link to notice.
+package main
+
+fn quiet() {
+}
+
+fn main() {
+    quiet()
+    println("never built")
+}

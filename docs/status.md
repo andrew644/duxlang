@@ -405,6 +405,29 @@ and `for { }` stands before nothing and runs until its body says stop.
   condition counting down through `Option<i32>`, and `for { }` leaving by
   `break` — in the debug build and the release one.
 
+## What changed this session — a definition carries its body (D38)
+
+A `fn` with nothing between its braces used to compile to nothing at
+all: the emitter took an empty body for a declaration and passed the name
+by, so `duxc check` said *no errors* and the link reported `undefined
+reference to 'nothing'`. Three doors led there, and each is shut:
+
+- **The checker refuses a blank body (`E0206`).** *the body of `quiet` is
+  blank*, and the note names both ways out: a function that does nothing
+  says `return`, and one that lives outside Dux is declared in an
+  `extern "C" { }` block.
+- **A `;` where a body belongs is refused.** `fn elsewhere();` is a
+  declaration, and only an `extern` block spells one.
+- **An `extern` block refuses a body written inside it**, which was a
+  definition nobody compiled and the same undefined symbol waiting to
+  happen.
+
+The emitter no longer decides that an empty body means "declared
+elsewhere": a function that reaches it is defined, however little it does,
+and only `extern` declarations stay out of the object file.
+`return_says_nothing.dux` pins a do-nothing function compiling, linking and
+running; `blank_body.dux` and `bodiless_function.dux` pin the two refusals.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

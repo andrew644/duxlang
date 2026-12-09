@@ -120,7 +120,7 @@ fn signed_never_widens_into_unsigned_for_free() {
 fn an_argument_that_does_not_fit_its_parameter_is_reported() {
     assert_eq!(
         codes(
-            "fn takes(s: string) {}
+            "fn takes(s: string) { return }
 
 fn main() {
     takes(42)
@@ -237,6 +237,7 @@ fn a_condition_that_is_not_bool_is_e0202() {
     assert_eq!(
         codes(
             "fn flag() {
+    return
 }
 
 fn main() {
@@ -1414,7 +1415,7 @@ fn main() { text := \"dux\"; strlen(text) }";
     );
 
     let to_dux = "package main
-fn takes(p: *c_char) { }
+fn takes(p: *c_char) { return }
 fn main() { text := \"dux\"; takes(text) }";
     assert!(
         codes(to_dux).contains(&dux_diag::code::TYPE_MISMATCH),
@@ -1870,3 +1871,38 @@ fn main() {
         "`|=` needs whole numbers, not a `string`"
     );
 }
+
+#[test]
+fn a_blank_body_is_e0206() {
+    assert_eq!(
+        codes("fn quiet() { }\nfn main() { quiet() }"),
+        vec![dux_diag::code::EMPTY_BODY]
+    );
+    assert_eq!(
+        codes("fn value() -> i32 { }\nfn main() { println($\"{}\", value()) }"),
+        vec![dux_diag::code::EMPTY_BODY],
+        "a body with nothing in it returns nothing either"
+    );
+    assert_eq!(
+        codes("struct S { x: i32 }\nimpl S {\n    fn quiet(self) { }\n}\nfn main() { return }"),
+        vec![dux_diag::code::EMPTY_BODY],
+        "a method is a definition like any other"
+    );
+    assert_eq!(
+        codes("impl Pair<A, B> {\n    fn quiet(self) { }\n}\nfn main() { return }"),
+        vec![dux_diag::code::EMPTY_BODY]
+    );
+    assert_eq!(
+        codes("fn quiet() { return }\nfn main() { quiet() }"),
+        Vec::<&'static str>::new(),
+        "a function that does nothing says so"
+    );
+    assert_eq!(
+        codes(
+            "extern \"C\" {\n    fn puts(s: *char) -> i32\n}\n\nfn main() { println(\"hi\") }"
+        ),
+        Vec::<&'static str>::new(),
+        "an `extern` block declares, so its functions carry no body"
+    );
+}
+

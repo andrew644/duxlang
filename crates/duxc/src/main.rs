@@ -472,7 +472,6 @@ fn exit_of(code: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{exit_of, fmt, test_files};
-    use std::io::Write;
     use std::path::Path;
 
     fn shape(name: &str, source: &str) -> (String, String, std::process::ExitCode) {
@@ -482,7 +481,7 @@ mod tests {
         let file = root.join("t.dux");
         std::fs::write(&file, source).unwrap();
         let mut err = Vec::new();
-        let code = fmt(&[file.clone()], false, &mut err);
+        let code = fmt(std::slice::from_ref(&file), false, &mut err);
         let text = std::fs::read_to_string(&file).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         (text, String::from_utf8_lossy(&err).into_owned(), code)

@@ -16,7 +16,7 @@ const PAIR: &str = "struct Pair<A, B> {
 fn completed(source: &str) -> String {
     match source.contains("fn main") {
         true => source.to_string(),
-        false => format!("{source}\nfn main() {{}}\n"),
+        false => format!("{source}\nfn main() {{ return }}\n"),
     }
 }
 
@@ -201,7 +201,7 @@ fn a_generic_call_still_counts_its_arguments() {
 #[test]
 fn two_instantiations_of_the_same_record_are_two_types() {
     let program = format!(
-        "{PAIR}fn takes(p: Pair<i32, string>) {{ }}\nfn main() {{ q := Pair<string, i32> {{ first: \"a\", second: 1 }}; takes(q) }}"
+        "{PAIR}fn takes(p: Pair<i32, string>) {{ return }}\nfn main() {{ q := Pair<string, i32> {{ first: \"a\", second: 1 }}; takes(q) }}"
     );
     let said = said(&program);
     assert_eq!(said.len(), 1, "{said:?}");

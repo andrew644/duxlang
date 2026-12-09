@@ -18,7 +18,7 @@ enum Code {
 fn completed(source: &str) -> String {
     match source.contains("fn main") {
         true => source.to_string(),
-        false => format!("{source}\nfn main() {{}}\n"),
+        false => format!("{source}\nfn main() {{ return }}\n"),
     }
 }
 

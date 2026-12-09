@@ -95,6 +95,7 @@ fn every_clean_e2e_fixture_survives_a_format_round_trip() {
     assert_eq!(
         rejected,
         vec![
+            "bodiless_function.dux".to_string(),
             "unterminated_string.dux".to_string(),
             "while_is_not_a_loop.dux".to_string(),
         ],

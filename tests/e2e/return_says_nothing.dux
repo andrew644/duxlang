@@ -1,0 +1,14 @@
+// A function that does nothing is still a definition: it says `return`, it is
+// compiled, and a call to it finds it.
+package main
+
+fn hush(n: i32) {
+    return
+}
+
+fn main() {
+    hush(1)
+    print("quiet")
+    hush(2)
+    println("!")
+}

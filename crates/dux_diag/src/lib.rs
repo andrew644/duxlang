@@ -22,6 +22,7 @@ pub mod code {
     pub const ASSIGN_TO_CONST: &str = "E0203";
     pub const LITERAL_OUT_OF_RANGE: &str = "E0204";
     pub const LAYOUT: &str = "E0205";
+    pub const EMPTY_BODY: &str = "E0206";
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";

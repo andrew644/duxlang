@@ -2135,3 +2135,19 @@ fn a_written_step_is_the_path_a_question_mark_walks() {
         "the `from` answers under its pair, and `?` calls it:\n{ir}"
     );
 }
+
+#[test]
+fn a_body_of_its_own_is_emitted_even_when_it_does_nothing() {
+    let ir = build("package main\nfn quiet() { }\nfn main() { quiet() }")
+        .expect("builds")
+        .ir_text();
+    assert!(
+        ir.contains("define void @quiet()"),
+        "a definition always reaches the object file; only an `extern` \
+         declaration stays out of it:\n{ir}"
+    );
+    assert!(
+        !ir.contains("declare void @quiet()"),
+        "a body is not a promise to the linker:\n{ir}"
+    );
+}

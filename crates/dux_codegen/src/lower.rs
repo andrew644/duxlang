@@ -2963,7 +2963,7 @@ impl Emitter {
             .unwrap_or_else(|| saved_home.clone());
         let key = unit.key.as_str();
         let function = unit.decl;
-        if self.skipped.contains(key) || function.body.stmts.is_empty() {
+        if self.skipped.contains(key) {
             self.home = saved_home;
             return;
         }

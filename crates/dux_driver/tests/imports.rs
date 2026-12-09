@@ -78,9 +78,9 @@ fn a_module_two_files_import_is_read_once() {
             "main.dux",
             "package main\nimport \"std/a\"\nimport \"std/b\"\nfn main() { println(\"hi\") }\n",
         ),
-        ("std/a.dux", "import \"std/shared\"\nfn one() { }\n"),
-        ("std/b.dux", "import \"std/shared\"\nfn two() { }\n"),
-        ("std/shared.dux", "fn common() { }\n"),
+        ("std/a.dux", "import \"std/shared\"\nfn one() { return }\n"),
+        ("std/b.dux", "import \"std/shared\"\nfn two() { return }\n"),
+        ("std/shared.dux", "fn common() { return }\n"),
     ]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
     assert_eq!(errors(&analyzed.diagnostics), Vec::<String>::new());

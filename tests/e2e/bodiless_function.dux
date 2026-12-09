@@ -1,0 +1,12 @@
+//@expect-error E0005
+
+// A `fn` without a body is a declaration, and Dux writes those in an `extern`
+// block; written out in the open it is a name with no meaning behind it.
+
+package main
+
+fn elsewhere();
+
+fn main() {
+    elsewhere()
+}

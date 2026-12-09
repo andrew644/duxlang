@@ -334,14 +334,46 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = if self.at_punct(Punct::Semicolon) {
-            let end = self.peek().span;
-            self.bump();
-            Block {
-                stmts: Vec::new(),
-                span: end,
+        let body = if !body_required {
+            // An `extern` block says where a function lives, not what it does.
+            // A body written there is a definition nobody compiles, and a call
+            // to it would be chasing a symbol the block just disclaimed.
+            if self.at_punct(Punct::LBrace) {
+                let token = self.peek().clone();
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        CODE_UNEXPECTED_TOKEN,
+                        format!("`{}` is declared here, so it carries no body", name.name),
+                    )
+                    .with_span(token.span)
+                    .with_note(
+                        "the body of a function in an `extern` block belongs to the library it \
+                         comes from",
+                    ),
+                );
+                Block {
+                    stmts: Vec::new(),
+                    span: self.block().span,
+                }
+            } else {
+                if self.at_punct(Punct::Semicolon) {
+                    self.bump();
+                }
+                Block {
+                    stmts: Vec::new(),
+                    span: self.last_span,
+                }
             }
-        } else if !body_required && !self.at_punct(Punct::LBrace) {
+        } else if !self.at_punct(Punct::LBrace) {
+            // Only an `extern` block spells a function whose body lives
+            // elsewhere. Anywhere else the body is what the name means, and a
+            // parser that let one go missing would hand the linker a call with
+            // nothing to find.
+            let token = self.peek().clone();
+            self.error(&token, format!("expected a body for `{}`", name.name));
+            if self.at_punct(Punct::Semicolon) {
+                self.bump();
+            }
             Block {
                 stmts: Vec::new(),
                 span: self.last_span,
@@ -4183,6 +4215,46 @@ struct Block {
                 .iter()
                 .any(|d| d.code == CODE_UNEXPECTED_EOF || d.code == CODE_UNEXPECTED_TOKEN),
             "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn a_function_written_in_dux_carries_a_body() {
+        let cases = [
+            "fn f();",
+            "fn f() -> i32;",
+            "fn f()",
+            "impl S {\n    fn f(self);\n}",
+        ];
+        for source in cases {
+            let (_, diagnostics) = parse_text(source);
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.starts_with("expected a body for `f`")),
+                "{source} is a name without a meaning: {diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_extern_block_declares_and_never_defines() {
+        let (program, diagnostics) = parse_text(
+            "extern \"C\" {\n    fn puts(s: *u8) -> i32;\n    fn plain() -> i32\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let dux_ast::Decl::Extern(block) = &program.decls[0] else {
+            panic!("an extern block");
+        };
+        assert_eq!(block.functions.len(), 2);
+        assert!(block.functions.iter().all(|f| f.body.stmts.is_empty()));
+
+        let (_, diagnostics) = parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.starts_with("`helper` is declared here")),
+            "a body inside an `extern` block is a definition nobody compiles: {diagnostics:?}"
         );
     }
 }

@@ -330,6 +330,12 @@ enum Result<T, E> { Ok(T), Err(E) }
 ### 4.7 Functions, methods, contexts
 
 - `fn name(a: T, b: U) -> R`; no overloading, no default arguments; `_` parameter means unused.
+- **A definition carries its body.** A `fn` written in Dux — at the top level or in an `impl` —
+  has a block with at least one statement. A body with nothing in it compiles to nothing and
+  leaves every call to it without a symbol, so the checker refuses it (`E0206`) and a function
+  that does nothing says `return`. A function that lives outside Dux is *declared* without a
+  body, and only inside an `extern "C" { }` block — a body written in one is refused too, since
+  the block has just disclaimed it.
 - Methods in `impl` blocks. Receivers: `self` (by value copy) and `self: *T` (pointer). A call
   on an addressable mutable binding auto-takes the address; calling a pointer receiver on a
   temporary is an error. `[OPEN-6]` receiver spelling (`self: *T` vs Rust's `&mut self` vs
@@ -621,6 +627,8 @@ tests/e2e/
 | `E0202` | `bool` required — condition, `!`, `&&`, `||` — but the value is not | checker |
 | `E0203` | assignment to a `const` | checker |
 | `E0204` | literal or constant does not fit its target integer type | checker |
+| `E0205` | `#[align]` did not name one power-of-two byte count | codegen |
+| `E0206` | the body of a function is blank; a function that lives elsewhere is declared in an `extern` block | checker |
 | `E0900` | link failure | driver |
 | `E0901` | source/output I/O failure | driver |
 | `E0902` | LLVM failure | codegen |
@@ -753,6 +761,7 @@ registry, hot reload.
 | D35 | **The standard library's rules are stated once.** A result is either a **view** — borrowed, allocated by nothing, never `del`'d — or **owned**, and the function's comment says which in its first word. Every collection belongs to the caller; a function that would only append takes `into: *List<T>` and returns nothing. A function that allocates nothing is `#[no_context]`, which is what gives it an address, and the address is what a comparator or predicate is passed as — so an algorithm comes in whichever of two shapes fits: **operator-driven** (`min<T>`, `sort_ascending<T>`), reading `<` and `==` straight, or **callback-driven** (`find_if<T>`, `sort<T>`), taking a named `#[no_context]` function, which is the shape text and records use. Failure is a value — `Option` where the answer may be missing, `bool` for a question, `panic` only through `unwrap`/`expect`/`assert`. Byte classes are ASCII and total; rune walks decode in place and allocate nothing. Sorts are stable; searches state their precondition in one line | decided |
 | D36 | **`duxc run` gives the program its stdin, and the harness names the surroundings.** The child inherits the parent's stdin, so `duxc run solution.dux --release < input.txt` works — which is how a program that reads its input from a pipe is compiled, run and tested by the compiler driver at all. The e2e fixtures gained `//@stdin <file>` and `//@cwd <dir>` (both resolved under `tests/e2e/`), and the release road honours them the way it honours `//@args`, so "the file, as lines" and "all of stdin" are pinned behaviour, not aspirational ones | decided |
 | D37 | **`for` is the only loop keyword that tests anything.** A loop over a condition is `for cond { }` — the head is a `bool`, or a pattern that binds (`for Some(node) := cursor { }`) — and `while` is gone. One keyword now owns the whole family, read the same way each time: what is written before the `{` is what the loop runs on, whether that is a condition (`for full(bag)`), a counter (`for i := 0, i < 3, i += 1`), or what the collection gives up (`for v in xs`); `for { }` tests nothing and runs until its body says stop. `while` stays **reserved** so an old program is refused by name — *there is no `while`: a loop over a condition is written `for cond { }`* — rather than read as an identifier it has never seen | decided (owner) |
+| D38 | **A definition carries its body.** A `fn` written in Dux — at the top level or in an `impl` — has a block with at least one statement. A body with nothing in it compiled to nothing, so a call to it was a promise the object file never kept and the link was where a program found out; the checker says it instead — *the body of `quiet` is blank* (`E0206`) — and a function that does nothing says `return`. A function that lives outside Dux is **declared** without a body, and only inside an `extern "C" { }` block: `fn quiet();` is refused outside one, and a body written inside one is refused too, because the block has just said the body is somebody else's | decided (owner) |
 
 ---
 
