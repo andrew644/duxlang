@@ -1,0 +1,446 @@
+# Traits for Dux — a proposal (D39 candidate)
+
+Status: **proposal, not a decision.** Nothing here is implemented. The document
+reopens §1.1 ("No traits / typeclasses / interfaces") and D22 ("Generics are
+monomorphisation-only, no constraints"), and the owner decides. Every
+"today" claim below was probed against `duxc` at HEAD on 2026-12-09; the exact
+transcripts are Appendix A.
+
+References: DESIGN §1.1 (the non-goal), §4.6 (generics), §11 risk 4
+("Generics without traits ⇒ opaque errors at instantiation sites"), D10 (the
+hidden context), D22, D30 (operators are compiler-owned), D35 (the library's
+rules are stated once), `docs/stdlib.md` R4 and §16 (iterator machinery
+"needs something the language does not have").
+
+---
+
+## 1. What is being proposed
+
+Rust-shaped **traits**: a named set of methods a type can implement, plus
+bounds on generic parameters — spelled
+
+```
+trait Show {
+    fn show(self) -> string
+}
+
+impl Show for Point {
+    fn show(self) -> string { return $"Point({self.x}, {self.y})" }
+}
+
+fn report<T: Show>(x: T) { println(x.show()) }
+```
+
+but carried by the dispatch model the language already has — monomorphisation,
+with the implementation for each `(trait, type)` pair resolved *at
+instantiation* and emitted as a direct call — rather than Rust's vtables. No
+lifetimes, no associated types, no `dyn` at first, no operator overloading.
+Dynamic dispatch, iterator machinery and deriving are separate, later
+milestones inside this same document (§6, §9).
+
+This is a *proposal to consider*, not an argument to do it: §8 states the
+recommendation plainly, and §7 states the honest cost.
+
+## 2. The gap today (measured)
+
+Every row is a program one can type today; the message is what `duxc` says.
+
+| what you try | what happens today |
+|---|---|
+| `p == q` on structs, `[1,2,3] == [1,2,3]` on fixed arrays | `duxc check` is silent; `duxc build` refuses with `E0007` "this operator on `Point` values is not supported by this compiler build yet — this is a milestone limitation, not a language decision" |
+| `(1,2) == (1,2)`, `Some(1) == Some(1)`, `Shape::Circle(1.0) == …` | `E0201` "there is no `==` on `(i32, i32)` values" — a *verdict*, not a milestone: the checker's operator lattice simply has no entry there |
+| `hash(key)` on a struct — which is what `HashMap<Point, i32>.new()` reaches | the errors are reported **inside `std/prelude.dux`**: `Option::Some` cannot match a value of type `prelude.Option<<opaque>>`, plus an `E0133` exhaustiveness refusal, none of them pointing at the user's line |
+| `$"{(1,2)}"`, `$"{Some(3)}"` | `E0007` "formatting a value in a `$\"..\"` hole is not supported by this compiler build yet" — while `$"{p}"` on a struct *works* and prints `{ x: 1, y: 2 }`: interpolation is partial, structs only |
+| `smallest<Point>(p, q)` where the body says `a < b` | `duxc check` says "no errors"; `duxc build` refuses *inside the generic body* with `E0007`. The definition is never checked; the call site inherits someone else's error |
+| `sort(rows.slice(), &by_x)` | the comparator must be `#[no_context]` (R3), may capture nothing, and must reach the call as `&f`; and `std/sort.dux` carries **two full merge implementations** because, in its own header's words, "the address of an instantiated generic cannot be taken, so `sort_ascending` carries its own merge loops reading `<` directly instead of delegating with a generic `less`" |
+| `for v in xs` | ranges, arrays, slices and strings only — hard-wired in codegen. `List`/`HashMap` iterate through `.slice()`/`.keys()`; a user type cannot be iterable at all |
+| `impl i32 { fn twice(self) -> i32 { return self * 2 } }` | parses, then `E0201` "there is no `*` between `i32` and `i32`": the receiver of an `impl` on a built-in is modelled as a phantom record, so `self` has no usable type. Methods on primitives are unreachable |
+
+The last row aside, none of these are surprises the language decided to keep:
+DESIGN §11 risk 4 *names* the instantiation-error problem, and
+`docs/stdlib.md` §16 defers iterators precisely because the language lacks
+"something it does not have". Traits are the standard answer to both.
+
+## 3. The compiler already has five ad-hoc type classes
+
+Read the refusals above not as "no traits" but as *five closed type classes
+implemented inside the compiler*:
+
+1. **`==`** — the operator lattice in `dux_hir/src/ty.rs` admits scalars,
+   `bool`, pointers, strings; composites are either `E0201` (never) or `E0007`
+   (not yet).
+2. **Ordering** — `<` on the same lattice; `strings.less`/`greater` live
+   *outside* it because the lattice cannot be extended, which is why `R4`
+   splits every std algorithm into "operator-driven or callback-driven".
+3. **`hash`** — a builtin keyed on kind codes, and the reason
+   `HashMap<K, V>` is closed to user keys.
+4. **Interpolation** — codegen walks layouts for structs and refuses
+   everything else; the walk is exactly where a `Show` implementation would
+   live.
+5. **`From`** — the one trait-*shaped* feature in the language: `impl
+   From<A, B>` is special-cased in the AST (`ImplDecl::owner_of`,
+   `is_conversion`, `dux_ast/src/lib.rs:895`), in the checker's coercion
+   table, and in codegen's conversion lowering, and it is what makes `?`
+   work.
+
+On top of these, the built-in types carry hardcoded pseudo-methods — `.len()`,
+`.data()`, `.offset()`, `.bytes()`, `.runes()` are `if name.name == …` chains
+in the checker (`ty.rs:3491`–`3524`) — and the per-type layout descriptors
+codegen already emits for `hash` and interpolation are, in everything but
+name, compiler-generated dictionaries.
+
+A trait system is the generalisation of what is already there: five special
+cases replaced by one mechanism, `impl From` losing its special-casing, and
+the closed sets becoming `std/` code that users can implement for their own
+types.
+
+## 4. What "Rust-style traits" would mean, feature by feature
+
+| Rust machinery | in this proposal? | why |
+|---|---|---|
+| `trait` declarations, required + default method bodies | **in** | the core |
+| `impl Trait for Type`, multiple impls per type | **in** | the core |
+| Bounds `T: Show`, `T: Show + Eq`; bounds on impls `impl<T: Show> Show for Pair<T>` | **in** | the point of the exercise |
+| `impl Show` in argument position (sugar for an anonymous type param) | **in** | cheap; `-> impl Show` (existential) is **out** |
+| Qualified call `Show::show(p)` as the disambiguator | **in** | needed the moment two traits share a method name |
+| `Self` as the implementing type inside trait/impl bodies | **in** | free-form impl headers need it |
+| Coherence (one impl per pair) + a light orphan rule | **in** | §6.4; the whole program is visible, so the check is easy |
+| `#[derive(Show, Eq, Hash, Ord)]` reusing codegen's layout walks | in, late (T5) | closes the ergonomics gap for keys |
+| `dyn Trait`, vtables, fat pointers, object safety | **out** (phase 4) | collides with value semantics and "no unsized types"; §6.6 |
+| Associated types, GATs | **out** | `Iterator` takes a trait type parameter instead (`trait Iterator<Item>`) — precedent: `impl From<A, B>` already has multi-parameter impls |
+| Operator traits (`Add`, `PartialEq` overloading) | **out** | D30 decided the operator lattice; operators stay compiler-owned (§6.7) |
+| Blanket impls over unconstrained params, specialization | **out** | coherence and selection cost; bounded impls (§6.4) are enough for `std` v1 |
+| Auto traits, marker traits, lifetimes in bounds | **out** | no Drop, no borrow checker, nothing to auto |
+
+## 5. Options
+
+**Option 0 — status quo.** D22 and R4 stand. The E0007 list stays, `std`
+keeps two shapes of polymorphism, `From` stays special-cased, user types
+never sort, print, or hash through `std`. A real position, not a default.
+
+**Option 1 — finish the built-ins, no traits.** Make `==`, `hash` and
+interpolation total over aggregates (the layout walks are already 80% of the
+way), and add fixed-shape attributes — `#[derive_show]`, `#[derive_eq]`,
+`#[derive_hash]` — that emit the corresponding builtin operations for a
+record. Small, honest, keeps §1.1 literally true. Does not give bounds, does
+not check generic bodies at the definition, does not open `HashMap` to user
+key types with custom hashing, does not answer iterators.
+
+**Option 2 — type classes, monomorphised (the option the rest of this
+document specifies).** `trait` + `impl … for …` + `T: Show` bounds; the
+implementation for a bounded call is resolved at instantiation and emitted
+as a direct call — no dictionary at runtime, no vtable, no fat pointer, no
+object-safety rules. `Show`, `Eq`, `Ord`, `Hash` live in `std/`. This is the
+largest single change to the checker since monomorphisation and the only
+option that closes the measured gaps with one mechanism.
+
+**Option 3 — Option 2 plus `dyn`.** Fat-pointer trait objects, vtables
+emitted per `(trait, type)` pair, object safety. +3–4 sessions on top of
+Option 2, with the ABI question of §6.5 answered *now* rather than when the
+corpus is committed. Explicitly deferred inside this proposal.
+
+**Option 4 — Rust-complete traits** (associated types, GATs, blanket impls,
+specialization, lifetimes in bounds). Rejected as written: it re-imports
+exactly the machinery §1.1 exists to keep out.
+
+## 6. Option 2 in detail
+
+### 6.1 Surface
+
+```
+pub trait Show {
+    fn show(self) -> string                     // required
+    fn show_line(self) { println(self.show()) } // default body, checked once
+}
+
+pub trait Key {
+    fn hash(self) -> u64
+    fn same(self, other: Self) -> bool
+}
+
+pub trait Ord {
+    fn less(self, other: Self) -> bool
+}
+
+impl Key for Point {
+    fn hash(self) -> u64 { … }
+    fn same(self, other: Point) -> bool { self.x == other.x && self.y == other.y }
+}
+
+fn sort_ascending<T: Ord>(xs: []T) { … xs[i].less(x) … }
+fn report<T: Show>(x: T) { x.show_line() }
+fn count_matching(xs: []Point, want: impl Key) -> usize { … }
+```
+
+Keywords: `trait`, `Self`, and `dyn` reserved now (all three are free
+identifiers today — reserving them is a breaking rename and should happen in
+one commit, whether or not `dyn` is implemented). `for` is reused from
+`impl X for Y`, which already parses. `where`-clauses stay out: `T: A + B` on
+the parameter is the whole bound syntax of v1, and adding trailing `where`
+later is additive.
+
+### 6.2 Receivers and `Self`
+
+Receivers are the forms the language already has: `self` (a copy) and
+`self: *T` (through a pointer). There is no `&self`/`&mut self` — D26 decided
+the surface. Methods without a receiver (`fn zero() -> Self`) are allowed and
+reached only through the qualified form. Inside a trait or impl, `Self` names
+the implementing type; outside, it is not a type.
+
+This is also where the `impl i32` bug dies: with a trait, `impl Ord for i32`
+gives `self` the type named after `for`, whatever it is — built-in included.
+The phantom-record receiver in today's checker gets replaced, and the
+hardcoded `.len()`/`.bytes()`/`.runes()` chains become `impl` blocks the
+prelude happens to ship.
+
+### 6.3 Checking and dispatch — the actual design
+
+Two facts do most of the work:
+
+- **The checker learns `Ty::Param { id, bounds }`, replacing `Ty::Opaque`
+  for type parameters.** This is the single big change: a generic body is
+  checked *properly* against the bounds, so `sort_ascending<Point>` with a
+  body calling `xs[i].less(x)` reports "the bound `Ord` is not in scope for
+  `T`" at the *definition*, and `smallest<Point>` using `<` on a type with no
+  `Ord`… well, `<` on a parameter is refused at the definition too (operators
+  do not fall through to traits, §6.7). The `Ty::Opaque` silence is
+  load-bearing for the whole "M-x silent" strategy — replacing it surfaces a
+  wave of new errors in existing fixtures, and that wave is the *feature*.
+- **Dispatch is instantiation-time name resolution, not dictionaries.**
+  Inside a bounded generic, a trait-method call resolves per substitution to
+  the concrete impl and emits a direct call (`dux.Point.Ord.less` beside
+  today's instance symbols). The instantiation queue already exists; the
+  checker's `in the instantiation of \`X\`, in the body of \`f\`` note
+  machinery (`ty.rs:1262`) already exists. Dictionaries in the runtime sense
+  are only needed for `dyn`, which is why `dyn` is a separate option.
+
+Method priority: inherent `impl` beats any trait impl; two trait impls that
+both apply and neither wins is refused with both names printed; a trait
+method is reachable by dot-call only when the trait is in scope — prelude
+traits always are, others must be imported. `Show::show(p)` is the
+disambiguator whenever `p.show()` is ambiguous.
+
+### 6.4 Coherence
+
+One `impl Tr for Ty` per program — with no separate compilation, the whole
+program is visible and the duplicate check is a table lookup. Overlap
+(against a bounded impl on the same shape) is refused at declaration. The
+orphan rule, stated before any code is written: *an impl must live in a
+module that either declares the trait or declares the type* — which lets a
+program implement `std`'s `Key` for its own `Point`, and forbids the module
+that owns neither. C-imported records count as types declared by the module
+that imports them, so `impl Show for ctm` is legal where it is imported.
+
+### 6.5 The hidden context (D10)
+
+Under Option 2 this is free: a monomorphised trait call *is* a direct call to
+`Point.show`, and context analysis already runs per instantiation. Trait
+methods may allocate like any `fn`; `#[no_context]` on a trait method is
+allowed, and a `#[no_context]` impl stays usable as a C callback.
+
+This is also the concrete reason `dyn` is deferred: a vtable's slots must
+agree on an ABI, and today's functions disagree — some carry the hidden
+context, some opt out. A `dyn` dictionary must therefore pass the context in
+every slot (with compiler-emitted thunks for `#[no_context]` impls), which is
+a real ABI decision to make *before* the corpus commits to a vtable layout,
+not after.
+
+### 6.6 `dyn`, if it ever comes
+
+Value semantics make `dyn` awkward: there is no `Box<T>`, so a `dyn Widget`
+value would be a two-word view — `{ data: *Widget-ish, vtable: *VTable }` —
+pointing into caller-owned storage exactly like a slice points into an array,
+with no destructor (consistent with no-Drop). `[]dyn Widget` is then a
+three-word fat slice, which collides with `[]T` being a view of a *sized*
+element. Object safety, vtable emission, and the §"no unsized types" wording
+all have to be re-decided. Phase 4, open questions, not in this proposal.
+
+### 6.7 Operators, equality, interpolation: what falls through
+
+**Nothing falls through in v1.** `==`, `<`, `+` keep their lattice (D30);
+traits provide *named* methods — `less`, `same`, `hash`, `show` — and std
+algorithms call those. `sort_ascending<T: Ord>` replaces the two merge bodies
+with one; `HashMap<K: Key, V>` demands the bound and every measured `HashMap`
+gap closes with a user-written (later derived) `impl Key`. A later, separate
+decision can make the built-in `==`/`hash`/`$"{…}"` *consult* `Eq`/`Hash`
+when the lattice runs out — the layout walks make that a consumer of the
+same tables, not a re-plumbing — but coupling operator semantics to trait
+resolution in the same milestone as traits themselves is how designs sink.
+
+### 6.8 Iterators
+
+Deferred, because the shape needs deciding on paper first: `for v in xs`
+becomes "look up `Iterable`" with `trait Iterator<Item>` carrying the item
+type as a trait type parameter (associated types are out), `fn next(self:
+*Self) -> Option<Item>` mutating through a pointer receiver, and the
+documented caveat that a returned payload borrowed from the container dangles
+if the container dies first — which is the language's standing policy on
+views, not a new hole. Phase 3 of Option 2's roadmap, and the payoff phase:
+it is the standing answer to `docs/stdlib.md` §16.
+
+### 6.9 Diagnostics
+
+A new `E03xx` family (the table in DESIGN §"diagnostics" has room):
+
+| code | refusal |
+|---|---|
+| `E0300` | no `impl` of `Ord` for `Point` (at a bound site) |
+| `E0301` | `impl` is missing the method `hash` the trait asks for |
+| `E0302` | duplicate `impl` of `Show` for `Point` |
+| `E0303` | `p.show()` is ambiguous between `Show` and `Debug`; write `Show::show(p)` |
+| `E0304` | the bound `T: Show` is not satisfied at this instantiation |
+| `E0305` | `fn wiggle` is not a method of `Show` |
+| `E0306` | this module may not write `impl` of `X` for `Y` (orphan rule) |
+
+Every negative rule ships with a fixture that pins its code — the house rule
+already holds for `E02xx`.
+
+## 7. Pros and cons
+
+### For
+
+1. **Definition-time checking.** Bounds turn "check is silent, build
+   refuses inside someone's generic body" into an error at the definition
+   and a named bound at the call site. The instantiation note stops being
+   the primary error channel, retiring §11 risk 4.
+2. **One mechanism replaces five special cases** — `==`'s lattice,
+   ordering, `hash`, interpolation's walk, `impl From`'s machinery — and
+   hands `Show`/`Eq`/`Ord`/`Hash` to `std/` where users can implement them.
+   Retiring `owner_of`/`is_conversion` is a *simplification* of the
+   existing compiler, not an addition to it.
+3. **User types become first-class `std` citizens**: sortable by a bound,
+   usable as `HashMap` keys, printable, (phase 3) iterable.
+4. **`std` shrinks**: one merge body instead of two, comparator callbacks
+   and their `#[no_context]` + `&f` + no-capture ceremony disappear from
+   algorithm signatures, and R4's two-shape rule collapses to one.
+5. **Iterators get an answer** — the one deferred item §16 says needs "something
+   the language does not have".
+6. **LSP gets real types under the opaque**: hover on `x.show()` resolves,
+   completion lists trait methods, hover on a failing bound says which one.
+7. **It fits the existing mental model**: `impl` exists, monomorphisation
+   exists, `impl From<A, B>` is already an instance with multiple
+   parameters; bounds are the missing third of a shape users already meet.
+
+### Against
+
+1. **It reverses a written non-goal.** §1.1, D22, and the "never" list all
+   say no; §11 risk 4's opaque-instantiation-errors tradeoff was *accepted*,
+   not overlooked. Reversing it is fine once, and only once, on purpose —
+   which is what this document is for.
+2. **Checker cost.** Trait environments are where Rust's compiler complexity
+   lives. The checker is deliberately simple, and every new rule is a
+   diagnostic plus a fixture, forever.
+3. **Coherence is a new class of refusal** — "your program is rejected for
+   *where* the impl is written" — with rules that nobody reads until they
+   bite. Stated first (§6.4) or not at all.
+4. **Error-quality risk.** "no impl of `Ord` for `Pair<Point>`" chains are
+   famous for a reason; the corpus has to pin them.
+5. **`Ty::Opaque` is load-bearing.** Today's silent strategy for generic
+   bodies means existing fixtures can — and should be expected to — fail
+   newly once bodies are really checked. That cleanup is part of the cost.
+6. **Transition duality.** Comparators and bounds both work during the
+   migration; D35's "stated once" is violated until `std` finishes moving,
+   so the migration must be *bundled* with the feature or not started.
+7. **It is not Rust's traits.** No closures, no `dyn`, no `Box<dyn>`, no
+   operator overloading, no associated types — a Rust user will expect each
+   and meet a refusal. The documentation must be louder about this than
+   usual.
+8. **`dyn` temptation.** A half-feature people will call half; and its ABI
+   (§6.5) gets *harder* to decide later, with the corpus committed.
+9. **Effort lands before other stated goals** (JIT milestone, cinterop
+   hardening, LSP depth, xudlib). Roughly: Option 2 is about 60% of the
+   size of the generics milestone (M5); Option 3 adds ~40% more; the `std`
+   migration rides along at ~1–2 more. Sessions, not hours: **T1–T6 ≈ 7–10
+   compiler sessions**, and that is the honest number.
+10. **Syntax and surface churn**: three reserved words, two declaration
+    forms, formatter/dump round-trips, grammar, the surface table — small
+    per item, real in aggregate.
+
+## 8. Work required
+
+One commit per step, tests per step, each independently shippable except T3,
+which is the hinge. Sizes: S ≤ ~300 lines of compiler+tests, M ≈ 300–800,
+L > 800.
+
+| # | step | crates, files | size |
+|---|---|---|---|
+| T1 | Reserve `trait`/`Self`/`dyn`; AST (`Decl::Trait`, `ImplDecl` gains the trait name and `for`-type, `TypeParam.bounds`, `Path::Qualified`); parse trait blocks, `impl … for …`, bounds, `impl Tr` in argument position; dump + fmt round-trip | `dux_lexer` keyword enum; `dux_ast` (decls, `dump.rs`, `fmt.rs`); `dux_parser` | M |
+| T2 | Trait declarations in resolve: names, visibility, method-signature agreement (`E0301`, `E0305`), coherence and orphan pass (`E0302`, `E0306`), trait-in-scope tracking | `dux_hir/src/resolve.rs` | M |
+| T3 | **The checker.** `Ty::Param { id, bounds }` replaces `Ty::Opaque` for parameters; bound environment through body checking; bound satisfaction at call sites (`E0300`, `E0304`); method resolution inherent → trait-in-scope → qualified (`E0303`); default bodies checked once; the fixture wave §7/against-5 predicts | `dux_hir/src/ty.rs` | L |
+| T4 | Codegen: trait-method calls inside instantiations become direct calls to the concrete impl (symbol scheme `Type.Trait.method` beside today's instance keys); the instantiation queue already exists | `dux_codegen/src/lower.rs` | M |
+| T5 | `std`: `std/kinds.dux` with `Show`/`Eq`/`Ord`/`Key`; impls for scalars, `string`, `rune`, pointers; `sort` loses a body; `search.min/max` gain the `Ord` bound; `HashMap<K: Key, V>`; `Option`/`Result`/`List` impls in the prelude; R4 and the `stdlib.md` rules rewritten to match; `#[derive(Show, Eq, Hash, Ord)]` reusing the layout walks | `std/`, `dux_codegen` (derive lowering), `docs/stdlib.md` | L |
+| T6 | Surface and docs: DESIGN grammar §3.3 + surface table + §1.1/§4.6/D22 superseded by D39; `example/traits.dux` + README; e2e fixtures (both builds) and negative fixtures per `E03xx`; LSP hover/complete/goto through the new resolution | `DESIGN.md`, `example/`, `tests/`, `dux_lsp` | M |
+
+`dyn` (Option 3) would be T7–T9 (fat pointers, vtable emission with the
+context ABI of §6.5, object safety) at +3–4 sessions; iterators (phase 3)
+ride after T5 at their own milestone.
+
+## 9. Recommendation
+
+**Recommend Option 2, staged, with the `std` migration bundled — but only
+against owner answers §10/1–3 being yes.** Concretely:
+
+- Adopt bounds + named-method traits (`Show`, `Eq`, `Ord`, `Key` in `std`),
+  static dispatch only, no operator overloading, no `dyn`, no associated
+  types; `#[derive]` and iterators at the tail; reserve the keywords in T1.
+- If the answer to "should `std` own Show/Eq/Hash/Key?" is *no*, do
+  **Option 1 instead** — it closes the measured `==`/`hash`/interpolation
+  gaps at a fraction of the cost and keeps every decision on the books.
+- Do not do Option 2 *without* the std migration: a feature the library
+  doesn't use is surface area for nothing.
+- Do not schedule Option 3/4 in the same breath; make `dyn` re-proposed
+  against a corpus that already uses static traits.
+
+## 10. Questions for the owner
+
+1. Is D22 open, and is §1.1's "No traits" reversed (making this D39)?
+2. Do the built-ins (`==`, `<`, `hash`, `$"{}"`) stay compiler-owned (this
+   proposal), or is a trait fall-through wanted, and when?
+3. Coherence: is "the impl lives where the trait or the type is declared"
+   the rule?
+4. Is `#[derive(…)]` acceptable under D15's no-metaprogramming rule? (It is
+   a fixed set of templates, not a comptime interpreter — but D15 is the
+   owner's, and "derive" reads like metaprogramming until you read it.)
+5. Iterators: bundled into the trait roadmap (phase 3) or left as their own
+   decision later?
+6. `dyn`: accept the §6.5 ABI risk of deciding it later, or reserve `dyn`
+   now and re-propose before T7?
+7. Keyword: `trait` (Rust), or `interface`/`class`/`protocol`/`concept`?
+   And does `impl … for …` stay, since `impl` already exists?
+8. Is the standard set `Show`/`Eq`/`Ord`/`Key`, smaller (`Show` only), or
+   named differently (house spelling prefers words like `same`/`less` over
+   `eq`/`lt`)?
+
+---
+
+## Appendix A — measured probes, 2026-12-09, `duxc` at HEAD
+
+```
+$ duxc build eqrec.dux          # struct ==, and [i32;3] == alike
+eqrec.dux:6:8: error[E0007]: this operator on `Point` values is not supported
+  by this compiler build yet
+  = this is a milestone limitation, not a language decision
+                                # (`duxc check eqrec.dux` says: no errors)
+
+$ duxc check eqtup.dux          # (1,2) == (1,2); Option says the same
+eqtup.dux:5:8: error[E0201]: there is no `==` on `(i32, i32)` values
+
+$ duxc build interp.dux         # $"{(1,2)}"
+interp.dux:4:5: error[E0007]: formatting a value in a $".." hole is not
+  supported by this compiler build yet
+$ duxc run interprec.dux        # $"…"{p} on a struct works, structs only:
+{ x: 1, y: 2 }
+
+$ duxc check hsh.dux            # HashMap<Point, i32>.new() — reported in the library
+std/prelude.dux:337:13: error[E0201]: `Option::Some` cannot match a value of
+  type `prelude.Option<<opaque>>`        # … and 25 more, none at the user's line
+
+$ duxc check smallest.dux       # fn smallest<T>(a,b){ a < b } called with Point
+no errors: package main, 2 function(s), 0 warning(s)
+$ duxc build smallest.dux
+smallest.dux:4:15: error[E0007]: this operator on `Point` values is not
+  supported by this compiler build yet   # inside the generic body, not the call site
+
+$ duxc check implprim.dux       # impl i32 { fn twice(self) -> i32 { self * 2 } }
+implprim.dux:3:36: error[E0201]: there is no `*` between `i32` and `i32`
+```
