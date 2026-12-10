@@ -853,6 +853,22 @@ impl<'a> Unit<'a> {
         }
     }
 
+    /// A method an `impl` brings to a type through a trait. The function is
+    /// named for the type, the trait and the method, which is the only way two
+    /// traits can both bring one name to one type and both reach the module.
+    fn through(decl: &'a FnDecl, owner: &'a str, named: &str) -> Self {
+        let key = format!("{owner}.{named}.{}", decl.name.name);
+        Self {
+            symbol: format!("dux.{key}"),
+            key,
+            owner: Some(owner),
+            external: false,
+            instantiated: false,
+            receiver: None,
+            decl,
+        }
+    }
+
     fn takes_a_receiver(&self) -> bool {
         self.owner.is_some()
             && self
@@ -924,8 +940,22 @@ pub(crate) struct Emitter {
     /// Generic `fn` declarations, by name: the code each instantiation copies.
     generic_fns: HashMap<String, &'static FnDecl>,
     /// Methods of a generic `impl`, by `Pair.first`: the code each receiver
-    /// instantiation copies.
+    /// instantiation copies. A method a generic `impl` brings through a trait
+    /// is kept here too, under `Pair.Show.first`, which is the name the call
+    /// that reaches it uses.
     generic_methods: HashMap<String, &'static FnDecl>,
+    /// Every trait the program declares, by the name it is known by.
+    traits: HashMap<String, dux_ast::TraitDecl>,
+    /// Every method an `impl` brings to a type through a trait, by the type,
+    /// the trait and the method: `Point.Show.show`. What a dot-call reaches
+    /// when the type's own `impl` has nothing to say is read out of this.
+    trait_methods: HashMap<(String, String, String), &'static FnDecl>,
+    /// The traits that bring a method to a type, by the type and the method.
+    /// One of them is what a dot-call runs; more than one is the checker's to
+    /// have refused already.
+    brought_by: HashMap<(String, String), Vec<String>>,
+    /// What `Self` stands for while a method of an `impl` is declared or read.
+    stood_self: Option<DuxType>,
     /// The parameters of a generic `impl`, by record name.
     impl_params: HashMap<String, Vec<String>>,
     /// Generic `struct` declarations, by name.
@@ -1050,6 +1080,10 @@ impl Emitter {
             aliases: HashMap::new(),
             alias_depth: 0,
             generic_methods: HashMap::new(),
+            traits: HashMap::new(),
+            trait_methods: HashMap::new(),
+            brought_by: HashMap::new(),
+            stood_self: None,
             impl_params: HashMap::new(),
             generic_structs: HashMap::new(),
             instances: HashMap::new(),
@@ -1107,6 +1141,7 @@ impl Emitter {
         // program that says so, and `home_of` remembers where each function was
         // written — which is what lets a bare name inside a module mean the
         // module's own.
+        self.remember_traits(program);
         let rewritten = Program {
             decls: self.scoped_decls(program),
             ..program.clone()
@@ -1185,9 +1220,20 @@ impl Emitter {
                     .collect();
                 self.impl_params
                     .insert(block.type_name.name.clone(), params);
+                // The methods an `impl` of a trait brings answer to the type
+                // and the trait together; only an `impl` the type owns names a
+                // method by the method alone.
+                let through = match &block.trait_name {
+                    Some(named) => format!("{}.", named.name),
+                    None => String::new(),
+                };
                 for method in &block.methods {
                     self.generic_methods.insert(
-                        format!("{}.{}", block.type_name.name, method.name.name),
+                        format!(
+                            "{}.{through}{}",
+                            block.type_name.name,
+                            method.name.name,
+                        ),
                         Box::leak(Box::new(method.clone())),
                     );
                 }
@@ -1197,6 +1243,37 @@ impl Emitter {
             if !decl.type_params.is_empty() {
                 self.generic_fns
                     .insert(decl.name.name.clone(), Box::leak(Box::new(decl.clone())));
+            }
+        }
+        // A method an `impl` brings through a trait belongs to the trait and to
+        // the type at once, and the function that carries it is named for both:
+        // `Point.Show.show`. A default the impl left alone is registered here
+        // too, as though the impl had written it out.
+        for decl in &program.decls {
+            let Decl::Impl(block) = decl else {
+                continue;
+            };
+            let Some(asked) = &block.trait_name else {
+                continue;
+            };
+            for method in &block.methods {
+                self.record_method(block, &asked.name, method);
+            }
+            let Some(definition) = self.traits.get(&asked.name).cloned() else {
+                continue;
+            };
+            for method in &definition.methods {
+                if method.body.stmts.is_empty() {
+                    continue;
+                }
+                if block
+                    .methods
+                    .iter()
+                    .any(|written| written.name.name == method.name.name)
+                {
+                    continue;
+                }
+                self.record_method(block, &asked.name, method);
             }
         }
         self.shapes = sums::prelude()
@@ -1237,6 +1314,11 @@ impl Emitter {
             if let Decl::Impl(block) = decl {
                 for method in &block.methods {
                     let owner: &str = Box::leak(block.owner_of(method).into_boxed_str());
+                    if block.trait_name.is_some() {
+                        // A trait's methods reach the module under the trait's
+                        // name, in the pass below that gathers them.
+                        continue;
+                    }
                     if block.is_conversion(method) {
                         let key = format!("{owner}.{}", method.name.name);
                         self.home = self.home_of.get(&key).cloned().unwrap_or_default();
@@ -1267,15 +1349,67 @@ impl Emitter {
                 }
             }
         }
-        // A declaration's own types are read in the module it was written in.
+        for decl in &program.decls {
+            let Decl::Impl(block) = decl else {
+                continue;
+            };
+            let Some(asked) = &block.trait_name else {
+                continue;
+            };
+            if !block.type_params.is_empty() {
+                // A generic `impl` of a trait is code that says nothing until a
+                // receiver says its types, like any other generic `impl`.
+                continue;
+            }
+            let owner: &str = Box::leak(block.type_name.name.clone().into_boxed_str());
+            let named = asked.name.clone();
+            let mut written: Vec<(String, &'static FnDecl)> = self
+                .trait_methods
+                .iter()
+                .filter(|((held, trait_named, _), _)| held == owner && *trait_named == named)
+                .map(|((_, _, method), decl)| (method.clone(), *decl))
+                .collect();
+            written.sort_by_key(|(method, _)| method.clone());
+            for (_method, decl) in written {
+                units.push(Unit::through(decl, owner, &named));
+            }
+        }
+        // A declaration's own types are read in the module it was written in,
+        // and `Self` means the type the `impl` was written on.
         for unit in &units {
             self.home = self.home_of.get(&unit.key).cloned().unwrap_or_default();
+            self.stood_self = self.stood_on(unit.owner);
             self.declare(module, unit);
         }
         self.home.clear();
+        self.stood_self = None;
+        // A dot-call says `Point.show`, and the trait's method answers to that
+        // name as well — unless the type's own `impl` already holds it, which
+        // is what the checker said wins.
+        let mut aliases: Vec<(String, String)> = Vec::new();
+        for (owner, named, method) in self.trait_methods.keys() {
+            let full = format!("{owner}.{named}.{method}");
+            let plain = format!("{owner}.{method}");
+            if self.generic_methods.contains_key(&full) || self.functions.contains_key(&plain) {
+                continue;
+            }
+            if self.functions.contains_key(&full) {
+                aliases.push((full, plain));
+            }
+        }
+        for (full, plain) in aliases {
+            if let Some(function) = self.functions.get(&full).copied() {
+                self.functions.insert(plain.clone(), function);
+            }
+            if let Some(signature) = self.signatures.get(&full).cloned() {
+                self.signatures.insert(plain, signature);
+            }
+        }
         for unit in &units {
+            self.stood_self = self.stood_on(unit.owner);
             self.lower_body(module, unit);
         }
+        self.stood_self = None;
         // A call inside one of those bodies may have asked for an
         // instantiation; a generic body may ask for another. The queue is how
         // the walk reaches the whole tree of them, recursion included.
@@ -1387,6 +1521,92 @@ impl Emitter {
         false
     }
 
+    /// The trait a written name stands for, when it stands for one at all. A
+    /// name written with a module in front of it has already said where it
+    /// lives; a bare one means the trait of that name the program declares.
+    fn trait_named(&self, written: &str) -> Option<String> {
+        if self.traits.contains_key(written) {
+            return Some(written.to_string());
+        }
+        self.traits
+            .keys()
+            .find(|key| key.rsplit('.').next().unwrap_or(key) == written)
+            .cloned()
+    }
+
+    /// The name the method a call reaches is kept under. The type's own `impl`
+    /// answers first; after it comes the trait that brings the method, and a
+    /// call that spells the trait out says which trait, whatever else the type
+    /// stands behind.
+    fn brought(&self, owner: &str, method: &str, through: Option<&str>) -> Option<String> {
+        let held = self.brought_by.get(&(owner.to_string(), method.to_string()));
+        if let Some(named) = through {
+            let found = held?.iter().find(|brought| same_trait(brought, named))?;
+            return Some(format!("{found}.{method}"));
+        }
+        let plain = format!("{owner}.{method}");
+        if self.functions.contains_key(&plain) || self.generic_methods.contains_key(&plain) {
+            return Some(method.to_string());
+        }
+        Some(format!("{}.{}", held?.first()?, method))
+    }
+
+    /// One method of one `impl` of one trait: where it is kept, what a dot-call
+    /// reaches it under, and — for a generic `impl` — the name an instantiation
+    /// is an instantiation of.
+    fn record_method(&mut self, block: &dux_ast::ImplDecl, named: &str, method: &FnDecl) {
+        let owner = block.type_name.name.clone();
+        let spelled = method.name.name.clone();
+        let stood = Box::leak(Box::new(method.clone()));
+        self.trait_methods
+            .insert((owner.clone(), named.to_string(), spelled.clone()), stood);
+        self.brought_by
+            .entry((owner.clone(), spelled.clone()))
+            .or_default()
+            .push(named.to_string());
+        if !block.type_params.is_empty() {
+            self.generic_methods
+                .insert(format!("{owner}.{named}.{spelled}"), stood);
+        }
+    }
+
+    /// The type an `impl` was written on: what `Self` means inside its methods.
+    fn stood_on(&mut self, owner: Option<&str>) -> Option<DuxType> {
+        let owner = owner?;
+        self.owner_type(owner)
+    }
+
+    /// A type by the name an `impl` says it: a primitive spelled as it is, a
+    /// record built from its fields, a sum type from its variants.
+    fn owner_type(&mut self, owner: &str) -> Option<DuxType> {
+        if let Some(primitive) = DuxType::named(owner) {
+            return Some(primitive);
+        }
+        if let Some(record) = self.struct_type_of(owner) {
+            return Some(record);
+        }
+        // A sum type with parameters says nothing until they are said: the
+        // `impl` of a generic sum type reaches the module one receiver at a
+        // time, and there the receiver spells the types itself.
+        if self.shapes.get(owner).is_some_and(|shape| shape.params.is_empty()) {
+            return self.enum_type_of(owner, &[]);
+        }
+        None
+    }
+
+    /// Every trait, by the name it is known by from outside the module it was
+    /// written in. An `impl` names a trait, a default is read as the trait
+    /// wrote it, and neither can be done before the traits are on the table.
+    fn remember_traits(&mut self, program: &Program) {
+        for entry in program.scoped() {
+            let Decl::Trait(definition) = entry.decl else {
+                continue;
+            };
+            self.traits
+                .insert(format!("{}{}", entry.home, definition.name.name), definition.clone());
+        }
+    }
+
     fn remember_home(&mut self, home: &str, decl: &Decl) {
         match decl {
             Decl::Fn(function) => {
@@ -1396,8 +1616,28 @@ impl Emitter {
             Decl::Impl(block) => {
                 for method in &block.methods {
                     let owner = format!("{home}{}", block.owner_of(method));
-                    let key = format!("{owner}.{}", method.name.name);
+                    let key = match &block.trait_name {
+                        Some(named) => format!("{owner}.{}.{}", named.name, method.name.name),
+                        None => format!("{owner}.{}", method.name.name),
+                    };
                     self.home_of.insert(key, home.to_string());
+                }
+                if let Some(named) = &block.trait_name {
+                    let named = if named.name.contains('.') {
+                        named.name.clone()
+                    } else {
+                        format!("{home}{}", named.name)
+                    };
+                    if let Some(definition) = self.traits.get(&named).cloned() {
+                        for method in &definition.methods {
+                            let key = format!(
+                                "{home}{}.{named}.{}",
+                                block.type_name.name,
+                                method.name.name
+                            );
+                            self.home_of.insert(key, home.to_string());
+                        }
+                    }
                 }
             }
             Decl::Extern(block) => {
@@ -2945,10 +3185,10 @@ impl Emitter {
         if !first || param.name.name != "self" || unit.instantiated {
             return self.type_of(&param.ty);
         }
-        let record = self.struct_type_of(owner)?;
+        let stood = self.owner_type(owner)?;
         Some(match &param.ty {
-            Type::Pointer { .. } => self.pointer_to(record),
-            _ => record,
+            Type::Pointer { .. } => self.pointer_to(stood),
+            _ => stood,
         })
     }
 
@@ -9425,12 +9665,40 @@ impl Emitter {
                         } else if self.functions.contains_key(&plain) {
                             plain
                         } else {
-                            return self.call_method(module, base, name, args, span);
+                            return self.call_method(module, base, name, args, span, None);
                         };
                         return self.call_named(module, &named, args, callee, span, expected);
                     }
                 }
-                self.call_method(module, base, name, args, span)
+                // `Show.show(p)`: the name before the dot is a trait, and the
+                // first argument is what the method is called on. Which trait
+                // is meant is said, so nothing else gets a say.
+                if let Expr::Ident { name: place, .. } = base.as_ref() {
+                    if let Some(named) = self.trait_named(place) {
+                        if args.is_empty() {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    code::AMBIGUOUS_TRAIT_METHOD,
+                                    format!("`{place}.{}` is not for any one type", name.name),
+                                )
+                                .with_span(span)
+                                .with_note(
+                                    "a trait says what many types can do; write `Type.method(..)` \\n                                     to say which",
+                                ),
+                            );
+                            return Some(Typed::error());
+                        }
+                        return self.call_method(
+                            module,
+                            &args[0],
+                            name,
+                            &args[1..],
+                            span,
+                            Some(&named),
+                        );
+                    }
+                }
+                self.call_method(module, base, name, args, span, None)
             }
             _ => {
                 self.unsupported(span, "calling anything but a named function or a method");
@@ -9747,6 +10015,7 @@ impl Emitter {
         name: &dux_ast::Ident,
         args: &[Expr],
         span: Span,
+        through: Option<&str>,
     ) -> Option<Typed> {
         if let Expr::Path {
             qualifier,
@@ -9827,6 +10096,22 @@ impl Emitter {
                 args: shape.args.clone(),
                 as_ty: DuxType::Enum(shape),
             },
+            _ if self
+                .brought(&base_ty.name(), &name.name, through)
+                .is_some() =>
+            {
+                // A primitive stands behind traits like any other type: the
+                // `impl Ord for i32` the program wrote is the `impl` a call
+                // like `a.less(b)` reaches, and the value is passed as the
+                // receiver is for any other type.
+                let spelled = base_ty.name();
+                Owner {
+                    name: Box::leak(spelled.clone().into_boxed_str()),
+                    spelled,
+                    args: Vec::new(),
+                    as_ty: base_ty,
+                }
+            }
             _ => {
                 // The methods a primitive is used through belong to the
                 // standard library (DESIGN 3.1), so a name that is not there
@@ -9857,7 +10142,31 @@ impl Emitter {
                 return None;
             }
         };
-        let key = format!("{}.{}", owner.name, name.name);
+        // A name neither the type's own `impl` nor a trait brings is the
+        // program's own mistake, and the lookup below is where it is said;
+        // a name the call spelled a trait onto is a missing `impl`, which is
+        // a different thing and said here.
+        let method = match self.brought(owner.name, &name.name, through) {
+            Some(method) => method,
+            None if through.is_some() => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        code::NO_TRAIT_IMPL,
+                        format!(
+                            "no `impl {} for {}` brings `{}`",
+                            through.unwrap_or("?"),
+                            owner.name,
+                            name.name
+                        ),
+                    )
+                    .with_span(name.span)
+                    .with_note("the trait is named, and no `impl` of it reaches this type"),
+                );
+                return Some(Typed::error());
+            }
+            None => name.name.clone(),
+        };
+        let key = format!("{}.{}", owner.name, method);
         // A method of a generic `impl` is code that means something once a
         // receiver says what its parameters are. The call has that, so this is
         // where the method becomes a function.
@@ -9870,7 +10179,7 @@ impl Emitter {
                 owner.as_ty,
                 &owner.spelled,
                 &owner.args,
-                &name.name,
+                &method,
             ) {
                 Some(key) => key,
                 None => return Some(Typed::error()),
@@ -11796,10 +12105,18 @@ impl Emitter {
     /// an instantiation it stands for nothing, which is the honest answer: the
     /// only code this build emits is code whose types are known.
     fn stands_for(&self, name: &str) -> Option<Stood> {
-        self.substituting
+        match self
+            .substituting
             .iter()
             .find(|(param, _)| param == name)
             .map(|(_, stood)| *stood)
+        {
+            Some(stood) => Some(stood),
+            // Inside an `impl`, `Self` is the type the block was written on. An
+            // instantiation says it with the receiver, and says it first.
+            None if name == "Self" => self.stood_self.map(Stood::Ty),
+            None => None,
+        }
     }
 
     /// Whether a name written here is a `type` alias, in this module or
@@ -12374,6 +12691,9 @@ impl Emitter {
             .collect();
         let spelled = format!("{spelled}.{method}");
         self.substituting = bound.clone();
+        // The receiver says what `Self` is here as much as it says what `T` is.
+        let stood = self.stood_self;
+        self.stood_self = Some(as_ty);
         let instance = self.declare_instance(
             module,
             Asking {
@@ -12386,6 +12706,7 @@ impl Emitter {
             bound,
         );
         self.substituting = Vec::new();
+        self.stood_self = stood;
         instance.map(|instance| instance.key)
     }
 
@@ -12399,8 +12720,11 @@ impl Emitter {
         self.emitted.insert(instance.key.clone());
         let saved = std::mem::take(&mut self.substituting);
         self.substituting = instance.bound.clone();
+        let stood = self.stood_self;
+        self.stood_self = instance.receiver;
         let unit = instance.unit();
         self.lower_body(module, &unit);
+        self.stood_self = stood;
         self.substituting = saved;
     }
 }
@@ -12495,6 +12819,14 @@ fn plain_holes(text: &str, span: dux_source::Span) -> Vec<dux_ast::Interpolation
     parts
 }
 
+/// Do two spellings name the same trait? `Show` written at home and
+/// `kinds.Show` written from anywhere else are one trait.
+fn same_trait(written: &str, named: &str) -> bool {
+    written == named
+        || written.ends_with(&format!(".{named}"))
+        || named.ends_with(&format!(".{written}"))
+}
+
 fn named_in(home: &str, decl: &Decl) -> Decl {
     let mut decl = decl.clone();
     match &mut decl {
@@ -12504,7 +12836,17 @@ fn named_in(home: &str, decl: &Decl) -> Decl {
         Decl::TypeAlias(alias) => alias.name.name = format!("{home}{}", alias.name.name),
         Decl::Const(what) => what.name.name = format!("{home}{}", what.name.name),
         Decl::Global(shared) => shared.name.name = format!("{home}{}", shared.name.name),
-        Decl::Impl(block) => block.type_name.name = format!("{home}{}", block.type_name.name),
+        Decl::Impl(block) => {
+            block.type_name.name = format!("{home}{}", block.type_name.name);
+            // A trait named here may live in another module, and a name with
+            // a module in front of it has already said where it lives.
+            if let Some(named) = &mut block.trait_name {
+                if !named.name.contains('.') {
+                    named.name = format!("{home}{}", named.name);
+                }
+            }
+        }
+        Decl::Trait(definition) => definition.name.name = format!("{home}{}", definition.name.name),
         Decl::Module(namespace) => namespace.name.name = format!("{home}{}", namespace.name.name),
         _ => {}
     }
