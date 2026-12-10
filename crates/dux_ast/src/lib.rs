@@ -1,5 +1,6 @@
 pub mod dump;
 pub mod fmt;
+pub mod sugar;
 
 use dux_source::Span;
 
@@ -115,6 +116,13 @@ pub enum Type {
         value: Box<Expr>,
         span: Span,
     },
+    /// A parameter written `impl Show + Ord`: the caller picks the type, and
+    /// all the function is told is what it must stand behind. Only a
+    /// parameter may be written this way.
+    ImplTrait {
+        bounds: Vec<Ident>,
+        span: Span,
+    },
     Error {
         span: Span,
     },
@@ -130,6 +138,7 @@ impl Type {
             | Type::Tuple { span, .. }
             | Type::Function { span, .. }
             | Type::ConstArgument { span, .. }
+            | Type::ImplTrait { span, .. }
             | Type::Error { span } => *span,
         }
     }

@@ -952,6 +952,7 @@ impl<'a> Checker<'a> {
             return Ty::Opaque;
         }
         match ty {
+            Type::ImplTrait { .. } => Ty::Opaque,
             Type::Named { name, args, .. } => {
                 if args.is_empty() {
                     if let Some((_, to)) = params.iter().find(|(known, _)| known == name) {

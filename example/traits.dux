@@ -113,6 +113,13 @@ fn called_by_name<T: Named>(thing: T) -> string {
     return Named.name(thing)
 }
 
+// A parameter written `impl Show` promises the same thing `T: Show` promises
+// and says it where the value stands. Two of them are two types: this one is
+// called with a number and with a text, and neither side hears about the other.
+fn louder(one: impl Show, other: impl Show) -> string {
+    return $"{one.show()} and {other.show()}"
+}
+
 fn main() {
     a := Cell { row: 1, col: 4 }
     b := Cell { row: 3, col: 2 }
@@ -142,6 +149,11 @@ fn main() {
     println(ordered("apple", "pear"))
     println($"{} {} {}", 3.less(5), 5.not_less(5), "apple".at_least("pear"))
     println($"{} {}", true.show(), 12.show())
+
+    // What a caller may hand over without the function naming a type for it.
+    loud := louder(3, "three")
+    println(loud)
+    del(loud)
 
     // Nothing about an ordinary method changed: a type's own `impl` still
     // answers by the plain name, and a trait reaches the same type beside it.

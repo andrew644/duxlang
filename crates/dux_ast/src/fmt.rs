@@ -720,6 +720,14 @@ impl Printer {
                     .unwrap_or_default()
             ),
             Type::ConstArgument { value, .. } => self.expr(value, 0),
+            Type::ImplTrait { bounds, .. } => format!(
+                "impl {}",
+                bounds
+                    .iter()
+                    .map(|bound| bound.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            ),
             Type::Error { .. } => "<error>".to_string(),
         }
     }

@@ -472,6 +472,14 @@ pub fn type_text(ty: &Type) -> String {
                 )
             }
         }
+        Type::ImplTrait { bounds, .. } => format!(
+            "impl {}",
+            bounds
+                .iter()
+                .map(|bound| bound.name.clone())
+                .collect::<Vec<_>>()
+                .join(" + ")
+        ),
         Type::Pointer { pointee, .. } => format!("*{}", type_text(pointee)),
         Type::Slice { element, .. } => format!("[]{}", type_text(element)),
         Type::Array { element, .. } => format!("[{}; _]", type_text(element)),

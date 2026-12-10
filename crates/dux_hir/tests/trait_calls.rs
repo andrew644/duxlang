@@ -17,8 +17,13 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
         "fixture must parse: {:?}",
         parsed.diagnostics
     );
-    let mut diagnostics = resolve(&parsed.program).diagnostics;
-    diagnostics.extend(check(&parsed.program));
+    // The compiler proper spreads a parameter written `impl Trait` into a
+    // bounded parameter before it reads a single name; a check that is to see
+    // what the program sees has to do the same.
+    let mut program = parsed.program;
+    program.name_the_anonymous();
+    let mut diagnostics = resolve(&program).diagnostics;
+    diagnostics.extend(check(&program));
     diagnostics
 }
 
@@ -505,5 +510,106 @@ fn main() {
             .contains("no `impl Ord for Loose`"),
         "{}",
         reports[0].message
+    );
+}
+
+const MARK: &str = "trait Mark {
+    fn mark(self) -> i32
+}
+
+impl Mark for i32 {
+    fn mark(self) -> i32 {
+        return self
+    }
+}
+
+struct Tag {
+    id: i32,
+}
+
+impl Mark for Tag {
+    fn mark(self) -> i32 {
+        return self.id
+    }
+}
+
+struct Silent {
+    id: i32,
+}
+";
+
+#[test]
+fn a_parameter_written_impl_trait_holds_anything_that_answers_the_bound() {
+    let source = format!(
+        "{MARK}
+fn stamp(one: impl Mark) -> i32 {{
+    return one.mark()
+}}
+
+fn main() {{
+    println(stamp(3))
+    println(stamp(Tag {{ id: 4 }}))
+}}
+"
+    );
+    assert_eq!(codes(&source), Vec::<&str>::new());
+}
+
+#[test]
+fn a_parameter_written_impl_trait_refuses_what_does_not_answer_the_bound() {
+    let source = format!(
+        "{MARK}
+fn stamp(one: impl Mark) -> i32 {{
+    return one.mark()
+}}
+
+fn main() {{
+    println(stamp(Silent {{ id: 4 }}))
+}}
+"
+    );
+    assert_eq!(codes(&source), vec!["E0300"]);
+}
+
+#[test]
+fn two_parameters_written_impl_trait_need_not_hold_the_same_type() {
+    let source = format!(
+        "{MARK}
+fn pair(one: impl Mark, other: impl Mark) -> i32 {{
+    return one.mark() + other.mark()
+}}
+
+fn main() {{
+    println(pair(3, Tag {{ id: 4 }}))
+}}
+"
+    );
+    assert_eq!(codes(&source), Vec::<&str>::new());
+}
+
+#[test]
+fn a_parameter_written_impl_trait_answers_to_its_own_name() {
+    let source = format!(
+        "{MARK}
+fn pair(one: impl Mark, other: impl Mark) -> i32 {{
+    return one.mark() + other.mark()
+}}
+
+fn main() {{
+    println(pair(3, Silent {{ id: 4 }}))
+}}
+"
+    );
+    let reports = diagnose(&source);
+    let note = reports
+        .iter()
+        .find(|report| report.code == "E0300")
+        .expect("the second argument is the one that fails")
+        .note
+        .clone()
+        .expect("the report says which parameter the type fell short of");
+    assert!(
+        note.contains("`other`"),
+        "the message names the parameter the program wrote: {note}"
     );
 }

@@ -371,6 +371,14 @@ fn dump_type(ty: &Type) -> String {
                 .unwrap_or_default()
         ),
         Type::ConstArgument { value, .. } => dump_expr(value),
+        Type::ImplTrait { bounds, .. } => format!(
+            "impl {}",
+            bounds
+                .iter()
+                .map(|bound| bound.name.clone())
+                .collect::<Vec<_>>()
+                .join(" + ")
+        ),
         Type::Error { .. } => "<error>".to_string(),
     }
 }

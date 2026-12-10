@@ -111,6 +111,10 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
     let parsed = parse(&sources, &lexed.tokens);
     let mut program = parsed.program;
     diagnostics.extend(parsed.diagnostics);
+    // A parameter written `impl Trait` is the caller's type with a promise on
+    // it, which is a bounded parameter by another name. Everything after this
+    // line sees only the bounded parameter.
+    program.name_the_anonymous();
     // `std/prelude` is read into every program (DESIGN 3.1). Its declarations
     // arrive bare, not under a namespace: the prelude is not a place names
     // live in, it is the set of names every program starts with. Where it is

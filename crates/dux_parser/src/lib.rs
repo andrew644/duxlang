@@ -29,6 +29,10 @@ struct Parser<'a> {
     /// While nonzero, an identifier followed by `{` opens a block rather than a
     /// struct value, so `if ready { .. }` cannot read `ready { .. }`.
     in_condition: usize,
+    /// While a parameter list is being read, a type may be written `impl Tr`:
+    /// the caller picks that type and the function is only told what it must
+    /// stand behind. Nowhere else is it a type.
+    in_params: usize,
     /// While nonzero, the operand of an `&` is being read: a cast belongs to
     /// the address, not to the thing addressed, so the operand stops short of
     /// a following `as`.
@@ -45,6 +49,7 @@ struct Parser<'a> {
 pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
     let mut parser = Parser {
         in_condition: 0,
+        in_params: 0,
         in_address: 0,
         sources,
         tokens: tokens.to_vec(),
@@ -573,6 +578,14 @@ impl<'a> Parser<'a> {
                 self.error(&token, format!("`{name}` is not a trait"));
                 return Ident::new("<error>", token.span);
             }
+            if word == Keyword::Impl {
+                self.error(
+                    &token,
+                    "`impl Trait` names a type the caller picks, which is what a parameter is; a bound asks for the trait by name",
+                );
+                self.bump();
+                return Ident::new("<error>", token.span);
+            }
         }
         self.expect_ident("a trait bound")
     }
@@ -1082,6 +1095,7 @@ impl<'a> Parser<'a> {
             return params;
         }
         self.bump();
+        self.in_params += 1;
         while !self.at_punct(Punct::RParen) && !self.at_end() {
             let name = self.expect_ident("parameter name");
             let span = name.span;
@@ -1122,6 +1136,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_punct(Punct::RParen, "expected `)` to close the parameter list");
+        self.in_params -= 1;
         params
     }
 
@@ -1136,6 +1151,21 @@ impl<'a> Parser<'a> {
                 args: Vec::new(),
                 span: token.span,
             };
+        }
+        if token.is_keyword(Keyword::Impl) {
+            self.bump();
+            let bounds = self.bounds();
+            let mut span = token.span;
+            if let Some(last) = bounds.last() {
+                span = span.merge(last.span);
+            }
+            if self.in_params == 0 {
+                self.error(
+                    &token,
+                    "`impl Trait` names a type the caller picks, which is what a parameter is",
+                );
+            }
+            return Type::ImplTrait { bounds, span };
         }
         if let Some(word) = reserved(token.kind) {
             self.error(
@@ -2948,6 +2978,7 @@ impl<'a> Parser<'a> {
         let last_span = tokens.first().map(|token| token.span).unwrap_or_default();
         let mut parser = Parser {
             in_condition: 0,
+            in_params: 0,
             in_address: 0,
             sources,
             tokens,
@@ -4681,6 +4712,79 @@ struct Block {
             matches!(&other.ty, Type::Named { name, args, .. } if name == "Self" && args.is_empty()),
             "`Self` is the implementing type: {:?}",
             other.ty
+        );
+    }
+
+    #[test]
+    fn a_parameter_written_impl_trait_borrows_the_name_of_its_value() {
+        let source = "fn report(one: impl Show + Ord, many: []i32) {\n}";
+        let (program, diagnostics) = parse_text(source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let dux_ast::Decl::Fn(function) = &program.decls[0] else {
+            panic!("a function")
+        };
+        assert!(
+            matches!(&function.params[0].ty, Type::ImplTrait { bounds, .. } if bounds.iter().map(|b| b.name.as_str()).collect::<Vec<_>>() == ["Show", "Ord"]),
+            "the parameter keeps what was written: {:?}",
+            function.params[0].ty
+        );
+        assert_eq!(
+            dux_ast::fmt::format(&program, &[], "").text,
+            format!("{source}\n"),
+            "the spelling is what the program wrote"
+        );
+    }
+
+    #[test]
+    fn a_type_written_impl_trait_belongs_to_a_parameter_and_nowhere_else() {
+        for source in [
+            "fn f() -> impl Show {\n    return 1\n}",
+            "struct S {\n    hold: impl Show,\n}",
+            "fn f() {\n    holds: impl Show = 1\n}",
+            "fn f<T: impl Show>(x: i32) {\n}",
+        ] {
+            let (_, diagnostics) = parse_text(source);
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("a parameter is")),
+                "{source} puts `impl Trait` where no caller can pick a type: {diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn naming_the_anonymous_makes_a_bounded_parameter_of_it() {
+        let (mut program, diagnostics) = parse_text(
+            "fn pair(one: impl Show, other: impl Show) {\n}\n\nfn lone(x: i32) {\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        program.name_the_anonymous();
+        let dux_ast::Decl::Fn(function) = &program.decls[0] else {
+            panic!("a function")
+        };
+        assert_eq!(
+            function
+                .type_params
+                .iter()
+                .map(|param| param.name.name.clone())
+                .collect::<Vec<_>>(),
+            vec!["one", "other"],
+            "each parameter written `impl Trait` is a type the caller picks on its own"
+        );
+        assert!(
+            function
+                .type_params
+                .iter()
+                .all(|param| param.bounds.len() == 1 && param.bounds[0].name == "Show"),
+            "the bound travels with it: {:?}",
+            function.type_params
+        );
+        assert!(
+            function
+                .params
+                .iter()
+                .all(|param| matches!(&param.ty, Type::Named { args, .. } if args.is_empty())),
+            "the parameter now names a type: {:?}",
+            function.params
         );
     }
 

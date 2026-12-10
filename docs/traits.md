@@ -10,9 +10,13 @@ scalar and for `string` (the `impl Ord for string` lives with `strings.less`,
 which it delegates to); the ordering half of `std/sort` and `std/search` asks
 for `Ord` rather than reading `<`; and `HashMap` probes by `Key.hash` and
 compares by `Eq.same`, so a key can be a type of the program's own.
-What is *not* in: `impl Trait` in argument position, `#[derive]` (the four
+What is *not* in: `#[derive]` (the four
 traits above are answered by hand), iterators (§6.8), and `dyn`, which stays
-reserved. The §2 gap table and the §10 questions therefore still stand for
+reserved. A parameter written `impl Trait` is in: it is spread into a bounded
+parameter of the function before any name is read, and the parameter it names
+borrows the name of the value, so a message about it reads as the line the
+program wrote.
+The §2 gap table and the §10 questions therefore still stand for
 equality and the operators, which are untouched: `==` is still the identity the
 checker's lattice hands out, and `std/sort` still carries two merge bodies
 because the address of an instantiated generic cannot be taken.
@@ -194,6 +198,14 @@ one commit, whether or not `dyn` is implemented). `for` is reused from
 `impl X for Y`, which already parses. `where`-clauses stay out: `T: A + B` on
 the parameter is the whole bound syntax of v1, and adding trailing `where`
 later is additive.
+
+A parameter written `impl Key` is a type the caller picks, told only by what it
+must stand behind; two of them in one signature are two types. It is the same
+promise `T: Key` makes, so the spelling becomes that before a name is read, and
+the parameter it introduces borrows the name of the value it holds — which is
+how a message can say `` `want` was written to require `Key` `` about the line
+the program wrote. Where else a type may be written (a result, a field, a
+variable) it is refused, because no caller is being asked to pick anything.
 
 ### 6.2 Receivers and `Self`
 
@@ -392,8 +404,10 @@ context ABI of §6.5, object safety) at +3–4 sessions; iterators (phase 3)
 ride after T5 at their own milestone.
 
 **How the table reads now.** T1–T4 are in, each with its own commit and tests.
-T1 kept everything but `impl Trait` in argument position, which is sugar over a
-bounded parameter and is still to do. T5 is part done: the four traits are
+T1 is complete, `impl Trait` in argument position included: `dux_ast::sugar`
+splits such a parameter into a bounded one named for the value it holds, and
+the driver runs that before anything reads a name, so the checker, the back end
+and the editor all see the one shape they already knew. T5 is part done: the four traits are
 declared in `std/prelude.dux` rather than a `std/kinds.dux`, so every program
 sees them without an import, and they are answered there for `bool`, `string`
 and the ten number types — `string`'s `Ord` sits in `std/strings` beside the

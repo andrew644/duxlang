@@ -1,0 +1,47 @@
+//@stderr_empty
+package main
+
+trait Tally {
+    fn tally(self) -> i32
+}
+
+impl Tally for i32 {
+    fn tally(self) -> i32 {
+        return self
+    }
+}
+
+struct Pile {
+    count: i32,
+}
+
+impl Tally for Pile {
+    fn tally(self) -> i32 {
+        return self.count
+    }
+}
+
+// `impl Tally` says what a caller may hand over without the function naming the
+// type for it. Two parameters written that way are two types, and each carries
+// the bound on its own.
+fn total(a: impl Tally, b: impl Tally) -> i32 {
+    return a.tally() + b.tally()
+}
+
+// A bound and an `impl` parameter in one signature mean the same thing to the
+// body: the methods the bound names, and nothing else.
+fn least(want: impl Tally, many: []Pile) -> i32 {
+    found := want.tally()
+    for pile in many {
+        if pile.tally() < found {
+            found = pile.tally()
+        }
+    }
+    return found
+}
+
+fn main() {
+    println($"{}", total(3, Pile { count: 4 }))
+    heap: []Pile = [Pile { count: 5 }, Pile { count: 2 }]
+    println($"{}", least(Pile { count: 9 }, heap))
+}

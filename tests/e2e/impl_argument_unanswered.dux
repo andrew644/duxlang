@@ -1,0 +1,20 @@
+//@expect-error E0300
+package main
+
+trait Tally {
+    fn tally(self) -> i32
+}
+
+struct Silent {
+    id: i32,
+}
+
+// The parameter says what it needs and never names a type; the call is where
+// the program has to answer for one, and this one does not.
+fn total(a: impl Tally) -> i32 {
+    return a.tally()
+}
+
+fn main() {
+    println($"{}", total(Silent { id: 1 }))
+}
