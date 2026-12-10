@@ -57,6 +57,16 @@ impl Types {
     fn built_in(name: &str) -> bool {
         BUILT_INS.contains(&name)
     }
+
+    /// The type a name written in `home` means: the module's own first, then
+    /// the name as written, which is how a type of another module is spelled.
+    fn at_home(&self, home: &str, name: &str) -> String {
+        let local = format!("{home}{name}");
+        if self.homes.contains_key(&local) {
+            return local;
+        }
+        name.to_string()
+    }
 }
 
 pub fn check(program: &Program) -> Vec<Diagnostic> {
@@ -237,7 +247,9 @@ fn impl_block(
             .with_span(trait_name.span),
         );
     }
-    let owner = format!("{}{}", home, block.type_name.name);
+    // The type the `impl` is about, by the name that reaches it from outside
+    // the module it was written in: `Vec3` at home, `shapes.Vec3` from away.
+    let owner = types.at_home(home, &block.type_name.name);
     // One `impl` of a trait for a type, in the whole program. Two impls that
     // differ only in how generic they are are the same pair: the second is
     // refused where it is written, before either is called.

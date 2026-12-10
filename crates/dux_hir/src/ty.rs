@@ -4065,17 +4065,15 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|arg| self.resolve_type(arg))
             .collect();
-        let stood = if !arguments.is_empty() {
-            if self.enums.contains_key(owner.as_str()) {
-                Ty::Enum {
-                    name: owner.clone(),
-                    args: arguments,
-                }
-            } else {
-                Ty::Instance {
-                    name: owner.clone(),
-                    args: arguments,
-                }
+        let stood = if self.enums.contains_key(owner.as_str()) {
+            Ty::Enum {
+                name: owner.clone(),
+                args: arguments,
+            }
+        } else if !arguments.is_empty() {
+            Ty::Instance {
+                name: owner.clone(),
+                args: arguments,
             }
         } else {
             match primitive(&owner) {
@@ -4527,13 +4525,16 @@ impl<'a> Checker<'a> {
         // `impl`'s own parameters: a method of `impl Cell<T>` reads its
         // receiver as `Cell<T>`, symbolic and all.
         let arguments: Vec<Ty> = self.instantiation.iter().map(|_| Ty::Opaque).collect();
-        let receiver = if arguments.is_empty() {
-            Ty::Struct(owner.clone())
-        } else if self.enums.contains_key(owner.as_str()) {
+        // A sum type is a sum type whether or not the `impl` filled anything
+        // in: a method of `enum Shape` reads its receiver as `Shape`, and only
+        // then can it match on it.
+        let receiver = if self.enums.contains_key(owner.as_str()) {
             Ty::Enum {
                 name: owner.clone(),
                 args: arguments,
             }
+        } else if arguments.is_empty() {
+            Ty::Struct(owner.clone())
         } else {
             Ty::Instance {
                 name: owner.clone(),

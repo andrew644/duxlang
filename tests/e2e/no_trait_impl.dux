@@ -1,0 +1,27 @@
+//@expect-error E0300
+package main
+
+// A bounded parameter promises the call will bring a type that stands behind
+// the bound. A number does not: no `impl Show for i32` was written.
+
+trait Show {
+    fn show(self) -> i32
+}
+
+struct Vec3 {
+    x: i32,
+}
+
+impl Show for Vec3 {
+    fn show(self) -> i32 {
+        return self.x
+    }
+}
+
+fn loud<T: Show>(thing: T) -> i32 {
+    return thing.show()
+}
+
+fn main() {
+    println($"{}", loud(3))
+}

@@ -1,0 +1,18 @@
+//@expect-error E0005
+//@stderr there are no trait objects
+package main
+
+// `dyn` is reserved: this language decides which method a call reaches while
+// it is compiling, and a value that carries its own table is not it.
+
+trait Show {
+    fn show(self) -> i32
+}
+
+fn loud(thing: dyn Show) -> i32 {
+    return thing.show()
+}
+
+pub fn main() {
+    println("never reaches here")
+}

@@ -1,0 +1,29 @@
+//@expect-error E0306
+package main
+
+// An `impl` is written where the trait lives or where the type lives. `other`
+// wrote neither `show.Show` nor `shapes.Vec3`, so it has no say over them.
+
+mod shapes {
+    pub struct Vec3 {
+        x: i32,
+    }
+}
+
+mod show {
+    pub trait Show {
+        fn show(self) -> i32
+    }
+}
+
+mod other {
+    impl show.Show for shapes.Vec3 {
+        fn show(self) -> i32 {
+            return self.x
+        }
+    }
+}
+
+pub fn main() {
+    println("never reaches here")
+}

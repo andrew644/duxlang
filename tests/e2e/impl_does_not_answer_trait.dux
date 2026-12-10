@@ -1,0 +1,23 @@
+//@expect-error E0301
+package main
+
+// The trait asked for `show`; the impl wrote `shows`, which is a method of
+// its own and leaves the trait's ask unanswered.
+
+trait Show {
+    fn show(self) -> i32
+}
+
+struct Vec3 {
+    x: i32,
+}
+
+impl Show for Vec3 {
+    fn shows(self) -> i32 {
+        return self.x
+    }
+}
+
+fn main() {
+    println("never reaches here")
+}

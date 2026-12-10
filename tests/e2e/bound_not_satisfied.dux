@@ -1,0 +1,42 @@
+//@expect-error E0304
+package main
+
+// A parameter that carries a bound can be handed on to another generic, but
+// only for the bounds it actually carries: `U` stands behind `Show`, and that
+// is all `smallest` is told.
+
+trait Ord {
+    fn less(self, other: Self) -> bool
+}
+
+trait Show {
+    fn show(self) -> i32
+}
+
+struct Pair {
+    a: i32,
+}
+
+impl Ord for Pair {
+    fn less(self, other: Pair) -> bool {
+        return self.a < other.a
+    }
+}
+
+impl Show for Pair {
+    fn show(self) -> i32 {
+        return self.a
+    }
+}
+
+fn smallest<T: Ord>(a: T, b: T) -> T {
+    return if a.less(b) { a } else { b }
+}
+
+fn shown<U: Show>(a: U, b: U) -> i32 {
+    return smallest(a, b).show()
+}
+
+fn main() {
+    println($"{}", shown(Pair { a: 3 }, Pair { a: 4 }))
+}
