@@ -1798,7 +1798,10 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::NOT_A_TRAIT_METHOD,
-                    format!("`{named}` is a bounded parameter, and `{}` is not one of its bounds", symbol(op)),
+                    format!(
+                        "`{named}` is a bounded parameter, and `{}` is not one of its bounds",
+                        symbol(op)
+                    ),
                 )
                 .with_note(format!(
                     "a trait names the operations it gives; call what `{named}`'s bound names — \
@@ -4194,7 +4197,13 @@ impl<'a> Checker<'a> {
     /// A call spelled out: `Trait.method(value)`, where the trait is named
     /// rather than reached through the dot. The first argument is the receiver,
     /// and which `impl` answers is said by what that argument is.
-    fn spelled_out(&mut self, qualifier: &str, method: &str, args: &[Expr], span: Span) -> Option<Ty> {
+    fn spelled_out(
+        &mut self,
+        qualifier: &str,
+        method: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Ty> {
         let named = self.trait_written(qualifier);
         if !self.traits.contains_key(&named)
             || !same_name(qualifier, named.rsplit('.').next().unwrap_or(&named))
@@ -4225,7 +4234,10 @@ impl<'a> Checker<'a> {
             return Some(Ty::Opaque);
         }
         let receiver = self.infer(&args[0]);
-        let stood = receiver.target().cloned().unwrap_or_else(|| receiver.clone());
+        let stood = receiver
+            .target()
+            .cloned()
+            .unwrap_or_else(|| receiver.clone());
         if stood.param().is_some() {
             let saved = std::mem::take(&mut self.instantiation);
             self.instantiation = vec![("Self".to_string(), stood.clone())];
@@ -4236,7 +4248,9 @@ impl<'a> Checker<'a> {
         let Some(imp) = self
             .impls
             .iter()
-            .find(|imp| same_name(&imp.named, &named) && Some(imp.owner.clone()) == impl_key(&stood))
+            .find(|imp| {
+                same_name(&imp.named, &named) && Some(imp.owner.clone()) == impl_key(&stood)
+            })
             .cloned()
         else {
             self.report(
@@ -4263,7 +4277,10 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::MISSING_TRAIT_METHOD,
-                    format!("`impl {named} for {}` leaves `{method}` unwritten", stood.name()),
+                    format!(
+                        "`impl {named} for {}` leaves `{method}` unwritten",
+                        stood.name()
+                    ),
                 )
                 .with_note("the trait has no default for it either"),
             );
@@ -4389,7 +4406,9 @@ impl<'a> Checker<'a> {
         for param in &decl.params {
             params.push(self.resolve_type(&param.ty));
         }
-        if decl.params.first().is_some_and(|p| p.name.name == "self") && params.len() == args.len() + 1 {
+        if decl.params.first().is_some_and(|p| p.name.name == "self")
+            && params.len() == args.len() + 1
+        {
             params.remove(0);
         }
         let result = decl
@@ -4534,7 +4553,11 @@ impl<'a> Checker<'a> {
         // The receiver is the type the `impl` wrote, filled with the `impl`'s
         // own parameters: a bounded parameter is a type of its own there, and
         // a field written `[]K` means the same `K` the body writes.
-        let arguments: Vec<Ty> = self.instantiation.iter().map(|(_, stood)| stood.clone()).collect();
+        let arguments: Vec<Ty> = self
+            .instantiation
+            .iter()
+            .map(|(_, stood)| stood.clone())
+            .collect();
         // A sum type is a sum type whether or not the `impl` filled anything
         // in: a method of `enum Shape` reads its receiver as `Shape`, and only
         // then can it match on it.

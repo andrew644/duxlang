@@ -59,8 +59,7 @@ fn main() {
 
 #[test]
 fn a_default_the_impl_left_out_is_still_emitted() {
-    let ir = ir(
-        r#"package main
+    let ir = ir(r#"package main
 trait Show {
     fn show(self) -> i32
     fn twice(self) -> i32 {
@@ -79,8 +78,7 @@ fn main() {
     v := Vec3 { x: 1.0 }
     println($"{}", v.twice())
 }
-"#,
-    );
+"#);
     assert!(
         ir.contains("@dux.Vec3.Show.twice"),
         "the trait wrote a body, so the impl has one:\n{ir}"
@@ -93,8 +91,7 @@ fn main() {
 
 #[test]
 fn a_primitive_owns_the_methods_its_impl_wrote() {
-    let ir = ir(
-        r#"package main
+    let ir = ir(r#"package main
 trait Ord {
     fn less(self, other: Self) -> bool
 }
@@ -108,8 +105,7 @@ fn main() {
     b := 2
     println($"{}", a.less(b))
 }
-"#,
-    );
+"#);
     assert!(
         ir.contains("@dux.i32.Ord.less"),
         "`impl Ord for i32` is an `impl` of a primitive:\n{ir}"
@@ -122,8 +118,7 @@ fn main() {
 
 #[test]
 fn a_generic_impl_of_a_trait_is_emitted_once_per_receiver() {
-    let ir = ir(
-        r#"package main
+    let ir = ir(r#"package main
 trait Ord {
     fn less(self, other: Self) -> bool
 }
@@ -143,8 +138,7 @@ fn main() {
     d := Pair<bool> { first: false }
     println($"{}", c.less(d))
 }
-"#,
-    );
+"#);
     assert!(
         ir.contains("@dux.Pair.i32.Ord.less"),
         "one function per receiver the program asked for:\n{ir}"
@@ -204,8 +198,7 @@ fn main() {
 
 #[test]
 fn self_means_the_type_the_impl_was_written_on() {
-    let ir = ir(
-        r#"package main
+    let ir = ir(r#"package main
 trait Pack {
     fn twice(self) -> Self
 }
@@ -222,8 +215,7 @@ fn main() {
     w := v.twice()
     println($"{}", w.x)
 }
-"#,
-    );
+"#);
     assert!(
         ir.contains("@dux.Vec3.Pack.twice"),
         "`Self` as a return type is the record itself:\n{ir}"
@@ -232,8 +224,7 @@ fn main() {
 
 #[test]
 fn a_sum_type_is_an_owner_too() {
-    let ir = ir(
-        r#"package main
+    let ir = ir(r#"package main
 trait Show {
     fn named(self) -> i32
 }
@@ -250,8 +241,7 @@ fn main() {
     s := Shape::Circle(1.0)
     println($"{}", s.named())
 }
-"#,
-    );
+"#);
     assert!(
         ir.contains("@dux.Shape.Show.named"),
         "a sum type stands behind a trait:\n{ir}"

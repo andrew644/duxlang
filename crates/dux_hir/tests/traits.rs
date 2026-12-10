@@ -39,9 +39,11 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
 fn codes(source: &str) -> Vec<&'static str> {
     diagnose(source)
         .iter()
-        .filter(|diagnostic| diagnostic.message.contains("impl")
-            || diagnostic.message.contains("trait")
-            || diagnostic.message.contains("bound"))
+        .filter(|diagnostic| {
+            diagnostic.message.contains("impl")
+                || diagnostic.message.contains("trait")
+                || diagnostic.message.contains("bound")
+        })
         .map(|diagnostic| diagnostic.code)
         .collect()
 }
@@ -73,8 +75,9 @@ fn an_impl_writing_a_method_its_trait_does_not_name_is_refused() {
     );
     let found = diagnose(&source);
     assert!(
-        found.iter().any(|d| d.code == "E0305"
-            && d.message == "`wiggle` is not a method of `Show`"),
+        found
+            .iter()
+            .any(|d| d.code == "E0305" && d.message == "`wiggle` is not a method of `Show`"),
         "{found:?}"
     );
 }
@@ -127,8 +130,9 @@ fn a_bound_naming_no_trait_is_refused() {
     let source = "fn report<T: Shown>(x: T) {\n}\n";
     let found = diagnose(source);
     assert!(
-        found.iter().any(|d| d.code == "E0110"
-            && d.message == "`Shown` is not a trait"),
+        found
+            .iter()
+            .any(|d| d.code == "E0110" && d.message == "`Shown` is not a trait"),
         "{found:?}"
     );
 }
@@ -138,8 +142,9 @@ fn an_impl_of_no_trait_any_is_refused() {
     let source = format!("{SHOW}\nimpl Shown for Point {{\n    fn show(self) -> string {{\n        return \"p\"\n    }}\n}}\n");
     let found = diagnose(&source);
     assert!(
-        found.iter().any(|d| d.code == "E0110"
-            && d.message == "`Shown` is not a trait"),
+        found
+            .iter()
+            .any(|d| d.code == "E0110" && d.message == "`Shown` is not a trait"),
         "{found:?}"
     );
 }
@@ -148,10 +153,7 @@ fn an_impl_of_no_trait_any_is_refused() {
 fn a_trait_written_twice_is_refused() {
     let source = format!("{SHOW}\ntrait Show {{\n    fn other(self)\n}}\n");
     let found = diagnose(&source);
-    assert!(
-        found.iter().any(|d| d.code == "E0111"),
-        "{found:?}"
-    );
+    assert!(found.iter().any(|d| d.code == "E0111"), "{found:?}");
 }
 
 #[test]
@@ -177,7 +179,8 @@ impl kinds.Show for shapes.Shape {
     let found = diagnose(source);
     assert!(
         found.iter().any(|d| d.code == "E0306"
-            && d.message.contains("may not write `impl kinds.Show for shapes.Shape`")),
+            && d.message
+                .contains("may not write `impl kinds.Show for shapes.Shape`")),
         "{found:?}"
     );
 }

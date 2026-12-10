@@ -307,6 +307,29 @@ fn visit_decls(
                     );
                 }
             }
+            Decl::Trait(definition) => {
+                check(
+                    &definition.name,
+                    home,
+                    wanted_home,
+                    focus,
+                    trait_signature(definition),
+                    found,
+                );
+                if found.is_some() {
+                    return;
+                }
+                for method in &definition.methods {
+                    check(
+                        &method.name,
+                        home,
+                        wanted_home,
+                        focus,
+                        fn_signature(method),
+                        found,
+                    );
+                }
+            }
             other => {
                 let (name, signature) = match other {
                     Decl::Fn(function) => (Some(&function.name), Some(fn_signature(function))),
@@ -421,6 +444,35 @@ fn check(
     }
 }
 
+/// A trait as the editor sees it: its name and the methods it asks for.
+fn trait_signature(definition: &dux_ast::TraitDecl) -> String {
+    format!(
+        "trait {}{} {{\n{}\n}}",
+        definition.name.name,
+        type_params(&definition.type_params),
+        definition
+            .methods
+            .iter()
+            .map(fn_signature)
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
+/// A parameter as it reads. A method's own value is written `self`, and that
+/// is what the editor should show rather than the `Self` the parser kept.
+fn param_text(param: &dux_ast::Param) -> String {
+    if param.name.name == "self"
+        && matches!(
+            &param.ty,
+            dux_ast::Type::Named { name, args, .. } if name == "Self" && args.is_empty()
+        )
+    {
+        return "self".to_string();
+    }
+    format!("{}: {}", param.name.name, type_text(&param.ty))
+}
+
 fn fn_signature(function: &FnDecl) -> String {
     format!(
         "fn {}{}({}){}",
@@ -429,7 +481,7 @@ fn fn_signature(function: &FnDecl) -> String {
         function
             .params
             .iter()
-            .map(|param| format!("{}: {}", param.name.name, type_text(&param.ty)))
+            .map(param_text)
             .collect::<Vec<_>>()
             .join(", "),
         function

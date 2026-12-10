@@ -710,9 +710,7 @@ pub enum Stmt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForKind {
     /// The loop a `bool` runs: the body runs for as long as the condition holds.
-    Condition {
-        cond: Expr,
-    },
+    Condition { cond: Expr },
     ThreeClause {
         init: Box<Stmt>,
         cond: Expr,

@@ -776,8 +776,7 @@ impl<'a> Parser<'a> {
         // extends one type, and names its parameters after the type's own.
         let impl_params = self.type_params();
         let first = self.expect_path_name("the type an impl block extends");
-        if self.at_keyword(Keyword::For)
-            || (self.at_punct(Punct::Lt) && self.at_trait_arguments())
+        if self.at_keyword(Keyword::For) || (self.at_punct(Punct::Lt) && self.at_trait_arguments())
         {
             return self.trait_impl(start, impl_params, first);
         }
@@ -1170,7 +1169,10 @@ impl<'a> Parser<'a> {
         if let Some(word) = reserved(token.kind) {
             self.error(
                 &token,
-                format!("`{word}` is a reserved word, not a type: {}", reserved_note(word)),
+                format!(
+                    "`{word}` is a reserved word, not a type: {}",
+                    reserved_note(word)
+                ),
             );
             self.bump();
             return Type::Error { span: token.span };
@@ -3198,9 +3200,8 @@ impl<'a> Parser<'a> {
     /// A diagnostic pinned to a span the parser already has, for the times a
     /// word is in the wrong place rather than missing.
     fn error_at(&mut self, span: Span, message: impl Into<String>) {
-        self.diagnostics.push(
-            Diagnostic::error(CODE_UNEXPECTED_TOKEN, message).with_span(span),
-        );
+        self.diagnostics
+            .push(Diagnostic::error(CODE_UNEXPECTED_TOKEN, message).with_span(span));
     }
 }
 
@@ -4389,7 +4390,8 @@ struct Block {
                         ..
                     }
                 ),
-                "expected a condition loop, found {statement:?}");
+                "expected a condition loop, found {statement:?}"
+            );
         }
     }
 
@@ -4571,9 +4573,8 @@ struct Block {
 
     #[test]
     fn an_extern_block_declares_and_never_defines() {
-        let (program, diagnostics) = parse_text(
-            "extern \"C\" {\n    fn puts(s: *u8) -> i32;\n    fn plain() -> i32\n}",
-        );
+        let (program, diagnostics) =
+            parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32;\n    fn plain() -> i32\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let dux_ast::Decl::Extern(block) = &program.decls[0] else {
             panic!("an extern block");
@@ -4581,7 +4582,8 @@ struct Block {
         assert_eq!(block.functions.len(), 2);
         assert!(block.functions.iter().all(|f| f.body.stmts.is_empty()));
 
-        let (_, diagnostics) = parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");
+        let (_, diagnostics) =
+            parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");
         assert!(
             diagnostics
                 .iter()
@@ -4613,8 +4615,7 @@ struct Block {
 
     #[test]
     fn a_trait_method_may_end_with_a_semicolon() {
-        let (program, diagnostics) =
-            parse_text("pub trait Key {\n    fn hash(self) -> u64;\n}");
+        let (program, diagnostics) = parse_text("pub trait Key {\n    fn hash(self) -> u64;\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let Decl::Trait(definition) = &program.decls[0] else {
             panic!("a trait declaration")
@@ -4745,7 +4746,9 @@ struct Block {
         ] {
             let (_, diagnostics) = parse_text(source);
             assert!(
-                diagnostics.iter().any(|d| d.message.contains("a parameter is")),
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("a parameter is")),
                 "{source} puts `impl Trait` where no caller can pick a type: {diagnostics:?}"
             );
         }
@@ -4753,9 +4756,8 @@ struct Block {
 
     #[test]
     fn naming_the_anonymous_makes_a_bounded_parameter_of_it() {
-        let (mut program, diagnostics) = parse_text(
-            "fn pair(one: impl Show, other: impl Show) {\n}\n\nfn lone(x: i32) {\n}",
-        );
+        let (mut program, diagnostics) =
+            parse_text("fn pair(one: impl Show, other: impl Show) {\n}\n\nfn lone(x: i32) {\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         program.name_the_anonymous();
         let dux_ast::Decl::Fn(function) = &program.decls[0] else {
@@ -4808,7 +4810,9 @@ struct Block {
     fn a_bound_that_is_not_a_trait_is_refused_by_name() {
         let (_, diagnostics) = parse_text("fn f<T: Self>(x: i32) {\n}");
         assert!(
-            diagnostics.iter().any(|d| d.message.contains("not a trait")),
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("not a trait")),
             "`Self` is a word of the grammar, not a trait: {diagnostics:?}"
         );
     }
@@ -4819,7 +4823,10 @@ struct Block {
         let (program, diagnostics) = parse_text(source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let text = dux_ast::fmt::format(&program, &[], "").text;
-        assert_eq!(text, source, "what the formatter writes is what the parser reads");
+        assert_eq!(
+            text, source,
+            "what the formatter writes is what the parser reads"
+        );
         let (again, diagnostics) = parse_text(&text);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert_eq!(

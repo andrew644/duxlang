@@ -330,3 +330,49 @@ fn a_change_to_the_buffer_re_reports_the_diagnostic() {
         reports[1]
     );
 }
+
+#[test]
+fn a_trait_answers_the_editor_too() {
+    let dir = Path::new(SCRATCH_DIR).join("lsp_traits");
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let path = dir.join("app.dux");
+    let text = "package main\n\ntrait Loud {\n    fn loud(self) -> string\n}\n\nstruct Cell {\n    row: i32,\n}\n\nimpl Loud for Cell {\n    fn loud(self) -> string {\n        return $\"row {self.row}\"\n    }\n}\n\nfn main() {\n    a := Cell { row: 1 }\n    word := a.loud()\n    println(word)\n}\n";
+    std::fs::write(&path, text).expect("the program is written");
+    let uri = uri_of(&path);
+
+    let mut wire = request(1, "initialize", json!({"capabilities": {}}));
+    wire.extend(open_document(&uri, text));
+    // The caret on the trait's own name.
+    let at_trait = json!({"textDocument": {"uri": uri}, "position": position(2, 7)});
+    wire.extend(request(2, "textDocument/hover", at_trait));
+    // The caret on `Loud` where an `impl` names it: that is a use of the trait.
+    let at_impl = json!({"textDocument": {"uri": uri}, "position": position(10, 6)});
+    wire.extend(request(3, "textDocument/definition", at_impl));
+    // The caret on the method's name, where the `impl` writes it.
+    let at_method = json!({"textDocument": {"uri": uri}, "position": position(11, 8)});
+    wire.extend(request(4, "textDocument/hover", at_method.clone()));
+    wire.extend(request(5, "textDocument/definition", at_method));
+    wire.extend(notify("exit", json!({})));
+    let messages = conversation(&wire);
+
+    assert_eq!(
+        replied(&messages, 2)["result"]["contents"]["value"],
+        json!("```dux\ntrait Loud {\nfn loud(self) -> string\n}\n```"),
+        "hover says what the trait asks for"
+    );
+    assert_eq!(
+        replied(&messages, 3)["result"][0]["range"]["start"],
+        json!({"line": 2, "character": 6}),
+        "an `impl` naming a trait leads to where the trait is written"
+    );
+    assert_eq!(
+        replied(&messages, 4)["result"]["contents"]["value"],
+        json!("```dux\nfn loud(self) -> string\n```"),
+        "the method is hoverable, and its receiver reads as it was written"
+    );
+    assert_eq!(
+        replied(&messages, 5)["result"][0]["range"]["start"],
+        json!({"line": 3, "character": 7}),
+        "the name is written first where the trait asks for it, so that is where it leads"
+    );
+}

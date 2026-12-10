@@ -132,9 +132,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                         methods: definition
                             .methods
                             .iter()
-                            .map(|method| {
-                                (method.name.name.clone(), !method.body.stmts.is_empty())
-                            })
+                            .map(|method| (method.name.name.clone(), !method.body.stmts.is_empty()))
                             .collect(),
                     },
                 );
@@ -166,7 +164,14 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                 }
             }
             Decl::Impl(block) => {
-                impl_block(&traits, &types, &entry.home, block, &mut pairs, &mut diagnostics);
+                impl_block(
+                    &traits,
+                    &types,
+                    &entry.home,
+                    block,
+                    &mut pairs,
+                    &mut diagnostics,
+                );
             }
             _ => {}
         }
@@ -260,7 +265,10 @@ fn impl_block(
             diagnostics.push(
                 Diagnostic::error(
                     code::DUPLICATE_TRAIT_IMPL,
-                    format!("`impl {named} for {}` is written twice", block.type_name.name),
+                    format!(
+                        "`impl {named} for {}` is written twice",
+                        block.type_name.name
+                    ),
                 )
                 .with_note("one `impl` of a trait for a type: the program picks one implementation")
                 .with_span(block.span),
@@ -276,7 +284,10 @@ fn impl_block(
         diagnostics.push(
             Diagnostic::error(
                 code::ORPHAN_IMPL,
-                format!("this module may not write `impl {named} for {}`", block.type_name.name),
+                format!(
+                    "this module may not write `impl {named} for {}`",
+                    block.type_name.name
+                ),
             )
             .with_note(format!(
                 "an `impl` is written where the trait or the type is declared: `{named}` is \

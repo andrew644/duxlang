@@ -11,7 +11,10 @@ const PRELUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/prelude.du
 /// see it would report a program that is fine.
 fn prelude_decls() -> Vec<dux_ast::Decl> {
     let mut sources = SourceMap::new();
-    let file = sources.add("prelude.dux", std::fs::read_to_string(PRELUDE).expect("prelude"));
+    let file = sources.add(
+        "prelude.dux",
+        std::fs::read_to_string(PRELUDE).expect("prelude"),
+    );
     let lexed = dux_lexer::lex(&sources, file);
     let parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
@@ -530,10 +533,7 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
             continue;
         }
         let mut program = parsed.program.clone();
-        program.decls = prelude_decls()
-            .into_iter()
-            .chain(program.decls)
-            .collect();
+        program.decls = prelude_decls().into_iter().chain(program.decls).collect();
         let diagnostics = resolve(&program).diagnostics;
         if !diagnostics.is_empty() {
             offenders.push(format!(

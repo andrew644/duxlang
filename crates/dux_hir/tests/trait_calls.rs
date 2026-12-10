@@ -162,9 +162,7 @@ fn main() {{
     let found = codes(&source);
     assert_eq!(found, ["E0300"], "{found:?}");
     assert!(
-        reports[0]
-            .message
-            .contains("no `impl Ord for Pair`"),
+        reports[0].message.contains("no `impl Ord for Pair`"),
         "{}",
         reports[0].message
     );
@@ -505,9 +503,7 @@ fn main() {
     let reports = diagnose(source);
     assert_eq!(codes(source), ["E0300"], "{reports:?}");
     assert!(
-        reports[0]
-            .message
-            .contains("no `impl Ord for Loose`"),
+        reports[0].message.contains("no `impl Ord for Loose`"),
         "{}",
         reports[0].message
     );

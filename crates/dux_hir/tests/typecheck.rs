@@ -1898,11 +1898,8 @@ fn a_blank_body_is_e0206() {
         "a function that does nothing says so"
     );
     assert_eq!(
-        codes(
-            "extern \"C\" {\n    fn puts(s: *char) -> i32\n}\n\nfn main() { println(\"hi\") }"
-        ),
+        codes("extern \"C\" {\n    fn puts(s: *char) -> i32\n}\n\nfn main() { println(\"hi\") }"),
         Vec::<&'static str>::new(),
         "an `extern` block declares, so its functions carry no body"
     );
 }
-

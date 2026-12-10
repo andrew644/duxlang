@@ -1243,11 +1243,7 @@ impl Emitter {
                 };
                 for method in &block.methods {
                     self.generic_methods.insert(
-                        format!(
-                            "{}.{through}{}",
-                            block.type_name.name,
-                            method.name.name,
-                        ),
+                        format!("{}.{through}{}", block.type_name.name, method.name.name,),
                         Box::leak(Box::new(method.clone())),
                     );
                 }
@@ -1553,7 +1549,9 @@ impl Emitter {
     /// call that spells the trait out says which trait, whatever else the type
     /// stands behind.
     fn brought(&self, owner: &str, method: &str, through: Option<&str>) -> Option<String> {
-        let held = self.brought_by.get(&(owner.to_string(), method.to_string()));
+        let held = self
+            .brought_by
+            .get(&(owner.to_string(), method.to_string()));
         if let Some(named) = through {
             let found = held?.iter().find(|brought| same_trait(brought, named))?;
             return Some(format!("{found}.{method}"));
@@ -1602,7 +1600,11 @@ impl Emitter {
         // A sum type with parameters says nothing until they are said: the
         // `impl` of a generic sum type reaches the module one receiver at a
         // time, and there the receiver spells the types itself.
-        if self.shapes.get(owner).is_some_and(|shape| shape.params.is_empty()) {
+        if self
+            .shapes
+            .get(owner)
+            .is_some_and(|shape| shape.params.is_empty())
+        {
             return self.enum_type_of(owner, &[]);
         }
         None
@@ -1616,8 +1618,10 @@ impl Emitter {
             let Decl::Trait(definition) = entry.decl else {
                 continue;
             };
-            self.traits
-                .insert(format!("{}{}", entry.home, definition.name.name), definition.clone());
+            self.traits.insert(
+                format!("{}{}", entry.home, definition.name.name),
+                definition.clone(),
+            );
         }
     }
 
@@ -9797,12 +9801,7 @@ impl Emitter {
 
     /// The address of the function kept under `named`, and the shape calling
     /// it through that address has to agree with.
-    fn function_under(
-        &mut self,
-        named: &str,
-        operand: &Expr,
-        span: Span,
-    ) -> Option<Typed> {
+    fn function_under(&mut self, named: &str, operand: &Expr, span: Span) -> Option<Typed> {
         if !self.reachable(named, span) {
             return None;
         }
@@ -10145,10 +10144,7 @@ impl Emitter {
                 args: shape.args.clone(),
                 as_ty: DuxType::Enum(shape),
             },
-            _ if self
-                .brought(&base_ty.name(), &name.name, through)
-                .is_some() =>
-            {
+            _ if self.brought(&base_ty.name(), &name.name, through).is_some() => {
                 // A primitive stands behind traits like any other type: the
                 // `impl Ord for i32` the program wrote is the `impl` a call
                 // like `a.less(b)` reaches, and the value is passed as the
@@ -12871,11 +12867,7 @@ fn same_trait(written: &str, named: &str) -> bool {
         || named.ends_with(&format!(".{written}"))
 }
 
-fn named_in(
-    home: &str,
-    decl: &Decl,
-    declared: &std::collections::HashSet<String>,
-) -> Decl {
+fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String>) -> Decl {
     let mut decl = decl.clone();
     match &mut decl {
         Decl::Fn(function) => function.name.name = format!("{home}{}", function.name.name),
@@ -12889,8 +12881,7 @@ fn named_in(
             // A trait named here may live in another module, and a name with
             // a module in front of it has already said where it lives.
             if let Some(named) = &mut block.trait_name {
-                if !named.name.contains('.')
-                    && declared.contains(&format!("{home}{}", named.name))
+                if !named.name.contains('.') && declared.contains(&format!("{home}{}", named.name))
                 {
                     named.name = format!("{home}{}", named.name);
                 }
