@@ -13,6 +13,15 @@
 // from the context, and the comment on each says which. None of them keeps a
 // reference to what it built.
 
+// `string` ordered by its bytes: the `impl` of the prelude's `Ord` lives here,
+// beside the comparison it delegates to. Both the trait and the type belong to
+// no module, so this module is as good a place as any to write it.
+impl Ord for string {
+    fn less(self, other: string) -> bool {
+        return strings.less(self, other)
+    }
+}
+
 // Order, byte by byte, which is what "put these words in order" means. `less`
 // is the answer `<` would give if text had one.
 #[no_context]

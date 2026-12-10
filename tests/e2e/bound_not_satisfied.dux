@@ -2,16 +2,8 @@
 package main
 
 // A parameter that carries a bound can be handed on to another generic, but
-// only for the bounds it actually carries: `U` stands behind `Show`, and that
-// is all `smallest` is told.
-
-trait Ord {
-    fn less(self, other: Self) -> bool
-}
-
-trait Show {
-    fn show(self) -> i32
-}
+// only for the bounds it actually carries: `V` stands behind `Show`, and that
+// is all `smallest` is told. Both traits here are the prelude's own.
 
 struct Pair {
     a: i32,
@@ -24,19 +16,22 @@ impl Ord for Pair {
 }
 
 impl Show for Pair {
-    fn show(self) -> i32 {
-        return self.a
+    fn show(self) -> string {
+        return $"pair of {self.a}"
     }
 }
 
 fn smallest<T: Ord>(a: T, b: T) -> T {
-    return if a.less(b) { a } else { b }
+    if a.less(b) {
+        return a
+    }
+    return b
 }
 
-fn shown<U: Show>(a: U, b: U) -> i32 {
+fn both<V: Show>(a: V, b: V) -> string {
     return smallest(a, b).show()
 }
 
 fn main() {
-    println($"{}", shown(Pair { a: 3 }, Pair { a: 4 }))
+    println(both(Pair { a: 1 }, Pair { a: 2 }))
 }

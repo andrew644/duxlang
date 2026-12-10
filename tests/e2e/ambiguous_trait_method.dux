@@ -2,9 +2,9 @@
 package main
 
 // Two traits bring the same name to one type, so the call cannot say which
-// method it means. Spell one out: `Show.show(v)`.
+// method it means. Spell one out: `Mark.name(v)`.
 
-trait Show {
+trait Mark {
     fn name(self) -> i32
 }
 
@@ -16,7 +16,7 @@ struct Job {
     id: i32,
 }
 
-impl Show for Job {
+impl Mark for Job {
     fn name(self) -> i32 {
         return self.id
     }

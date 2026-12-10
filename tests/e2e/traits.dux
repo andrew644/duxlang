@@ -1,54 +1,47 @@
 package main
 
-// A trait says what many types can do; an `impl` brings it to one of them.
-// Nothing here is decided at run time: each call reaches one method, and the
-// method reaches the module in the shape the call asked for.
+// A trait of the program's own: the prelude's `Show`, `Eq`, `Ord` and `Key`
+// cover comparing, showing and hashing; a trait written here says what a
+// generic of the program's own needs.
 
-trait Show {
-    fn show(self) -> i32
-
-    fn twice(self) -> i32 {
-        return self.show() + self.show()
-    }
+trait Named {
+    fn name(self) -> string
 }
 
-trait Ord {
-    fn less(self, other: Self) -> bool
+trait Ranked {
+    fn rank(self) -> i32
 
-    // A default is written once and belongs to every `impl` of the trait,
-    // which is what lets an `impl` say one method and still answer for others.
-    fn not_less(self, other: Self) -> bool {
-        return !other.less(self)
+    fn ahead_of(self, other: Self) -> bool {
+        return self.rank().greater(other.rank())
     }
 }
 
 struct Vec3 {
     x: i32,
     y: i32,
+    z: i32,
 }
 
-impl Show for Vec3 {
-    fn show(self) -> i32 {
-        return self.x * 10 + self.y
+impl Named for Vec3 {
+    fn name(self) -> string {
+        return "vec3"
     }
 }
 
-struct Wrapper<T> {
-    value: T,
-    tag: i32,
-}
-
-// A generic `impl` of a trait is one `impl` for every thing it wraps, and
-// reaches machine code once per thing a program actually fills it with.
-impl<T> Show for Wrapper<T> {
-    fn show(self) -> i32 {
-        return self.tag
+impl Ranked for Vec3 {
+    fn rank(self) -> i32 {
+        return self.x + self.y + self.z
     }
 }
 
-impl Ord for i32 {
-    fn less(self, other: i32) -> bool {
-        return self < other
+struct Pair<T> {
+    first: T,
+    second: T,
+}
+
+impl<T: Named> Named for Pair<T> {
+    fn name(self) -> string {
+        return $"{self.first.name()} and {self.second.name()}"
     }
 }
 
@@ -57,44 +50,71 @@ enum Shape {
     Square(i32),
 }
 
-impl Show for Shape {
-    fn show(self) -> i32 {
-        return match self {
-            Shape::Circle(r) => r,
-            Shape::Square(s) => s * s,
+impl Named for Shape {
+    fn name(self) -> string {
+        match self {
+            Shape::Circle(r) => return $"circle of {r}",
+            Shape::Square(side) => return $"square of {side}",
         }
     }
 }
 
-// A parameter that carries a bound may call what the bound names, and the
-// method it reaches depends on what the call brings.
-fn smallest<T: Ord>(a: T, b: T) -> T {
-    return if a.less(b) { a } else { b }
+impl Ranked for Shape {
+    fn rank(self) -> i32 {
+        match self {
+            Shape::Circle(r) => return r,
+            Shape::Square(side) => return side * side,
+        }
+    }
 }
 
-fn loud<T: Show>(thing: T) -> i32 {
-    return thing.twice()
+// `bool` answers for itself in the prelude; the methods are there without a
+// line written here.
+impl Named for bool {
+    fn name(self) -> string {
+        if self {
+            return "yes"
+        }
+        return "no"
+    }
+}
+
+// A generic that asks for a trait. The body is typechecked once with `T`
+// standing behind `Named`, and every call makes its own copy.
+fn describe<T: Named>(thing: T) -> string {
+    return $"a named {thing.name()}"
+}
+
+fn loudest<T: Ranked>(a: T, b: T) -> string {
+    if a.ahead_of(b) {
+        return $"first is ahead by {a.rank() - b.rank()}"
+    }
+    return $"second is ahead by {b.rank() - a.rank()}"
+}
+
+// The default reaches the trait by name as well as through the value.
+fn first_name<T: Named>(a: T, b: T) -> string {
+    return Named.name(a)
 }
 
 fn main() {
-    v := Vec3 { x: 1, y: 2 }
-    w := Wrapper<string> { value: "hi", tag: 7 }
-    box := Wrapper<bool> { value: true, tag: 20 }
-    s := Shape::Square(3)
-    c := Shape::Circle(5)
+    p := Vec3 { x: 1, y: 2, z: 3 }
+    q := Vec3 { x: 9, y: 0, z: 0 }
+    println(describe(p))
+    println($"{} vs {}: {}", p.name(), q.name(), loudest(p, q))
 
-    println($"{} {}", v.show(), v.twice())
-    println($"{} {}", w.show(), box.show())
-    println($"{} {}", s.show(), c.show())
+    pair := Pair<Vec3> { first: p, second: q }
+    println(describe(pair))
 
-    println($"{}", smallest(7, 3))
-    println($"{}", Show.show(v))
-    if 3.less(5) {
-        println("three is less than five")
-    }
-    if 9.not_less(5) {
-        println("nine is not below five")
-    }
+    println(describe(Shape::Circle(4)))
+    println(loudest(Shape::Circle(4), Shape::Square(3)))
 
-    println($"{} {}", loud(v), loud(w))
+    println(describe(true))
+    println($"{} {false.name()}", Named.name(true))
+
+    // The prelude's traits are in scope for everything, so a number
+    // compares itself by name as well as by operator.
+    println($"{} {}", 3.less(5), 3.at_least(3))
+    println($"{}", true.same(false))
+    println($"{}", first_name(p, q))
 }

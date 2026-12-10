@@ -3956,11 +3956,7 @@ impl<'a> Checker<'a> {
             };
             self.home = entry.home.clone();
             let named = self.trait_written(&written.name);
-            let owner = if block.type_name.name.contains('.') {
-                block.type_name.name.clone()
-            } else {
-                named_owner(&self.home, &block.type_name.name)
-            };
+            let owner = owner_named(&self.home, &block.type_name.name);
             self.impls.push(TraitImpl {
                 named,
                 owner,
@@ -4059,7 +4055,7 @@ impl<'a> Checker<'a> {
     /// asked, and every body is read with `Self` standing for the type that
     /// implements.
     fn trait_impl_block(&mut self, block: &ImplDecl) {
-        let owner = named_owner(&self.home, &block.type_name.name);
+        let owner = owner_named(&self.home, &block.type_name.name);
         let arguments: Vec<Ty> = block
             .type_args
             .iter()
@@ -4274,7 +4270,10 @@ impl<'a> Checker<'a> {
             asked,
             decl,
         };
-        Some(self.call_through(&stood, &reached, args, span))
+        // The first argument is what the method is called on. It is the
+        // receiver, not an argument, exactly as it is when the call walks off
+        // a dot.
+        Some(self.call_through(&stood, &reached, &args[1..], span))
     }
 
     /// A call that reaches its method through a trait rather than through the
@@ -4413,6 +4412,10 @@ impl<'a> Checker<'a> {
     /// receiver's arguments in place of the `impl`'s parameters.
     fn call_through(&mut self, stood: &Ty, reached: &Through, args: &[Expr], span: Span) -> Ty {
         let saved = std::mem::take(&mut self.instantiation);
+        // What `Self` stands for is the type the receiver has, and a literal
+        // has the type it would be written as: the `Self` of `3.at_least(4)`
+        // is `int`, not the literal 3.
+        let stood = &settled(stood);
         self.instantiation = vec![("Self".to_string(), stood.clone())];
         let mut answered = true;
         if let Some(imp) = &reached.imp {
@@ -4520,7 +4523,7 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|param| (param.name.name.clone(), self.parameter(param)))
             .collect();
-        let owner = named_owner(&self.home, &block.type_name.name);
+        let owner = owner_named(&self.home, &block.type_name.name);
         // A bare `self` names the type the `impl` extends, filled with that
         // `impl`'s own parameters: a method of `impl Cell<T>` reads its
         // receiver as `Cell<T>`, symbolic and all.
@@ -5028,7 +5031,7 @@ impl<'a> Checker<'a> {
                         // own table.
                         continue;
                     }
-                    let owner = named_owner(&home, &block.owner_of(method));
+                    let owner = owner_named(&home, &block.owner_of(method));
                     let mut signature = self.signature(method, false);
                     let mut written = method.params.clone();
                     let receiver = if !written.is_empty() && written[0].name.name == "self" {
@@ -5097,6 +5100,28 @@ fn named_owner(home: &str, name: &str) -> String {
     format!("{home}{name}")
 }
 
+/// The type an `impl` is about, by the name that reaches it from wherever the
+/// `impl` was written. A built-in belongs to no module, so no module's name
+/// goes in front of it; a name already written with a module in front of it
+/// has said where it lives.
+/// The type a value of this shape is written as when the language needs to
+/// name one: a literal number is an `int` or a `float`, which is what an
+/// `impl` of a trait is written against.
+fn settled(ty: &Ty) -> Ty {
+    match ty {
+        Ty::IntConst(_) => Ty::I32,
+        Ty::FloatConst(_) => Ty::F64,
+        other => other.clone(),
+    }
+}
+
+fn owner_named(home: &str, name: &str) -> String {
+    if name.contains('.') || primitive(name).is_some() {
+        return name.to_string();
+    }
+    named_owner(home, name)
+}
+
 /// The name an `impl` of a trait is written under: a record by the name it is
 /// known by, a primitive spelled the way the checker spells it. Together with
 /// `impl_key` it answers the one question an `impl` gets asked: does this type
@@ -5104,6 +5129,11 @@ fn named_owner(home: &str, name: &str) -> String {
 fn impl_key(ty: &Ty) -> Option<String> {
     match ty {
         Ty::Opaque | Ty::Never | Ty::Unit | Ty::Param { .. } => None,
+        // A literal is not a type of its own: the number written bare is an
+        // `int` and the one with a point is a `float`, which is what the `impl`
+        // of a trait was written for.
+        Ty::IntConst(_) => Some("i32".to_string()),
+        Ty::FloatConst(_) => Some("f64".to_string()),
         Ty::Struct(name) | Ty::Instance { name, .. } | Ty::Enum { name, .. } => Some(name.clone()),
         _ => Some(ty.name()),
     }

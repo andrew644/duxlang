@@ -1,3 +1,321 @@
+// Four type classes (docs/traits.md). The operators keep the rules the lattice
+// gives them; these are the *named* methods a bound asks for, so a generic can
+// say what it needs of a type and a library algorithm can be written once for
+// every type that answers. The built-ins answer for themselves here, in the
+// language: `int`, `rune` and `i32` are one type written three ways, so one
+// `impl` covers all three, and `string`'s `less` lives with the other text
+// functions in `std/strings`.
+
+trait Show {
+    fn show(self) -> string
+}
+
+trait Eq {
+    fn same(self, other: Self) -> bool
+}
+
+trait Ord {
+    fn less(self, other: Self) -> bool
+
+    fn not_less(self, other: Self) -> bool {
+        return !other.less(self)
+    }
+
+    fn greater(self, other: Self) -> bool {
+        return other.less(self)
+    }
+
+    fn at_least(self, other: Self) -> bool {
+        return !self.less(other)
+    }
+}
+
+// What `HashMap` probes by. `same` comes from `Eq`, which a key type is asked
+// for alongside: two traits bringing one name to one type make a call nobody
+// can answer, and the library has no business creating one.
+trait Key {
+    fn hash(self) -> u64
+}
+
+impl Show for bool {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for bool {
+    fn same(self, other: bool) -> bool {
+        if self {
+            return other
+        }
+        return !other
+    }
+}
+
+impl Key for bool {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for string {
+    fn show(self) -> string {
+        return self
+    }
+}
+
+impl Eq for string {
+    fn same(self, other: string) -> bool {
+        return self == other
+    }
+}
+
+impl Key for string {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for i8 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for i8 {
+    fn same(self, other: i8) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for i8 {
+    fn less(self, other: i8) -> bool {
+        return self < other
+    }
+}
+
+impl Key for i8 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for i16 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for i16 {
+    fn same(self, other: i16) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for i16 {
+    fn less(self, other: i16) -> bool {
+        return self < other
+    }
+}
+
+impl Key for i16 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for i32 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for i32 {
+    fn same(self, other: i32) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for i32 {
+    fn less(self, other: i32) -> bool {
+        return self < other
+    }
+}
+
+impl Key for i32 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for i64 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for i64 {
+    fn same(self, other: i64) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for i64 {
+    fn less(self, other: i64) -> bool {
+        return self < other
+    }
+}
+
+impl Key for i64 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for u8 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for u8 {
+    fn same(self, other: u8) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for u8 {
+    fn less(self, other: u8) -> bool {
+        return self < other
+    }
+}
+
+impl Key for u8 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for u16 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for u16 {
+    fn same(self, other: u16) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for u16 {
+    fn less(self, other: u16) -> bool {
+        return self < other
+    }
+}
+
+impl Key for u16 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for u32 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for u32 {
+    fn same(self, other: u32) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for u32 {
+    fn less(self, other: u32) -> bool {
+        return self < other
+    }
+}
+
+impl Key for u32 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for u64 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for u64 {
+    fn same(self, other: u64) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for u64 {
+    fn less(self, other: u64) -> bool {
+        return self < other
+    }
+}
+
+impl Key for u64 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for f32 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for f32 {
+    fn same(self, other: f32) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for f32 {
+    fn less(self, other: f32) -> bool {
+        return self < other
+    }
+}
+
+impl Key for f32 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
+impl Show for f64 {
+    fn show(self) -> string {
+        return $"{self}"
+    }
+}
+
+impl Eq for f64 {
+    fn same(self, other: f64) -> bool {
+        return self == other
+    }
+}
+
+impl Ord for f64 {
+    fn less(self, other: f64) -> bool {
+        return self < other
+    }
+}
+
+impl Key for f64 {
+    fn hash(self) -> u64 {
+        return hash(self)
+    }
+}
+
 // The prelude: ordinary Dux, read into every program (DESIGN 3.1). `Option`
 // and `Result` are the two predeclared enums; everything else the language
 // uses through them is written here, in the language.

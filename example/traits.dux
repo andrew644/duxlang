@@ -1,109 +1,155 @@
 package main
 
-// A trait says what many types can do; an `impl` brings it to one of them.
-// Nothing is decided at run time: a call reaches one method, chosen while the
-// program is being compiled, and a generic is read again for each type the
-// call brings. There are no trait objects — `dyn` is reserved for a thing this
-// language does not do.
-trait Show {
-    fn show(self) -> i32;
+import "std/strings"
 
-    // A default belongs to every `impl` of the trait that does not write the
-    // method itself, and is checked once, here, with `Self` for whatever type
-    // comes to implement it.
-    fn twice(self) -> i32 {
-        return self.show() + self.show()
+// Traits, from the outside. Four of them come with the language — `Show`,
+// `Eq`, `Ord` and `Key` (std/prelude.dux) — and a program writes more of its
+// own the same way. A type answers a trait by writing `impl Trait for Type`;
+// a generic asks for one by writing a bound.
+
+// A trait of this program's own. A method written with a body is a default:
+// an `impl` takes it as it stands unless it writes its own. `Self` is the
+// type that implements the trait.
+trait Named {
+    fn name(self) -> string
+
+    fn labelled(self) -> string {
+        return $"[{self.name()}]"
     }
 }
 
-trait Ord {
-    fn less(self, other: Self) -> bool;
+struct Cell {
+    row: i32,
+    col: i32,
+}
 
-    fn not_less(self, other: Self) -> bool {
-        return !other.less(self)
+impl Named for Cell {
+    fn name(self) -> string {
+        return $"cell {self.row}:{self.col}"
     }
 }
 
-struct Vec3 {
-    x: i32,
-    y: i32,
-}
-
-impl Show for Vec3 {
-    fn show(self) -> i32 {
-        return self.x * 10 + self.y
+// The traits the language asks of a value that can be printed, compared and
+// used as a key. There is no derive yet, so they are written by hand.
+impl Show for Cell {
+    fn show(self) -> string {
+        return $"{self.row}x{self.col}"
     }
 }
 
-// One type may stand behind several traits, and then a plain call says which
-// method it means by the name: `show` comes from `Show`, `length` from `Ord`.
-impl Ord for Vec3 {
-    fn less(self, other: Vec3) -> bool {
-        return self.x * self.x + self.y * self.y < other.x * other.x + other.y * other.y
+impl Eq for Cell {
+    fn same(self, other: Cell) -> bool {
+        return self.row == other.row && self.col == other.col
     }
 }
 
-// A sum type owns methods too, and a method of one may match on itself.
-enum Shape {
-    Circle(i32)
-    Square(i32)
+impl Ord for Cell {
+    fn less(self, other: Cell) -> bool {
+        if self.row < other.row {
+            return true
+        }
+        if self.row > other.row {
+            return false
+        }
+        return self.col < other.col
+    }
 }
 
-impl Show for Shape {
-    fn show(self) -> i32 {
-        return match self {
-            Shape::Circle(r) => r,
-            Shape::Square(s) => s * s,
+impl Key for Cell {
+    fn hash(self) -> u64 {
+        return hash(self.row) ^ hash(self.col)
+    }
+}
+
+// A sum type answers a trait as a whole, one arm at a time inside.
+enum Slot {
+    Room(Cell),
+    Corridor(i32),
+    Empty,
+}
+
+impl Named for Slot {
+    fn name(self) -> string {
+        match self {
+            Slot::Room(cell) => return cell.name(),
+            Slot::Corridor(length) => return $"corridor of {length}",
+            Slot::Empty => return "empty slot",
         }
     }
 }
 
-// A built-in is a type like any other, so a comparison the lattice already
-// answers is writable as a named method too.
-impl Ord for i32 {
-    fn less(self, other: i32) -> bool {
-        return self < other
+// One `impl` covers every `Basket<T>` whose contents answer `Named`. The
+// method is compiled again for each `T` it is actually asked for.
+struct Basket<T> {
+    items: []T,
+}
+
+impl<T: Named> Named for Basket<T> {
+    fn name(self) -> string {
+        return $"basket of {self.items.len()}"
     }
 }
 
-// One `impl` for every thing a generic record wraps, and machine code for
-// each thing a program actually fills it with.
-struct Wrapper<T> {
-    value: T,
-    tag: i32,
+// A generic that asks for a trait. Inside the body `thing` is not a known
+// type: it is a parameter standing behind `Named`, and the call decides which
+// method runs by deciding which type came in.
+fn describe<T: Named>(thing: T) -> string {
+    return $"this is {thing.name()}"
 }
 
-impl<T> Show for Wrapper<T> {
-    fn show(self) -> i32 {
-        return self.tag
+// Two traits asked of one parameter, and `Ord`'s defaults used as if they
+// were written here.
+fn ordered<T: Ord + Show>(a: T, b: T) -> string {
+    if a.less(b) {
+        return $"{a.show()} before {b.show()}"
     }
+    return $"{b.show()} before {a.show()}"
 }
 
-// A parameter that carries a bound may call what the bound names. What it
-// reaches depends on what the call brings, and a call that brings a type with
-// no `impl` of the bound is refused where it is written.
-fn smallest<T: Ord>(a: T, b: T) -> T {
-    return if a.less(b) {
-        a
-    } else {
-        b
+// A call that names the trait, which is how a program says which of two
+// traits it means — and how a default reaches the method it is written in
+// terms of.
+fn called_by_name<T: Named>(thing: T) -> string {
+    return Named.name(thing)
+}
+
+fn main() {
+    a := Cell { row: 1, col: 4 }
+    b := Cell { row: 3, col: 2 }
+
+    // Through the value: the method the type's own `impl` gives it.
+    println(a.name())
+    // A default, carried by the trait because the `impl` did not write it.
+    println(a.labelled())
+    // A generic making its own copy of the body for the type it was called with.
+    println(describe(a))
+    println(describe(Slot::Corridor(9)))
+    println(describe(Slot::Empty))
+    println(describe(Basket<Cell> { items: [a, b] }))
+
+    // The traits the language brings to every type, on a type declared here.
+    println(b.show())
+    println($"{} {}", a.same(b), a.less(b))
+    println(ordered(a, b))
+    println($"key {}", a.hash())
+
+    // A trait method named for the trait it belongs to.
+    println(called_by_name(b))
+
+    // The same methods on the types the language already has: a number, a
+    // string, and the four `impl`s the prelude wrote for them.
+    println(ordered(3, 7))
+    println(ordered("apple", "pear"))
+    println($"{} {} {}", 3.less(5), 5.not_less(5), "apple".at_least("pear"))
+    println($"{} {}", true.show(), 12.show())
+
+    // Nothing about an ordinary method changed: a type's own `impl` still
+    // answers by the plain name, and a trait reaches the same type beside it.
+    println($"{}", a.corners())
+}
+
+impl Cell {
+    fn corners(self) -> i32 {
+        return self.row * self.col
     }
-}
-
-fn loud<T: Show>(thing: T) -> i32 {
-    return thing.twice()
-}
-
-pub fn main() {
-    v := Vec3 { x: 1, y: 2 }
-    s := Shape::Square(3)
-    wrapped := Wrapper<string> { value: "hi", tag: 7 }
-    println($"{} {}", v.show(), v.twice())
-    println($"{} {}", s.show(), wrapped.show())
-    println($"{}", smallest(9, 4))
-    println($"{}", v.not_less(Vec3 { x: 9, y: 9 }))
-    // Two traits that bring one name to one type make `v.show()` a guess; a
-    // call that spells the trait out says which method it means.
-    println($"{}", Show.show(v))
-    println($"{} {}", loud(v), loud(wrapped))
 }

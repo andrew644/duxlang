@@ -945,6 +945,10 @@ pub(crate) struct Emitter {
     /// that reaches it uses.
     generic_methods: HashMap<String, &'static FnDecl>,
     /// Every trait the program declares, by the name it is known by.
+    /// Every trait the program declares, by the name its own module reaches
+    /// it by. An `impl` written in a module names a trait that may be the
+    /// module's own or one written anywhere, and this says which.
+    trait_names: std::collections::HashSet<String>,
     traits: HashMap<String, dux_ast::TraitDecl>,
     /// Every method an `impl` brings to a type through a trait, by the type,
     /// the trait and the method: `Point.Show.show`. What a dot-call reaches
@@ -1080,6 +1084,7 @@ impl Emitter {
             aliases: HashMap::new(),
             alias_depth: 0,
             generic_methods: HashMap::new(),
+            trait_names: std::collections::HashSet::new(),
             traits: HashMap::new(),
             trait_methods: HashMap::new(),
             brought_by: HashMap::new(),
@@ -1141,12 +1146,21 @@ impl Emitter {
         // program that says so, and `home_of` remembers where each function was
         // written — which is what lets a bare name inside a module mean the
         // module's own.
-        self.remember_traits(program);
+        for entry in program.scoped() {
+            if let Decl::Trait(definition) = entry.decl {
+                self.trait_names
+                    .insert(format!("{}{}", entry.home, definition.name.name));
+            }
+        }
         let rewritten = Program {
             decls: self.scoped_decls(program),
             ..program.clone()
         };
         let program = &rewritten;
+        // Traits and their `impl`s are remembered from the flat program: an
+        // `impl` written inside a module is one of its declarations, and the
+        // trait it names may live anywhere.
+        self.remember_traits(program);
         self.allocating = self.allocation_analysis(program);
         if !self.allocating.is_empty() {
             self.runtime = Some(Runtime::emit(
@@ -1462,7 +1476,7 @@ impl Emitter {
                 self.extern_block
                     .insert(decls.len(), entry.home.to_string());
             }
-            decls.push(named_in(&entry.home, entry.decl));
+            decls.push(named_in(&entry.home, entry.decl, &self.trait_names));
         }
         decls
     }
@@ -1615,7 +1629,7 @@ impl Emitter {
             }
             Decl::Impl(block) => {
                 for method in &block.methods {
-                    let owner = format!("{home}{}", block.owner_of(method));
+                    let owner = owner_at(home, &block.owner_of(method));
                     let key = match &block.trait_name {
                         Some(named) => format!("{owner}.{}.{}", named.name, method.name.name),
                         None => format!("{owner}.{}", method.name.name),
@@ -1623,16 +1637,17 @@ impl Emitter {
                     self.home_of.insert(key, home.to_string());
                 }
                 if let Some(named) = &block.trait_name {
-                    let named = if named.name.contains('.') {
+                    let local = format!("{home}{}", named.name);
+                    let named = if named.name.contains('.') || !self.trait_names.contains(&local) {
                         named.name.clone()
                     } else {
-                        format!("{home}{}", named.name)
+                        local
                     };
                     if let Some(definition) = self.traits.get(&named).cloned() {
                         for method in &definition.methods {
                             let key = format!(
-                                "{home}{}.{named}.{}",
-                                block.type_name.name,
+                                "{}.{named}.{}",
+                                owner_at(home, &block.type_name.name),
                                 method.name.name
                             );
                             self.home_of.insert(key, home.to_string());
@@ -2400,12 +2415,15 @@ impl Emitter {
     fn allocation_analysis(&self, program: &Program) -> HashSet<String> {
         let mut keys: Vec<String> = Vec::new();
         let mut names: Vec<String> = Vec::new();
-        let mut bodies: Vec<&Block> = Vec::new();
+        // Each body carries the parameters it was written with: the scan
+        // needs both together, and a default read here is a body the `impl`
+        // never wrote, so no walk of the program alone lines them up.
+        let mut bodies: Vec<(&Block, &[dux_ast::Param])> = Vec::new();
         let mut fixed: Vec<bool> = Vec::new();
         for decl in program.functions() {
             keys.push(decl.name.name.clone());
             names.push(decl.name.name.clone());
-            bodies.push(&decl.body);
+            bodies.push((&decl.body, decl.params.as_slice()));
             fixed.push(has_attribute(&decl.attributes, "no_context"));
         }
         for item in program.decls.iter().filter_map(|decl| match decl {
@@ -2413,10 +2431,41 @@ impl Emitter {
             _ => None,
         }) {
             let owner = item.type_name.name.as_str();
+            // A method an `impl` brings through a trait is the function this
+            // key must name, so the context it needs is decided for it here.
+            let through = match &item.trait_name {
+                Some(named) => format!("{}.", named.name),
+                None => String::new(),
+            };
             for method in &item.methods {
-                keys.push(format!("{owner}.{}", method.name.name));
+                keys.push(format!("{owner}.{through}{}", method.name.name));
                 names.push(method.name.name.clone());
-                bodies.push(&method.body);
+                bodies.push((&method.body, method.params.as_slice()));
+                fixed.push(has_attribute(&method.attributes, "no_context"));
+            }
+            // A default the `impl` left alone is compiled as though the `impl`
+            // had written it out, and needs what that body needs in the same
+            // way.
+            let Some(asked) = &item.trait_name else {
+                continue;
+            };
+            let Some(definition) = self.traits.get(&asked.name) else {
+                continue;
+            };
+            for method in &definition.methods {
+                if method.body.stmts.is_empty() {
+                    continue;
+                }
+                if item
+                    .methods
+                    .iter()
+                    .any(|written| written.name.name == method.name.name)
+                {
+                    continue;
+                }
+                keys.push(format!("{owner}.{through}{}", method.name.name));
+                names.push(method.name.name.clone());
+                bodies.push((&method.body, method.params.as_slice()));
                 fixed.push(has_attribute(&method.attributes, "no_context"));
             }
         }
@@ -2451,13 +2500,13 @@ impl Emitter {
         }
 
         let mut scans: Vec<Scan> = Vec::new();
-        for (body, params) in bodies.iter().zip(parameter_lists(program)) {
+        for (body, params) in bodies.iter() {
             let mut scan = Scan {
                 text: text.clone(),
                 text_calls: text_calls.clone(),
                 ..Scan::default()
             };
-            for param in params {
+            for param in *params {
                 if Scan::spelled_text(&param.ty) {
                     scan.text.insert(param.name.name.clone());
                 }
@@ -11660,20 +11709,6 @@ fn expression_name(expr: &Expr) -> &'static str {
 /// What a function body contributes to the allocation analysis.
 /// The parameters of every function and method, in the order
 /// `allocation_analysis` walks them.
-fn parameter_lists(program: &Program) -> impl Iterator<Item = &[dux_ast::Param]> {
-    let free = program.functions().map(|decl| decl.params.as_slice());
-    let methods = program
-        .decls
-        .iter()
-        .filter_map(|decl| match decl {
-            Decl::Impl(block) => Some(block),
-            _ => None,
-        })
-        .flat_map(|block| block.methods.iter())
-        .map(|method| method.params.as_slice());
-    free.chain(methods)
-}
-
 #[derive(Default)]
 struct Scan {
     /// A call to `new`, `make`, `free` or `del`, or a `+` that joins text.
@@ -12819,6 +12854,15 @@ fn plain_holes(text: &str, span: dux_source::Span) -> Vec<dux_ast::Interpolation
     parts
 }
 
+/// The type an `impl` was written on, by the name this module reaches it by.
+/// A built-in belongs to no module, so no module's name goes in front of it.
+fn owner_at(home: &str, name: &str) -> String {
+    if name.contains('.') || DuxType::named(name).is_some() {
+        return name.to_string();
+    }
+    format!("{home}{name}")
+}
+
 /// Do two spellings name the same trait? `Show` written at home and
 /// `kinds.Show` written from anywhere else are one trait.
 fn same_trait(written: &str, named: &str) -> bool {
@@ -12827,7 +12871,11 @@ fn same_trait(written: &str, named: &str) -> bool {
         || named.ends_with(&format!(".{written}"))
 }
 
-fn named_in(home: &str, decl: &Decl) -> Decl {
+fn named_in(
+    home: &str,
+    decl: &Decl,
+    declared: &std::collections::HashSet<String>,
+) -> Decl {
     let mut decl = decl.clone();
     match &mut decl {
         Decl::Fn(function) => function.name.name = format!("{home}{}", function.name.name),
@@ -12837,11 +12885,13 @@ fn named_in(home: &str, decl: &Decl) -> Decl {
         Decl::Const(what) => what.name.name = format!("{home}{}", what.name.name),
         Decl::Global(shared) => shared.name.name = format!("{home}{}", shared.name.name),
         Decl::Impl(block) => {
-            block.type_name.name = format!("{home}{}", block.type_name.name);
+            block.type_name.name = owner_at(home, &block.type_name.name);
             // A trait named here may live in another module, and a name with
             // a module in front of it has already said where it lives.
             if let Some(named) = &mut block.trait_name {
-                if !named.name.contains('.') {
+                if !named.name.contains('.')
+                    && declared.contains(&format!("{home}{}", named.name))
+                {
                     named.name = format!("{home}{}", named.name);
                 }
             }

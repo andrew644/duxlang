@@ -2,24 +2,25 @@
 package main
 
 // A bounded parameter promises the call will bring a type that stands behind
-// the bound. A number does not: no `impl Show for i32` was written.
+// the bound. A number does not: no `impl Loud for i32` was written, and the
+// prelude's traits do not answer for a trait of the program's own.
 
-trait Show {
-    fn show(self) -> i32
+trait Loud {
+    fn speak(self) -> i32
 }
 
 struct Vec3 {
     x: i32,
 }
 
-impl Show for Vec3 {
-    fn show(self) -> i32 {
+impl Loud for Vec3 {
+    fn speak(self) -> i32 {
         return self.x
     }
 }
 
-fn loud<T: Show>(thing: T) -> i32 {
-    return thing.show()
+fn loud<T: Loud>(thing: T) -> i32 {
+    return thing.speak()
 }
 
 fn main() {

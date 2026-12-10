@@ -4,6 +4,23 @@ use dux_source::SourceMap;
 use std::path::Path;
 
 const EXAMPLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example");
+const PRELUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/prelude.dux");
+
+/// The prelude, spliced the way the driver splices it into every program. A
+/// bound that names `Ord` means the prelude's `Ord`, and a check that cannot
+/// see it would report a program that is fine.
+fn prelude_decls() -> Vec<dux_ast::Decl> {
+    let mut sources = SourceMap::new();
+    let file = sources.add("prelude.dux", std::fs::read_to_string(PRELUDE).expect("prelude"));
+    let lexed = dux_lexer::lex(&sources, file);
+    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "the prelude must parse: {:?}",
+        parsed.diagnostics
+    );
+    parsed.program.decls
+}
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
@@ -512,7 +529,12 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
         if !blocking.is_empty() {
             continue;
         }
-        let diagnostics = resolve(&parsed.program).diagnostics;
+        let mut program = parsed.program.clone();
+        program.decls = prelude_decls()
+            .into_iter()
+            .chain(program.decls)
+            .collect();
+        let diagnostics = resolve(&program).diagnostics;
         if !diagnostics.is_empty() {
             offenders.push(format!(
                 "{}: {:?}",
