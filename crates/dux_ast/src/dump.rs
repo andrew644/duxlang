@@ -142,25 +142,43 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             dump_type_params(&decl.type_params),
             dump_type(&decl.aliased)
         ),
-        Decl::Impl(decl) => {
+        Decl::Trait(decl) => {
             let mut out = format!(
-                "{pad}{}impl {}{}{} {{\n",
+                "{pad}{}trait {}{} {{\n",
                 dump_public(decl.public),
-                decl.type_name.name,
-                dump_type_params(&decl.type_params),
-                if decl.type_args.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "<{}>",
-                        decl.type_args
-                            .iter()
-                            .map(dump_type)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
+                decl.name.name,
+                dump_type_params(&decl.type_params)
             );
+            for method in &decl.methods {
+                if method.body.stmts.is_empty() {
+                    out.push_str(&dump_signature(method, level + 1));
+                } else {
+                    out.push_str(&dump_fn(method, level + 1));
+                }
+            }
+            out.push_str(&format!("{pad}}}\n"));
+            out
+        }
+        Decl::Impl(decl) => {
+            let head = match decl.trait_name.as_ref() {
+                Some(name) => format!(
+                    "{}impl {}{}{} for {}{}",
+                    dump_public(decl.public),
+                    dump_type_params(&decl.type_params),
+                    name.name,
+                    dump_type_arguments(&decl.trait_args),
+                    decl.type_name.name,
+                    dump_type_arguments(&decl.type_args)
+                ),
+                None => format!(
+                    "{}impl {}{}{}",
+                    dump_public(decl.public),
+                    decl.type_name.name,
+                    dump_type_params(&decl.type_params),
+                    dump_type_arguments(&decl.type_args)
+                ),
+            };
+            let mut out = format!("{pad}{head} {{\n");
             for method in &decl.methods {
                 out.push_str(&dump_fn(method, level + 1));
             }
@@ -255,14 +273,58 @@ fn dump_type_params(params: &[TypeParam]) -> String {
         .iter()
         .map(|p| {
             let keyword = if p.is_const { "const " } else { "" };
+            let bound = if p.bounds.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ": {}",
+                    p.bounds
+                        .iter()
+                        .map(|bound| bound.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                )
+            };
             match &p.ty {
-                Some(ty) => format!("{keyword}{}: {}", p.name.name, dump_type(ty)),
-                None => format!("{keyword}{}", p.name.name),
+                Some(ty) => format!("{keyword}{}: {}{bound}", p.name.name, dump_type(ty)),
+                None => format!("{keyword}{}{bound}", p.name.name),
             }
         })
         .collect::<Vec<_>>()
         .join(", ");
     format!("<{inner}>")
+}
+
+/// A method a trait asks for without answering: the signature, and nothing
+/// after it.
+fn dump_signature(function: &FnDecl, level: usize) -> String {
+    let pad = indent(level);
+    let params = function
+        .params
+        .iter()
+        .map(|p| {
+            if p.name.name == "self" && matches!(&p.ty, Type::Named { name, .. } if name == "Self")
+            {
+                "self".to_string()
+            } else {
+                format!("{}: {}", p.name.name, dump_type(&p.ty))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{pad}{}{}fn {}{}({}){};\n",
+        dump_attributes(&function.attributes),
+        dump_public(function.public),
+        function.name.name,
+        dump_type_params(&function.type_params),
+        params,
+        function
+            .return_ty
+            .as_ref()
+            .map(|t| format!(" -> {}", dump_type(t)))
+            .unwrap_or_default(),
+    )
 }
 
 fn dump_type_arguments(args: &[Type]) -> String {

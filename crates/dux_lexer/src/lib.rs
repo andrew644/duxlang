@@ -18,6 +18,15 @@ pub enum Keyword {
     Const,
     Global,
     Impl,
+    /// `trait` opens a set of methods a type can implement (D39).
+    Trait,
+    /// `Self` names the type a `trait` or `impl` is about. It is a word of the
+    /// grammar inside those bodies and nowhere else, but it is reserved
+    /// everywhere so a declaration can never be named `Self`.
+    SelfType,
+    /// `dyn` is reserved for the trait objects this build does not have: a
+    /// program that writes it is refused by name rather than read as a type.
+    Dyn,
     Union,
     Mod,
     Extern,
@@ -54,6 +63,9 @@ impl Keyword {
             "const" => Keyword::Const,
             "global" => Keyword::Global,
             "impl" => Keyword::Impl,
+            "trait" => Keyword::Trait,
+            "Self" => Keyword::SelfType,
+            "dyn" => Keyword::Dyn,
             "union" => Keyword::Union,
             "mod" => Keyword::Mod,
             "extern" => Keyword::Extern,
@@ -88,6 +100,9 @@ impl Keyword {
             Keyword::Const => "const",
             Keyword::Global => "global",
             Keyword::Impl => "impl",
+            Keyword::Trait => "trait",
+            Keyword::SelfType => "Self",
+            Keyword::Dyn => "dyn",
             Keyword::Union => "union",
             Keyword::Mod => "mod",
             Keyword::Extern => "extern",
@@ -959,6 +974,19 @@ mod tests {
                 TokenKind::Keyword(Keyword::Return),
                 TokenKind::Keyword(Keyword::As),
                 TokenKind::Keyword(Keyword::When),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn traits_self_and_dyn_are_reserved_words() {
+        assert_eq!(
+            kinds("trait Self dyn"),
+            vec![
+                TokenKind::Keyword(Keyword::Trait),
+                TokenKind::Keyword(Keyword::SelfType),
+                TokenKind::Keyword(Keyword::Dyn),
                 TokenKind::Eof,
             ]
         );

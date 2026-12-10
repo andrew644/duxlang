@@ -796,6 +796,8 @@ pub struct TypeParam {
     pub name: Ident,
     pub is_const: bool,
     pub ty: Option<Type>,
+    /// The traits a parameter is asked to stand behind: `T: Show + Ord`.
+    pub bounds: Vec<Ident>,
     pub span: Span,
 }
 
@@ -872,6 +874,11 @@ pub struct TypeAliasDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImplDecl {
     pub public: bool,
+    /// The trait the block implements, when it implements one: `Ord` in
+    /// `impl Ord for Point`. An impl without one extends the type itself.
+    pub trait_name: Option<Ident>,
+    /// What was written after the trait: `i32` in `impl Iterator<i32> for Iter`.
+    pub trait_args: Vec<Type>,
     pub type_name: Ident,
     /// The parameters of the type being extended: `impl Pair<A, B>`. A method
     /// of such an impl is code that means something once a record says what
@@ -887,6 +894,11 @@ pub struct ImplDecl {
 }
 
 impl ImplDecl {
+    /// Whether this block implements a trait rather than extending a type.
+    pub fn is_trait_impl(&self) -> bool {
+        self.trait_name.is_some()
+    }
+
     /// The owner a method belongs to. Usually that is the impl's name. A
     /// `From` impl's method belongs to one pairing of error types, and the
     /// pairing is written in the method's own signature: `fn from(r:
@@ -914,7 +926,9 @@ impl ImplDecl {
     /// takes when the failure it holds is not the failure its function
     /// hands back.
     pub fn is_conversion(&self, method: &FnDecl) -> bool {
-        Self::says_from(&self.type_name.name) && self.owner_of(method) != self.type_name.name
+        !self.is_trait_impl()
+            && Self::says_from(&self.type_name.name)
+            && self.owner_of(method) != self.type_name.name
     }
 
     /// Whether a name is `From`, or one module's `From`. `Transform` ends
@@ -922,6 +936,22 @@ impl ImplDecl {
     fn says_from(name: &str) -> bool {
         name == "From" || name.ends_with(".From") || name.ends_with("::From")
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraitDecl {
+    pub attributes: Vec<Attribute>,
+    pub public: bool,
+    pub name: Ident,
+    /// A trait's own parameters, written after its name: `Item` in
+    /// `trait Iterator<Item>`. A trait carries its parameters rather than
+    /// naming one result, because an associated type would be a type a
+    /// caller has to learn before it can call.
+    pub type_params: Vec<TypeParam>,
+    /// The methods the trait asks for, and the ones it answers for itself.
+    /// A method with no body is required: every `impl` must bring one.
+    pub methods: Vec<FnDecl>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -953,6 +983,7 @@ pub enum Decl {
     Const(ConstDecl),
     Global(GlobalDecl),
     TypeAlias(TypeAliasDecl),
+    Trait(TraitDecl),
     Impl(ImplDecl),
     Module(ModuleDecl),
     Extern(ExternBlock),
@@ -968,6 +999,7 @@ impl Decl {
             Decl::Const(decl) => decl.span,
             Decl::Global(decl) => decl.span,
             Decl::TypeAlias(decl) => decl.span,
+            Decl::Trait(decl) => decl.span,
             Decl::Impl(decl) => decl.span,
             Decl::Module(decl) => decl.span,
             Decl::Extern(decl) => decl.span,
@@ -983,6 +1015,7 @@ impl Decl {
             Decl::Const(decl) => &decl.attributes,
             Decl::Global(decl) => &decl.attributes,
             Decl::Module(decl) => &decl.attributes,
+            Decl::Trait(decl) => &decl.attributes,
             Decl::Extern(decl) => &decl.attributes,
             Decl::TypeAlias(_) | Decl::Impl(_) | Decl::Error { .. } => &[],
         }

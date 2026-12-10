@@ -231,6 +231,21 @@ pub fn format(program: &Program, comments: &[Comment], source: &str) -> Formatte
 
 struct Printer;
 
+/// An argument list as an `impl` header writes it: the name a reader would
+/// put between backticks, in brackets.
+fn spelled_arguments(args: &[Type]) -> String {
+    if args.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<{}>",
+        args.iter()
+            .map(Type::spelled)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 fn pad(level: usize) -> String {
     "    ".repeat(level)
 }
@@ -439,23 +454,54 @@ impl Printer {
                 self.type_params(&decl.type_params),
                 self.ty(&decl.aliased)
             ),
+            Decl::Trait(decl) => {
+                let public = self.public(decl.public);
+                let body = decl
+                    .methods
+                    .iter()
+                    .map(|method| {
+                        if method.body.stmts.is_empty() {
+                            format!("{};", self.function(method, level + 1, true))
+                        } else {
+                            self.function(method, level + 1, false)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if decl.methods.is_empty() {
+                    return format!(
+                        "{public}trait {}{} {{ }}",
+                        decl.name.name,
+                        self.type_params(&decl.type_params)
+                    );
+                }
+                format!(
+                    "{public}trait {}{} {{\n{body}\n{}{p}}}",
+                    decl.name.name,
+                    self.type_params(&decl.type_params),
+                    closing(decl.span.end(), level + 1)
+                )
+            }
             Decl::Impl(decl) => {
                 let params = self.type_params(&decl.type_params);
                 let public = self.public(decl.public);
-                let args = if decl.type_args.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "<{}>",
-                        decl.type_args
-                            .iter()
-                            .map(|arg| arg.spelled())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                let head = match decl.trait_name.as_ref() {
+                    Some(name) => format!(
+                        "{public}impl{params} {}{} for {}{}",
+                        name.name,
+                        spelled_arguments(&decl.trait_args),
+                        decl.type_name.name,
+                        spelled_arguments(&decl.type_args)
+                    ),
+                    None => format!(
+                        "{public}impl {}{}{}",
+                        decl.type_name.name,
+                        params,
+                        spelled_arguments(&decl.type_args)
+                    ),
                 };
                 if decl.methods.is_empty() {
-                    return format!("{public}impl {}{params}{args} {{ }}", decl.type_name.name);
+                    return format!("{head} {{ }}");
                 }
                 let body = decl
                     .methods
@@ -464,8 +510,7 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 format!(
-                    "{public}impl {}{params}{args} {{\n{body}\n{}{p}}}",
-                    decl.type_name.name,
+                    "{head} {{\n{body}\n{}{p}}}",
                     closing(decl.span.end(), level + 1)
                 )
             }
@@ -576,9 +621,24 @@ impl Printer {
             .iter()
             .map(|param| {
                 let keyword = if param.is_const { "const " } else { "" };
+                let bounds = if param.bounds.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ": {}",
+                        param
+                            .bounds
+                            .iter()
+                            .map(|bound| bound.name.clone())
+                            .collect::<Vec<_>>()
+                            .join(" + ")
+                    )
+                };
                 match &param.ty {
-                    Some(ty) => format!("{keyword}{}: {}", param.name.name, self.ty(ty)),
-                    None => format!("{keyword}{}", param.name.name),
+                    Some(ty) => {
+                        format!("{keyword}{}: {}{bounds}", param.name.name, self.ty(ty))
+                    }
+                    None => format!("{keyword}{}{bounds}", param.name.name),
                 }
             })
             .collect::<Vec<_>>()

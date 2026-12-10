@@ -2,7 +2,7 @@ use dux_ast::{
     AssignOp, Attribute, AttributeArgument, BinaryOp, Block, ConstDecl, Decl, EnumDecl, Expr,
     ExternBlock, Field, FieldPattern, FnDecl, ForKind, GlobalDecl, Ident, ImplDecl, Import,
     InterpolationPart, MatchArm, MatchBody, ModuleDecl, Param, Pattern, Program, Stmt, StrKind,
-    StructDecl, Type, TypeAliasDecl, TypeParam, UnaryOp, Variant, VariantBody,
+    StructDecl, TraitDecl, Type, TypeAliasDecl, TypeParam, UnaryOp, Variant, VariantBody,
 };
 use dux_diag::Diagnostic;
 use dux_lexer::{Keyword, Literal, Punct, Token, TokenKind};
@@ -196,7 +196,7 @@ impl<'a> Parser<'a> {
                             } else {
                                 self.error(
                                     &token,
-                                    "expected `fn`, `const`, `global`, `struct`, `enum` or `impl` at top level",
+                                    "expected `fn`, `const`, `global`, `struct`, `enum`, `trait` or `impl` at top level",
                                 );
                                 self.recover_to_top_level();
                             }
@@ -243,6 +243,7 @@ impl<'a> Parser<'a> {
                         | Keyword::Const
                         | Keyword::Global
                         | Keyword::Type
+                        | Keyword::Trait
                         | Keyword::Impl
                         | Keyword::Mod
                         | Keyword::Extern
@@ -265,6 +266,7 @@ impl<'a> Parser<'a> {
             TokenKind::Keyword(Keyword::Const) => Decl::Const(self.constant(attributes)),
             TokenKind::Keyword(Keyword::Global) => Decl::Global(self.global_variable(attributes)),
             TokenKind::Keyword(Keyword::Type) => Decl::TypeAlias(self.type_alias()),
+            TokenKind::Keyword(Keyword::Trait) => Decl::Trait(self.trait_decl(attributes)),
             TokenKind::Keyword(Keyword::Impl) => Decl::Impl(self.impl_block()),
             TokenKind::Keyword(Keyword::Mod) => Decl::Module(self.module_decl(attributes)),
             TokenKind::Keyword(Keyword::Extern) => Decl::Extern(self.extern_block(attributes)),
@@ -287,6 +289,7 @@ impl<'a> Parser<'a> {
                 Decl::Const(definition) => definition.public = true,
                 Decl::Global(variable) => variable.public = true,
                 Decl::TypeAlias(alias) => alias.public = true,
+                Decl::Trait(definition) => definition.public = true,
                 Decl::Impl(impl_block) => impl_block.public = true,
                 Decl::Module(module) => module.public = true,
                 Decl::Extern(block) => block.public = true,
@@ -306,6 +309,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Keyword(Keyword::Fn)
                 | TokenKind::Keyword(Keyword::Struct)
                 | TokenKind::Keyword(Keyword::Enum)
+                | TokenKind::Keyword(Keyword::Trait)
                 | TokenKind::Keyword(Keyword::Const)
                 | TokenKind::Keyword(Keyword::Global)
                 | TokenKind::Keyword(Keyword::Impl)
@@ -504,24 +508,34 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
             let name = self.expect_ident("type parameter name");
-            let ty = if self.at_punct(Punct::Colon) {
+            // After `:` a `const` parameter names the type it holds and a type
+            // parameter names the traits it stands behind: `const N: usize`
+            // and `T: Show + Ord`.
+            let mut ty = None;
+            let mut bounds = Vec::new();
+            if self.at_punct(Punct::Colon) {
                 self.bump();
-                Some(self.ty())
+                if is_const {
+                    ty = Some(self.ty());
+                } else {
+                    bounds = self.bounds();
+                }
             } else if is_const {
                 let token = self.peek().clone();
                 self.error(&token, "a `const` parameter is written `const N: usize`");
-                None
-            } else {
-                None
-            };
-            let span = ty
+            }
+            let mut span = ty
                 .as_ref()
                 .map(|ty| start.merge(ty.span()))
                 .unwrap_or(name.span);
+            if let Some(last) = bounds.last() {
+                span = span.merge(last.span);
+            }
             params.push(TypeParam {
                 name,
                 is_const,
                 ty,
+                bounds,
                 span,
             });
             if self.at_punct(Punct::Comma) {
@@ -535,6 +549,32 @@ impl<'a> Parser<'a> {
         }
         self.last_span = self.close_angle("expected `>` to close the type parameter list");
         params
+    }
+
+    /// `Show + Ord`: the traits a type parameter is asked to stand behind.
+    fn bounds(&mut self) -> Vec<Ident> {
+        let mut bounds = Vec::new();
+        loop {
+            bounds.push(self.expect_bound());
+            if !self.at_punct(Punct::Plus) {
+                break;
+            }
+            self.bump();
+        }
+        bounds
+    }
+
+    /// One trait named as a bound. `Self` and `dyn` are words of the grammar
+    /// that do not mean a trait, and saying so beats reading them as names.
+    fn expect_bound(&mut self) -> Ident {
+        let token = self.peek().clone();
+        if let TokenKind::Keyword(word) = token.kind {
+            if let Some(name) = reserved(TokenKind::Keyword(word)) {
+                self.error(&token, format!("`{name}` is not a trait"));
+                return Ident::new("<error>", token.span);
+            }
+        }
+        self.expect_ident("a trait bound")
     }
 
     fn struct_decl(&mut self, attributes: Vec<Attribute>) -> StructDecl {
@@ -718,7 +758,22 @@ impl<'a> Parser<'a> {
     fn impl_block(&mut self) -> ImplDecl {
         let start = self.peek().span;
         self.bump();
-        let type_name = self.expect_ident("the type an impl block extends");
+        // `impl<T: Show> Show for Pair<T>` says what its parameters stand for
+        // before it says what it implements. An impl without the leading list
+        // extends one type, and names its parameters after the type's own.
+        let impl_params = self.type_params();
+        let first = self.expect_ident("the type an impl block extends");
+        if self.at_keyword(Keyword::For)
+            || (self.at_punct(Punct::Lt) && self.at_trait_arguments())
+        {
+            return self.trait_impl(start, impl_params, first);
+        }
+        if !impl_params.is_empty() {
+            self.error_at(
+                first.span,
+                "an impl that names its parameters implements a trait: `impl<T> Show for Pair<T>`",
+            );
+        }
         // `impl Pair<A, B>` names the type and, after it, the parameters that
         // type is written with. `impl From<VkError, Error>` wears the same
         // coat: its brackets hold concrete types, and `From` is the impl
@@ -729,7 +784,7 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        if type_name.name == "From" {
+        if first.name == "From" {
             if type_args.is_empty() {
                 type_args = type_params
                     .iter()
@@ -750,6 +805,57 @@ impl<'a> Parser<'a> {
                 .cloned()
                 .collect();
         }
+        let methods = self.impl_methods();
+        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
+        ImplDecl {
+            public: false,
+            trait_name: None,
+            trait_args: Vec::new(),
+            type_name: first,
+            type_params,
+            type_args,
+            methods,
+            span: start.merge(end),
+        }
+    }
+
+    /// The body of `impl Trait for Type<Args> { .. }`, read after the trait's
+    /// name and whatever the trait was written with.
+    fn trait_impl(
+        &mut self,
+        start: Span,
+        type_params: Vec<TypeParam>,
+        trait_name: Ident,
+    ) -> ImplDecl {
+        let trait_args = if self.at_punct(Punct::Lt) {
+            self.type_argument_list()
+        } else {
+            Vec::new()
+        };
+        self.expect_keyword(Keyword::For, "expected `for` after the trait an impl names");
+        let type_name = self.expect_ident("the type the trait is implemented for");
+        let type_args = if self.at_punct(Punct::Lt) {
+            self.type_argument_list()
+        } else {
+            Vec::new()
+        };
+        let methods = self.impl_methods();
+        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
+        ImplDecl {
+            public: false,
+            trait_name: Some(trait_name),
+            trait_args,
+            type_name,
+            type_params,
+            type_args,
+            methods,
+            span: start.merge(end),
+        }
+    }
+
+    /// The methods of an `impl` block: the ones it writes itself, and nothing
+    /// else.
+    fn impl_methods(&mut self) -> Vec<FnDecl> {
         self.expect_punct(Punct::LBrace, "expected `{` to open the impl block");
         let mut methods = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
@@ -766,14 +872,120 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
-        ImplDecl {
+        methods
+    }
+
+    /// Whether the `<` under the cursor closes just before a `for`, which is
+    /// what tells `impl Iterator<i32> for Iter` from `impl Pair<A, B>`.
+    fn at_trait_arguments(&self) -> bool {
+        let mut depth = 0usize;
+        let mut index = self.cursor;
+        while index - self.cursor <= 64 {
+            let Some(token) = self.tokens.get(index) else {
+                return false;
+            };
+            match token.kind {
+                TokenKind::Punct(Punct::Lt) => depth += 1,
+                TokenKind::Punct(Punct::Shl) => depth += 2,
+                TokenKind::Punct(Punct::Gt) | TokenKind::Punct(Punct::Shr) => {
+                    let closed = if token.is_punct(Punct::Shr) { 2 } else { 1 };
+                    depth = depth.saturating_sub(closed);
+                    if depth == 0 {
+                        return matches!(
+                            self.tokens.get(index + 1).map(|token| token.kind),
+                            Some(TokenKind::Keyword(Keyword::For))
+                        );
+                    }
+                }
+                TokenKind::Punct(Punct::LBrace)
+                | TokenKind::Punct(Punct::Semicolon)
+                | TokenKind::Eof => return false,
+                _ => {}
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// A `trait Name { .. }`: the methods it asks for, and the ones it can
+    /// answer for the types that implement it.
+    fn trait_decl(&mut self, attributes: Vec<Attribute>) -> TraitDecl {
+        let start = attributes
+            .first()
+            .map(|attribute| attribute.span)
+            .unwrap_or_else(|| self.peek().span);
+        self.bump();
+        let name = self.expect_ident("trait name");
+        let type_params = self.type_params();
+        self.expect_punct(Punct::LBrace, "expected `{` to open the trait");
+        let mut methods = Vec::new();
+        while !self.at_punct(Punct::RBrace) && !self.at_end() {
+            let before = self.cursor;
+            let attributes = self.attributes();
+            if self.at_keyword(Keyword::Fn) {
+                methods.push(self.trait_method(attributes));
+            } else {
+                let token = self.peek().clone();
+                self.error(
+                    &token,
+                    "a trait holds methods: `fn name(self) -> T`, with a body or without one",
+                );
+                self.bump();
+            }
+            if self.cursor == before {
+                self.bump();
+            }
+        }
+        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the trait");
+        TraitDecl {
+            attributes,
             public: false,
-            type_name,
+            name,
             type_params,
-            type_args,
             methods,
             span: start.merge(end),
+        }
+    }
+
+    /// One method of a trait. A body makes it a default the implementing type
+    /// may take or write over; no body at all is the requirement every impl
+    /// answers.
+    fn trait_method(&mut self, attributes: Vec<Attribute>) -> FnDecl {
+        let start = attributes
+            .first()
+            .map(|attribute| attribute.span)
+            .unwrap_or_else(|| self.peek().span);
+        self.bump();
+        let name = self.expect_ident("method name");
+        let type_params = self.type_params();
+        let params = self.params();
+        let return_ty = if self.at_punct(Punct::Arrow) {
+            self.bump();
+            Some(self.ty())
+        } else {
+            None
+        };
+        let body = if self.at_punct(Punct::LBrace) {
+            self.block()
+        } else {
+            if self.at_punct(Punct::Semicolon) {
+                self.bump();
+            }
+            Block {
+                stmts: Vec::new(),
+                span: self.last_span,
+            }
+        };
+        let span = start.merge(body.span);
+        FnDecl {
+            attributes,
+            public: false,
+            name,
+            type_params,
+            params,
+            return_ty,
+            body,
+            span,
         }
     }
 
@@ -915,6 +1127,24 @@ impl<'a> Parser<'a> {
 
     fn ty(&mut self) -> Type {
         let token = self.peek().clone();
+        // `Self` is a type wherever a type may be written, and it names the
+        // type the enclosing `trait` or `impl` is about.
+        if token.is_keyword(Keyword::SelfType) {
+            self.bump();
+            return Type::Named {
+                name: "Self".to_string(),
+                args: Vec::new(),
+                span: token.span,
+            };
+        }
+        if let Some(word) = reserved(token.kind) {
+            self.error(
+                &token,
+                format!("`{word}` is a reserved word, not a type: {}", reserved_note(word)),
+            );
+            self.bump();
+            return Type::Error { span: token.span };
+        }
         if token.is_keyword(Keyword::Fn) {
             self.bump();
             let mut params = Vec::new();
@@ -2801,6 +3031,17 @@ impl<'a> Parser<'a> {
             self.bump();
             return Ident::new(token.text(self.sources), token.span);
         }
+        if let Some(word) = reserved(token.kind) {
+            self.error(
+                &token,
+                format!(
+                    "`{word}` is a reserved word, so it is not a name to give: {}",
+                    reserved_note(word)
+                ),
+            );
+            self.bump();
+            return Ident::new("<error>", token.span);
+        }
         self.error(&token, format!("expected {what}"));
         Ident::new("<error>", token.span)
     }
@@ -2883,6 +3124,17 @@ impl<'a> Parser<'a> {
         self.peek().is_keyword(keyword)
     }
 
+    /// A word the grammar needs here. A reserved word written where it does
+    /// not belong is named, not swallowed.
+    fn expect_keyword(&mut self, keyword: Keyword, message: &str) {
+        if self.at_keyword(keyword) {
+            self.bump();
+            return;
+        }
+        let token = self.peek().clone();
+        self.error(&token, message);
+    }
+
     fn at_end(&self) -> bool {
         self.peek().kind == TokenKind::Eof
     }
@@ -2891,6 +3143,35 @@ impl<'a> Parser<'a> {
         if !self.at_end() {
             self.cursor += 1;
         }
+    }
+
+    /// A diagnostic pinned to a span the parser already has, for the times a
+    /// word is in the wrong place rather than missing.
+    fn error_at(&mut self, span: Span, message: impl Into<String>) {
+        self.diagnostics.push(
+            Diagnostic::error(CODE_UNEXPECTED_TOKEN, message).with_span(span),
+        );
+    }
+}
+
+/// A word the language keeps for itself. `trait` and `Self` mean traits, `dyn`
+/// means the dynamic dispatch this build does not have; all three are free
+/// identifiers no program should have to dodge.
+fn reserved(kind: TokenKind) -> Option<&'static str> {
+    match kind {
+        TokenKind::Keyword(Keyword::Trait) => Some("trait"),
+        TokenKind::Keyword(Keyword::SelfType) => Some("Self"),
+        TokenKind::Keyword(Keyword::Dyn) => Some("dyn"),
+        _ => None,
+    }
+}
+
+/// What to say to whoever wrote the reserved word where it does not belong.
+fn reserved_note(word: &str) -> &'static str {
+    match word {
+        "trait" => "a trait is declared `trait Name { }`",
+        "Self" => "`Self` names the type a trait or impl is about",
+        _ => "there are no trait objects: a bound picks one implementation, at the call",
     }
 }
 
@@ -3034,6 +3315,7 @@ mod tests {
                 Decl::TypeAlias(alias) => alias.public,
                 Decl::Module(module) => module.public,
                 Decl::Extern(block) => block.public,
+                Decl::Trait(definition) => definition.public,
                 Decl::Impl(_) | Decl::Error { .. } => false,
             })
             .collect::<Vec<_>>();
@@ -4255,6 +4537,172 @@ struct Block {
                 .iter()
                 .any(|d| d.message.starts_with("`helper` is declared here")),
             "a body inside an `extern` block is a definition nobody compiles: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn a_trait_asks_for_methods_and_answers_for_some_of_them() {
+        let (program, diagnostics) = parse_text(
+            "trait Show {\n    fn show(self) -> string\n    fn show_line(self) {\n        println(self.show())\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Trait(definition) = &program.decls[0] else {
+            panic!("a trait declaration: {:?}", program.decls)
+        };
+        assert_eq!(definition.name.name, "Show");
+        assert_eq!(definition.methods.len(), 2);
+        assert!(
+            definition.methods[0].body.stmts.is_empty(),
+            "a method with no body is the requirement every impl answers"
+        );
+        assert!(
+            !definition.methods[1].body.stmts.is_empty(),
+            "a method with a body is the default the implementing type may take"
+        );
+    }
+
+    #[test]
+    fn a_trait_method_may_end_with_a_semicolon() {
+        let (program, diagnostics) =
+            parse_text("pub trait Key {\n    fn hash(self) -> u64;\n}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Trait(definition) = &program.decls[0] else {
+            panic!("a trait declaration")
+        };
+        assert!(definition.public);
+        assert!(definition.methods[0].body.stmts.is_empty());
+    }
+
+    #[test]
+    fn an_impl_implements_a_trait_for_a_type() {
+        let (program, diagnostics) = parse_text(
+            "impl Show for Point {\n    fn show(self) -> string {\n        return \"point\"\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("an impl block: {:?}", program.decls)
+        };
+        assert_eq!(block.trait_name.as_ref().unwrap().name, "Show");
+        assert_eq!(block.type_name.name, "Point");
+        assert!(block.type_params.is_empty());
+        assert_eq!(block.methods.len(), 1);
+    }
+
+    #[test]
+    fn an_impl_names_its_parameters_before_the_trait_it_implements() {
+        let (program, diagnostics) = parse_text(
+            "impl<T: Show> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("an impl block: {:?}", program.decls)
+        };
+        assert_eq!(block.trait_name.as_ref().unwrap().name, "Show");
+        assert_eq!(block.type_name.name, "Pair");
+        assert_eq!(block.type_args.len(), 1);
+        assert_eq!(block.type_params[0].name.name, "T");
+        assert_eq!(block.type_params[0].bounds[0].name, "Show");
+    }
+
+    #[test]
+    fn an_impl_wears_the_arguments_its_trait_was_written_with() {
+        let (program, diagnostics) = parse_text(
+            "impl Iterator<i32> for Count {\n    fn next(self: *Self) -> i32 {\n        return 1\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("an impl block")
+        };
+        assert_eq!(block.trait_name.as_ref().unwrap().name, "Iterator");
+        assert_eq!(block.trait_args.len(), 1);
+        assert_eq!(block.type_name.name, "Count");
+    }
+
+    #[test]
+    fn a_trait_can_be_implemented_for_a_primitive() {
+        let (program, diagnostics) = parse_text(
+            "impl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("an impl block")
+        };
+        assert_eq!(block.type_name.name, "i32");
+    }
+
+    #[test]
+    fn a_bound_is_written_after_a_type_parameter() {
+        let (program, diagnostics) =
+            parse_text("fn report<T: Show + Ord>(x: T) {\n}\nfn count(xs: i32) {\n}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let function = program.find_function("report").unwrap();
+        let param = &function.type_params[0];
+        assert_eq!(param.name.name, "T");
+        assert_eq!(
+            param
+                .bounds
+                .iter()
+                .map(|bound| bound.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Show", "Ord"]
+        );
+    }
+
+    #[test]
+    fn self_names_the_type_an_impl_is_about() {
+        let (program, diagnostics) = parse_text(
+            "impl Key for Point {\n    fn same(self, other: Self) -> bool {\n        return true\n    }\n}",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Impl(block) = &program.decls[0] else {
+            panic!("an impl block")
+        };
+        let other = &block.methods[0].params[1];
+        assert!(
+            matches!(&other.ty, Type::Named { name, args, .. } if name == "Self" && args.is_empty()),
+            "`Self` is the implementing type: {:?}",
+            other.ty
+        );
+    }
+
+    #[test]
+    fn a_reserved_word_is_neither_a_name_nor_a_type() {
+        for (source, word) in [
+            ("struct Self {\n    v: i32,\n}", "Self"),
+            ("fn dyn() {\n}", "dyn"),
+            ("fn f(x: dyn) {\n}", "dyn"),
+            ("fn f() -> trait {\n    return 1\n}", "trait"),
+        ] {
+            let (_, diagnostics) = parse_text(source);
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains(word)),
+                "`{word}` written where it does not belong is refused by name: {diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bound_that_is_not_a_trait_is_refused_by_name() {
+        let (_, diagnostics) = parse_text("fn f<T: Self>(x: i32) {\n}");
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("not a trait")),
+            "`Self` is a word of the grammar, not a trait: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn traits_and_impls_survive_the_formatter_and_the_dump() {
+        let source = "trait Show {\n    fn show(self) -> string;\n\n    fn show_line(self) {\n        println(self.show())\n    }\n}\n\npub impl<T: Show + Ord> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}\n\nimpl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n";
+        let (program, diagnostics) = parse_text(source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let text = dux_ast::fmt::format(&program, &[], "").text;
+        assert_eq!(text, source, "what the formatter writes is what the parser reads");
+        let (again, diagnostics) = parse_text(&text);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            dux_ast::dump::dump(&program),
+            dux_ast::dump::dump(&again),
+            "the dump of the formatted source says the same program:\n{text}"
         );
     }
 }

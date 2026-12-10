@@ -28,6 +28,8 @@ pub enum Callable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Namespace,
+    /// A trait: a name a bound and an `impl` both answer to.
+    Trait,
     Callable(Callable),
 }
 
@@ -102,6 +104,16 @@ impl<'a> Resolver<'a> {
                     }
                     self.scopes.pop();
                 }
+                Decl::Trait(definition) => {
+                    self.scopes.push(Vec::new());
+                    for parameter in &definition.type_params {
+                        self.bind(&parameter.name.name);
+                    }
+                    for method in &definition.methods {
+                        self.function(method);
+                    }
+                    self.scopes.pop();
+                }
                 Decl::Const(decl) => self.expr(&decl.value),
                 Decl::Global(decl) => {
                     if let Some(value) = &decl.value {
@@ -150,6 +162,7 @@ impl<'a> Resolver<'a> {
                 }
                 Decl::Struct(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
                 Decl::Enum(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
+                Decl::Trait(decl) => self.declare(&named(&decl.name.name), Item::Trait),
                 Decl::TypeAlias(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
                 Decl::Module(decl) => self.namespace(&named(&decl.name.name)),
                 Decl::Const(decl) => {
