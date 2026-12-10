@@ -1,0 +1,109 @@
+package main
+
+// A trait says what many types can do; an `impl` brings it to one of them.
+// Nothing is decided at run time: a call reaches one method, chosen while the
+// program is being compiled, and a generic is read again for each type the
+// call brings. There are no trait objects — `dyn` is reserved for a thing this
+// language does not do.
+trait Show {
+    fn show(self) -> i32;
+
+    // A default belongs to every `impl` of the trait that does not write the
+    // method itself, and is checked once, here, with `Self` for whatever type
+    // comes to implement it.
+    fn twice(self) -> i32 {
+        return self.show() + self.show()
+    }
+}
+
+trait Ord {
+    fn less(self, other: Self) -> bool;
+
+    fn not_less(self, other: Self) -> bool {
+        return !other.less(self)
+    }
+}
+
+struct Vec3 {
+    x: i32,
+    y: i32,
+}
+
+impl Show for Vec3 {
+    fn show(self) -> i32 {
+        return self.x * 10 + self.y
+    }
+}
+
+// One type may stand behind several traits, and then a plain call says which
+// method it means by the name: `show` comes from `Show`, `length` from `Ord`.
+impl Ord for Vec3 {
+    fn less(self, other: Vec3) -> bool {
+        return self.x * self.x + self.y * self.y < other.x * other.x + other.y * other.y
+    }
+}
+
+// A sum type owns methods too, and a method of one may match on itself.
+enum Shape {
+    Circle(i32)
+    Square(i32)
+}
+
+impl Show for Shape {
+    fn show(self) -> i32 {
+        return match self {
+            Shape::Circle(r) => r,
+            Shape::Square(s) => s * s,
+        }
+    }
+}
+
+// A built-in is a type like any other, so a comparison the lattice already
+// answers is writable as a named method too.
+impl Ord for i32 {
+    fn less(self, other: i32) -> bool {
+        return self < other
+    }
+}
+
+// One `impl` for every thing a generic record wraps, and machine code for
+// each thing a program actually fills it with.
+struct Wrapper<T> {
+    value: T,
+    tag: i32,
+}
+
+impl<T> Show for Wrapper<T> {
+    fn show(self) -> i32 {
+        return self.tag
+    }
+}
+
+// A parameter that carries a bound may call what the bound names. What it
+// reaches depends on what the call brings, and a call that brings a type with
+// no `impl` of the bound is refused where it is written.
+fn smallest<T: Ord>(a: T, b: T) -> T {
+    return if a.less(b) {
+        a
+    } else {
+        b
+    }
+}
+
+fn loud<T: Show>(thing: T) -> i32 {
+    return thing.twice()
+}
+
+pub fn main() {
+    v := Vec3 { x: 1, y: 2 }
+    s := Shape::Square(3)
+    wrapped := Wrapper<string> { value: "hi", tag: 7 }
+    println($"{} {}", v.show(), v.twice())
+    println($"{} {}", s.show(), wrapped.show())
+    println($"{}", smallest(9, 4))
+    println($"{}", v.not_less(Vec3 { x: 9, y: 9 }))
+    // Two traits that bring one name to one type make `v.show()` a guess; a
+    // call that spells the trait out says which method it means.
+    println($"{}", Show.show(v))
+    println($"{} {}", loud(v), loud(wrapped))
+}

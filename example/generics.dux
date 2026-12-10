@@ -2,9 +2,9 @@ package main
 
 // Monomorphisation only. The body is type-checked once against symbolic types,
 // then instantiated per distinct type-argument list; uninstantiated generics
-// are never code-generated. There are no traits, so an operation that is
-// invalid for a substitution is reported at the call site, with a note that
-// points back at the generic body.
+// are never code-generated. A parameter may carry a bound — see `traits.dux` —
+// and an operation the bound does not name, or a call whose type answers no
+// `impl`, is reported where it is written.
 
 fn max<T>(a: T, b: T) -> T {
     return if a > b { a } else { b }

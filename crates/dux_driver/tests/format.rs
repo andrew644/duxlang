@@ -72,6 +72,7 @@ fn every_formatable_example_survives_a_format_round_trip() {
         "strings.dux",
         "sum_types.dux",
         "generics.dux",
+        "traits.dux",
         "types.dux",
     ] {
         assert!(
