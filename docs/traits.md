@@ -1,9 +1,18 @@
 # Traits for Dux — a proposal (D39 candidate)
 
-Status: **proposal, not a decision.** Nothing here is implemented. The document
-reopens §1.1 ("No traits / typeclasses / interfaces") and D22 ("Generics are
-monomorphisation-only, no constraints"), and the owner decides. Every
-"today" claim below was probed against `duxc` at HEAD on 2026-12-09; the exact
+Status: **T1–T4 of §8 are implemented; the decision (D39) is still the owner's.**
+`trait`, `impl Trait for Type`, `Self`, bounds, coherence, the orphan rule and
+monomorphised dispatch through traits are in the compiler, with the fixtures
+of §6.9 pinning `E0300`–`E0306` and a running fixture under `tests/e2e/`.
+What is *not* in: `impl Trait` in argument position, the `std` migration of T5
+(`Show`/`Ord`/`Key` in the library, `#[derive]`), iterators (§6.8), and `dyn`,
+which stays reserved. The §2 gap table and the §10 questions therefore still
+stand: the built-ins are still compiler-owned, and the library still carries
+two merge bodies.
+
+The document reopens §1.1 ("No traits / typeclasses / interfaces") and D22
+("Generics are monomorphisation-only, no constraints"). Every "today" claim
+below was probed against `duxc` at HEAD on 2026-12-09, before T1; the exact
 transcripts are Appendix A.
 
 References: DESIGN §1.1 (the non-goal), §4.6 (generics), §11 risk 4
