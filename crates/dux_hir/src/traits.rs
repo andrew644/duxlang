@@ -1,0 +1,422 @@
+//! The program-wide shape of the trait system: which traits exist, which
+//! `impl`s answer them, and whether an `impl` is allowed to be written where
+//! it was.
+//!
+//! These are the rules that need the whole program at once. A bound asking for
+//! a trait no `impl` answers is the checker's to say at the call; a duplicate
+//! `impl`, an orphan `impl`, and an `impl` that leaves a required method
+//! unanswered are nobody's until every module is on the table.
+
+use dux_ast::{Decl, FnDecl, ImplDecl, Program, TypeParam};
+use dux_diag::{code, Diagnostic};
+use dux_source::Span;
+use std::collections::HashMap;
+
+/// The methods a trait names, and which of them it answers for itself.
+struct Trait {
+    /// The module that declared it, written the way a use would write it.
+    home: String,
+    public: bool,
+    methods: Vec<(String, bool)>,
+}
+
+impl Trait {
+    fn method(&self, name: &str) -> Option<bool> {
+        self.methods
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, default)| *default)
+    }
+
+    fn asks(&self) -> impl Iterator<Item = &str> {
+        self.methods
+            .iter()
+            .filter(|(_, default)| !default)
+            .map(|(name, _)| name.as_str())
+    }
+}
+
+/// The types a program declares, by the name they are known by, over the
+/// built-ins no module owns.
+struct Types {
+    homes: HashMap<String, String>,
+}
+
+const BUILT_INS: &[&str] = &[
+    "bool", "byte", "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32",
+    "f64", "int", "uint", "long", "float", "rune", "char", "string", "rawptr",
+];
+
+impl Types {
+    fn home_of(&self, name: &str) -> Option<&str> {
+        self.homes.get(name).map(|home| home.as_str())
+    }
+
+    /// Whether a name is a type this build already knows, so no module can be
+    /// asked who declared it.
+    fn built_in(name: &str) -> bool {
+        BUILT_INS.contains(&name)
+    }
+}
+
+pub fn check(program: &Program) -> Vec<Diagnostic> {
+    let scoped = program.scoped();
+    let mut traits: HashMap<String, Trait> = HashMap::new();
+    let mut types = Types {
+        homes: HashMap::new(),
+    };
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    // One `impl` of one trait for one type, and the first place it was written.
+    let mut pairs: HashMap<(String, String), Span> = HashMap::new();
+
+    for entry in scoped.iter() {
+        let home = entry.home.as_str();
+        match entry.decl {
+            Decl::Struct(decl) => {
+                types
+                    .homes
+                    .insert(format!("{home}{}", decl.name.name), home.to_string());
+            }
+            Decl::Enum(decl) => {
+                types
+                    .homes
+                    .insert(format!("{home}{}", decl.name.name), home.to_string());
+            }
+            Decl::TypeAlias(decl) => {
+                types
+                    .homes
+                    .insert(format!("{home}{}", decl.name.name), home.to_string());
+            }
+            Decl::Trait(definition) => {
+                let named = format!("{home}{}", definition.name.name);
+                if traits.contains_key(&named) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            code::DUPLICATE_DEFINITION,
+                            format!("`{named}` is defined more than once at the top level"),
+                        )
+                        .with_span(definition.name.span),
+                    );
+                    continue;
+                }
+                let mut seen: Vec<&str> = Vec::new();
+                for method in &definition.methods {
+                    if let Some(again) = seen.iter().find(|known| **known == method.name.name) {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                code::DUPLICATE_DEFINITION,
+                                format!("`{named}` names `{again}` twice"),
+                            )
+                            .with_note("a trait says each method once")
+                            .with_span(method.name.span),
+                        );
+                        continue;
+                    }
+                    seen.push(&method.name.name);
+                }
+                traits.insert(
+                    named,
+                    Trait {
+                        home: home.to_string(),
+                        public: definition.public,
+                        methods: definition
+                            .methods
+                            .iter()
+                            .map(|method| {
+                                (method.name.name.clone(), !method.body.stmts.is_empty())
+                            })
+                            .collect(),
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
+    for entry in scoped.iter() {
+        match entry.decl {
+            Decl::Trait(definition) => {
+                for parameter in &definition.type_params {
+                    bounds_reach_traits(&traits, &entry.home, parameter, &mut diagnostics);
+                }
+            }
+            Decl::Fn(function) => {
+                for parameter in &function.type_params {
+                    bounds_reach_traits(&traits, &entry.home, parameter, &mut diagnostics);
+                }
+            }
+            Decl::Struct(decl) => {
+                for parameter in &decl.type_params {
+                    bounds_reach_traits(&traits, &entry.home, parameter, &mut diagnostics);
+                }
+            }
+            Decl::Enum(decl) => {
+                for parameter in &decl.type_params {
+                    bounds_reach_traits(&traits, &entry.home, parameter, &mut diagnostics);
+                }
+            }
+            Decl::Impl(block) => {
+                impl_block(&traits, &types, &entry.home, block, &mut pairs, &mut diagnostics);
+            }
+            _ => {}
+        }
+    }
+    diagnostics
+}
+
+/// The name a bound, or an `impl`, written in `home` means: the module's own
+/// first, then the name as written — which is where the prelude lives.
+fn named_in(traits: &HashMap<String, Trait>, home: &str, name: &str) -> Option<String> {
+    let local = format!("{home}{name}");
+    if traits.contains_key(&local) {
+        return Some(local);
+    }
+    if traits.contains_key(name) {
+        return Some(name.to_string());
+    }
+    None
+}
+
+fn bounds_reach_traits(
+    traits: &HashMap<String, Trait>,
+    home: &str,
+    parameter: &TypeParam,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for bound in &parameter.bounds {
+        if named_in(traits, home, &bound.name).is_some() {
+            continue;
+        }
+        diagnostics.push(
+            Diagnostic::error(
+                code::UNDECLARED,
+                format!("`{}` is not a trait", bound.name),
+            )
+            .with_note(format!(
+                "a bound names a trait: declare `trait {} {{ }}`, or name one the program already has",
+                bound.name
+            ))
+            .with_span(bound.span),
+        );
+    }
+}
+
+fn impl_block(
+    traits: &HashMap<String, Trait>,
+    types: &Types,
+    home: &str,
+    block: &ImplDecl,
+    pairs: &mut HashMap<(String, String), Span>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(trait_name) = block.trait_name.as_ref() else {
+        return;
+    };
+    let Some(named) = named_in(traits, home, &trait_name.name) else {
+        diagnostics.push(
+            Diagnostic::error(
+                code::UNDECLARED,
+                format!("`{}` is not a trait", trait_name.name),
+            )
+            .with_note(format!(
+                "an `impl` implements a trait: declare `trait {} {{ }}` first",
+                trait_name.name
+            ))
+            .with_span(trait_name.span),
+        );
+        return;
+    };
+    let definition = &traits[&named];
+    if !definition.public && definition.home != home && !definition.home.is_empty() {
+        diagnostics.push(
+            Diagnostic::error(
+                code::PRIVATE,
+                format!("`{named}` is a private trait of another module"),
+            )
+            .with_note("a trait is implemented elsewhere only when it is written `pub trait`")
+            .with_span(trait_name.span),
+        );
+    }
+    let owner = format!("{}{}", home, block.type_name.name);
+    // One `impl` of a trait for a type, in the whole program. Two impls that
+    // differ only in how generic they are are the same pair: the second is
+    // refused where it is written, before either is called.
+    let shape = shape_of(&owner, &block.type_args);
+    match pairs.entry((named.clone(), shape)) {
+        std::collections::hash_map::Entry::Occupied(first) => {
+            let at = *first.get();
+            diagnostics.push(
+                Diagnostic::error(
+                    code::DUPLICATE_TRAIT_IMPL,
+                    format!("`impl {named} for {}` is written twice", block.type_name.name),
+                )
+                .with_note("one `impl` of a trait for a type: the program picks one implementation")
+                .with_span(block.span),
+            );
+            let _ = at;
+            return;
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(block.span);
+        }
+    }
+    if !stands_where_it_is_written(home, &named, definition, &owner, types) {
+        diagnostics.push(
+            Diagnostic::error(
+                code::ORPHAN_IMPL,
+                format!("this module may not write `impl {named} for {}`", block.type_name.name),
+            )
+            .with_note(format!(
+                "an `impl` is written where the trait or the type is declared: `{named}` is \
+                 declared in {}, and `{}` is declared in {}",
+                where_declared(&definition.home),
+                block.type_name.name,
+                where_declared(&types.home_of(&owner).unwrap_or("").to_string())
+            ))
+            .with_span(block.span),
+        );
+        return;
+    }
+
+    let mut written: Vec<&str> = Vec::new();
+    for method in &block.methods {
+        if !written.iter().any(|known| *known == method.name.name) {
+            written.push(&method.name.name);
+        } else {
+            diagnostics.push(
+                Diagnostic::error(
+                    code::DUPLICATE_DEFINITION,
+                    format!(
+                        "`impl {named} for {}` writes `{}` twice",
+                        block.type_name.name, method.name.name
+                    ),
+                )
+                .with_span(method.name.span),
+            );
+        }
+        match definition.method(&method.name.name) {
+            None => {
+                diagnostics.push(
+                    Diagnostic::error(
+                        code::NOT_A_TRAIT_METHOD,
+                        format!("`{}` is not a method of `{named}`", method.name.name),
+                    )
+                    .with_note(methods_of(&definition.methods))
+                    .with_span(method.name.span),
+                );
+                continue;
+            }
+            Some(_) => {
+                agrees_with_the_trait(definition, method, &named, block, diagnostics);
+            }
+        }
+    }
+    for required in definition.asks() {
+        if !written.iter().any(|written| *written == required) {
+            diagnostics.push(
+                Diagnostic::error(
+                    code::MISSING_TRAIT_METHOD,
+                    format!(
+                        "`impl {named} for {}` is missing the method `{required}` the trait asks for",
+                        block.type_name.name
+                    ),
+                )
+                .with_note(format!(
+                    "`{named}` answers nothing for `{required}`: write `fn {required}` in the impl"
+                ))
+                .with_span(block.span),
+            );
+        }
+    }
+}
+
+/// One `impl` of a trait for a type, in the whole program. The pair is what
+/// coherence keeps unique; two impls that differ only in how generic they are
+/// are the same pair, and the second is refused where it is written.
+fn stands_where_it_is_written(
+    home: &str,
+    named: &str,
+    definition: &Trait,
+    owner: &str,
+    types: &Types,
+) -> bool {
+    let _ = named;
+    if definition.home == home {
+        return true;
+    }
+    if let Some(at) = types.home_of(owner) {
+        // A type this program declares belongs to the module that wrote it.
+        // One it does not — a C record named through its namespace — is at
+        // home wherever it was imported, and nothing here says which module
+        // reached for it.
+        return at == home || at.is_empty();
+    }
+    Types::built_in(owner) || owner.contains('.') || definition.home.is_empty()
+}
+
+fn agrees_with_the_trait(
+    definition: &Trait,
+    method: &FnDecl,
+    named: &str,
+    block: &ImplDecl,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let _ = definition;
+    let mut says = |why: String, span: Span| {
+        diagnostics.push(
+            Diagnostic::error(
+                code::MISSING_TRAIT_METHOD,
+                format!(
+                    "`{}` of `impl {named} for {}` does not answer the trait: {why}",
+                    method.name.name, block.type_name.name
+                ),
+            )
+            .with_note(format!(
+                "`{named}` says what `{}` means for every type that stands behind it",
+                method.name.name
+            ))
+            .with_span(span),
+        );
+    };
+    if method.body.stmts.is_empty() {
+        says(
+            "an `impl` says what the method does".to_string(),
+            method.name.span,
+        );
+    }
+    if !method.type_params.is_empty() {
+        says(
+            "a method of an `impl` is not written over its own parameters".to_string(),
+            method.name.span,
+        );
+    }
+}
+
+fn methods_of(methods: &[(String, bool)]) -> String {
+    let names = methods
+        .iter()
+        .map(|(name, _)| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("`{names}` are the methods it names")
+}
+
+/// The type an `impl` is about, said with whatever its arguments are written
+/// as: `Pair<T>` and `Pair<i32>` are one shape, because one `impl` covers them.
+fn shape_of(owner: &str, args: &[dux_ast::Type]) -> String {
+    if args.is_empty() {
+        return owner.to_string();
+    }
+    format!(
+        "{owner}<{}>",
+        args.iter().map(|_| "_").collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// Where a declaration was written, said the way a reader would name it.
+fn where_declared(home: &str) -> String {
+    if home.is_empty() {
+        return "the prelude or this file".to_string();
+    }
+    format!("`{}`", home.trim_end_matches('.'))
+}

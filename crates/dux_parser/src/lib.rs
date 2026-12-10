@@ -762,7 +762,7 @@ impl<'a> Parser<'a> {
         // before it says what it implements. An impl without the leading list
         // extends one type, and names its parameters after the type's own.
         let impl_params = self.type_params();
-        let first = self.expect_ident("the type an impl block extends");
+        let first = self.expect_path_name("the type an impl block extends");
         if self.at_keyword(Keyword::For)
             || (self.at_punct(Punct::Lt) && self.at_trait_arguments())
         {
@@ -833,7 +833,7 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
         self.expect_keyword(Keyword::For, "expected `for` after the trait an impl names");
-        let type_name = self.expect_ident("the type the trait is implemented for");
+        let type_name = self.expect_path_name("the type the trait is implemented for");
         let type_args = if self.at_punct(Punct::Lt) {
             self.type_argument_list()
         } else {
@@ -3044,6 +3044,25 @@ impl<'a> Parser<'a> {
         }
         self.error(&token, format!("expected {what}"));
         Ident::new("<error>", token.span)
+    }
+
+    /// A name written through the namespace it lives in: `kinds.Show`,
+    /// `ctm.FILE`. An `impl` header names both its trait and its type this way.
+    fn expect_path_name(&mut self, what: &str) -> Ident {
+        let mut name = self.expect_ident(what);
+        while self.at_punct(Punct::Dot)
+            && self
+                .peek_at(1)
+                .is_some_and(|next| next.kind == TokenKind::Ident)
+        {
+            self.bump();
+            let segment = self.peek().clone();
+            self.bump();
+            name.name.push('.');
+            name.name.push_str(segment.text(self.sources));
+            name.span = name.span.merge(segment.span);
+        }
+        name
     }
 
     fn expect_punct(&mut self, punct: Punct, message: &str) -> Span {

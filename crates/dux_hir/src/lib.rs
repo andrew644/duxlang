@@ -15,6 +15,7 @@ use dux_source::Span;
 use std::collections::HashMap;
 
 pub mod sums;
+pub mod traits;
 pub mod ty;
 
 pub use ty::check;
@@ -39,7 +40,9 @@ pub struct Resolution {
 }
 
 pub fn resolve(program: &Program) -> Resolution {
-    Resolver::new(program).run()
+    let mut resolution = Resolver::new(program).run();
+    resolution.diagnostics.extend(traits::check(program));
+    resolution
 }
 
 const UNIVERSE: &[&str] = &[

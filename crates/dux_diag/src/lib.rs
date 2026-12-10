@@ -23,6 +23,20 @@ pub mod code {
     pub const LITERAL_OUT_OF_RANGE: &str = "E0204";
     pub const LAYOUT: &str = "E0205";
     pub const EMPTY_BODY: &str = "E0206";
+    /// A bound asks a type for a trait it does not stand behind.
+    pub const NO_TRAIT_IMPL: &str = "E0300";
+    /// An `impl` does not answer what its trait asks for.
+    pub const MISSING_TRAIT_METHOD: &str = "E0301";
+    /// The same `impl` of a trait for a type, written twice.
+    pub const DUPLICATE_TRAIT_IMPL: &str = "E0302";
+    /// A method name two traits in scope both answer.
+    pub const AMBIGUOUS_TRAIT_METHOD: &str = "E0303";
+    /// A call cannot say what its bound asks of the type it passed.
+    pub const BOUND_NOT_SATISFIED: &str = "E0304";
+    /// A method an `impl` writes that its trait does not name.
+    pub const NOT_A_TRAIT_METHOD: &str = "E0305";
+    /// An `impl` written where it owns neither the trait nor the type.
+    pub const ORPHAN_IMPL: &str = "E0306";
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";

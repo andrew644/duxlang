@@ -905,7 +905,8 @@ impl ImplDecl {
     /// VkError) -> Error` is `From<VkError, Error>`, which is what `?` looks
     /// up when the error it carries is not the one the function returns.
     pub fn owner_of(&self, method: &FnDecl) -> String {
-        if Self::says_from(&self.type_name.name)
+        if !self.is_trait_impl()
+            && Self::says_from(&self.type_name.name)
             && self.type_params.is_empty()
             && method.params.len() == 1
             && method.type_params.is_empty()
