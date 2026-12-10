@@ -459,13 +459,7 @@ impl Printer {
                 let body = decl
                     .methods
                     .iter()
-                    .map(|method| {
-                        if method.body.stmts.is_empty() {
-                            format!("{};", self.function(method, level + 1, true))
-                        } else {
-                            self.function(method, level + 1, false)
-                        }
-                    })
+                    .map(|method| self.function(method, level + 1, method.body.stmts.is_empty()))
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 if decl.methods.is_empty() {

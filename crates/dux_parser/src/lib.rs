@@ -4711,7 +4711,7 @@ struct Block {
 
     #[test]
     fn traits_and_impls_survive_the_formatter_and_the_dump() {
-        let source = "trait Show {\n    fn show(self) -> string;\n\n    fn show_line(self) {\n        println(self.show())\n    }\n}\n\npub impl<T: Show + Ord> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}\n\nimpl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n";
+        let source = "trait Show {\n    fn show(self) -> string\n\n    fn show_line(self) {\n        println(self.show())\n    }\n}\n\npub impl<T: Show + Ord> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}\n\nimpl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n";
         let (program, diagnostics) = parse_text(source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let text = dux_ast::fmt::format(&program, &[], "").text;

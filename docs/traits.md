@@ -400,8 +400,17 @@ and the ten number types — `string`'s `Ord` sits in `std/strings` beside the
 `strings.less` it delegates to, because a built-in belongs to no module and
 either side may be written from anywhere. The ordering half of `std/sort` and
 `std/search` asks for `Ord` (and `Eq` where it also tests for one), and
-`HashMap` asks `Key + Eq` of its key. Still to do in T5: `#[derive]`, impls for
-pointers and for `List`/`Option`/`Result`, and the `docs/stdlib.md` rewrite.
+`HashMap` asks `Key + Eq` of its key. `Option` answers `Eq`, `Ord` and `Key`
+over whatever it holds (`None` sorts first) and `Result` answers `Eq` and `Key`
+over both its arms; there is no `Show` for a container, because a body that
+showed what a `Some` holds allocates a string the caller can neither name nor
+free, and `del` of text that never came from the allocator stops the program
+today — a trait whose methods hand back text has to allocate on every path, or
+nothing can safely free it. `List` is left alone for the same reason and
+because what two filled lists mean as the same list is the library's to say.
+Still to do in T5: impls for pointers, the `docs/stdlib.md` rewrite, and
+`#[derive]`, which waits on §10/4 (D15 forbids metaprogramming, and derive has
+to be read as more than that name suggests before it can go in).
 `std/sort` still carries its two merge bodies: the bound did not remove the
 second one, because passing the comparison to the shared merge still means the
 address of an instantiated generic. T6 is the fixtures, `example/traits.dux`
