@@ -29,8 +29,9 @@ probed against the current compiler — nothing here promises a construct `duxc`
 
 `HashSet`, `Deque`, `Grid`, `graph` (BFS/Dijkstra), `path`, `rand`, `time` beyond
 `std/time`, serialisation, and any general iterator/"lazy adapter" machinery. Each is a
-milestone of its own (§16); iterators especially would need the language to grow something
-it does not have. A `List` you fill and a `for` that walks it is the v1 idiom.
+milestone of its own (§16). Iterators are no longer blocked on the language — the traits they
+would be built from are in (`docs/traits.md`) — but on a loop form and a decision about what
+an iterator borrows from whom. A `List` you fill and a `for` that walks it is the v1 idiom.
 
 ---
 
@@ -44,7 +45,10 @@ type checker honest, and keeps two modules from solving the same problem two way
 not be `del`'d. *Owned*: built from the `context` by this call, and you own it — `del` for a
 `string`/`[]T`, `destroy` for a `List`/`HashMap`/`Buffer`. The doc comment of every function
 that returns one starts with `View:` or `Owned:`. There is no third kind: no function hands
-back something it kept a reference to.
+back something it kept a reference to. A trait method that hands back a `string` is held to
+the same rule on *every* path: `del` refuses text that never came from the allocator, so an
+`impl` that allocates on one arm and returns a literal on the next leaves the caller nothing
+correct to do — which is why nothing in `std` shows a container (§5).
 
 **R2 — the caller owns every collection.** A function returning `List<T>` transfers the
 `List` to the caller, who `destroy`s it. The *elements* of a `List<string>` made by cutting
@@ -59,17 +63,25 @@ functions that never allocate, so marking them `#[no_context]` costs nothing and
 whole callback API. A function that allocates cannot be marked, so it can never be passed
 as a callback — which is the right outcome anyway.
 
-**R4 — no traits means two shapes of generic algorithm.** A generic body is checked
-symbolically, so `xs[at] < xs[best]` is legal inside `<T>` and is reported at the call site
-if the substitution has no `<`. Every algorithm therefore comes in whichever of these two
-shapes fits it:
-* **operator-driven** — `search.min<T>`, `sort.sort_ascending<T>`, `algo.sum<T>`,
-  `search.find<T>`: the operators do the work, no callback, no naming ceremony. Whole
-  numbers and `rune`s substitute; `string` does not (D30, and `<` on text is refused in
-  favour of `strings.less`).
+**R4 — a generic asks, of the type it walks, exactly what it uses.** A generic body is
+checked symbolically: what a *bounded* parameter may do is exactly what its bounds name
+(`xs[at].less(x)` needs `Ord`, and `+` on a parameter needs a trait that says so), while an
+*unbounded* parameter is checked only where the checker can prove it wrong today. Three
+shapes follow, and the first is the one a new algorithm should reach for:
+* **bound-driven** — `sort.sort_ascending<T: Ord>`, `search.min<T: Ord>`,
+  `HashMap<K: Key + Eq, V>`: the thing being walked answers the question itself, so a
+  record the program declared sorts and keys a table with no name of its own written into
+  `std`. For the built-ins the prelude answers: `bool`, `string` and the ten number types
+  implement `Show`, `Eq`, `Ord` and `Key`.
 * **callback-driven** — `sort.sort<T>`, `search.find_if<T>`, `algo.map<A, B>`: the callback
-  is a named `#[no_context]` function, passed as `&name` (R3). This is the shape that works
-  for text and for records.
+  is a named `#[no_context]` function, passed as `&name` (R3). A trait method has no address
+  to hand over (§3.2), so an algorithm whose order is *not* the type's own — sort by another
+  field, text by a rule the type does not carry — takes a function. This is also the only
+  shape that has worked for text and records until now, so it stays.
+* **operator-driven** — `algo.sum<T>`, `algo.dedup<T>`, `search.find<T>`: the operators do
+  the work. Numbers and `rune`s substitute; text and records do not, and nothing checks the
+  call, because nothing was asked of `T`. It is the loose shape of the three and is kept
+  where it already serves, not written anew.
 
 **R5 — a type parameter must appear in a parameter type.** `m.f<T>(x)` does not parse
 today (§3.3), so a module's generic function is reachable only through inference. Anything
@@ -105,7 +117,7 @@ overloading is promised. Names follow the existing library's voice: `starts_with
 
 ---
 
-## 3. What the compiler can and cannot do (probed 2026-12-05)
+## 3. What the compiler can and cannot do (probed 2026-12-05, and for traits again)
 
 The library is written in Dux, so the language's exact edges are part of the design. Every
 row below was measured with `duxc run` against the current build, not read off the design.
@@ -125,6 +137,9 @@ row below was measured with `duxc run` against the current build, not read off t
 | tuple returns: `fn triple() -> (i64, i64, i64)`, `t.0` | probe |
 | field access through a **value** receiver of a generic record, and `make(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `make(B, self.count)` reported "`make` counts elements, and `<opaque>` is not a number" |
 | `impl Result<T, E>` in the prelude, `panic(reason)` as the last arm of a `match` | probe: `is_ok`/`unwrap`/`unwrap_or`/`ok` |
+| `impl HashMap<K: Key + Eq, V>`: an `impl` that asks its key questions, and a generic `impl` of a trait over the type it holds | probe, and `tests/e2e/hashmap_keys.dux` |
+| a bounded parameter's methods are exactly its bounds', and the call decides which body runs: `sort.sort_ascending<T: Ord>` reading `xs[at].less(x)` | probe, and `tests/e2e/std_traits.dux` |
+| a record the program declared answering `Ord`/`Key` reaching `std`'s algorithms, with no name of its own written into `std` | `tests/e2e/std_traits.dux`, `tests/e2e/hashmap_keys.dux` |
 | wrapping integer arithmetic — no overflow trap in either build | probe: `0 - (i64::MIN as u64)` answers 9223372036854775808 |
 | `for i, v in xs` over arrays and slices, `&arr` → `[]T`, `xs[a..b]` views | corpus |
 
@@ -132,9 +147,9 @@ row below was measured with `duxc run` against the current build, not read off t
 
 | limitation | consequence for the API |
 |---|---|
-| **`&generic_fn<T>` does not parse** — the address of an instantiated generic cannot be taken | `sort_ascending<T>` cannot delegate to `sort<T>` with a generic `less`. The operator-driven and callback-driven algorithms are separate bodies (R4), not one wrapped in the other. |
+| **`&generic_fn<T>` does not parse** — the address of an instantiated generic cannot be taken | `sort_ascending<T: Ord>` cannot delegate to `sort<T>` with a comparison borrowed from `Ord`: a trait method has no address either. The bound-driven and callback-driven algorithms are separate bodies (R4), not one wrapped in the other. |
 | **`m.f<T>(x)` does not parse** — a qualified call cannot carry type arguments | R5: type parameters appear in parameter types, so inference always has something to read. |
-| **no extension `impl` across modules** — `impl List<T>` in another module reports the type as opaque | every new method on `Option`/`Result`/`List`/`HashMap` goes in `std/prelude`, and every other algorithm is a free function over a slice or a `*List<T>` |
+| **an `impl` of another module's type is the orphan rule's business (E0306)** | A *trait* `impl` may be written where either the trait or the type was declared, and a built-in belongs to no module, so `impl Ord for string` is at home in `std/strings`. An *inherent* `impl` of a foreign type is still refused, so every new method on `Option`/`Result`/`List`/`HashMap` goes in `std/prelude`, and every other algorithm is a free function over a slice or a `*List<T>` |
 | **`pub` inside `impl` is refused** | methods are written bare; visibility of a method is the module's business, as it is for `List::push` today |
 | a `$".."` hole may not contain a quote | tests and examples bind the text to a local first; not a library problem |
 | `#[no_context]` may not allocate (`$"{n}"` in one is E0007) | R3's split is real: predicates are `#[no_context]`, builders are not |
@@ -181,6 +196,25 @@ The split between `search`, `algo` and `sort` is by question asked: *is it there
 `Option` and `Result` are predeclared enums; `List` and `HashMap` are prelude Dux. The
 additions are the methods a program reaches for in the first five minutes of an AoC day.
 
+The prelude is also where the four traits the language brings are declared, so that every
+program sees them without an import and no module has to be named to compare two things:
+
+```dux
+trait Show { fn show(self) -> string }
+trait Eq   { fn same(self, other: Self) -> bool }
+trait Ord  { fn less(self, other: Self) -> bool }   // `not_less`, `greater`, `at_least` come free
+trait Key  { fn hash(self) -> u64 }
+
+impl HashMap<K: Key + Eq, V>      // the lookups probe by `hash`, compare by `same`
+```
+
+They are answered here for `bool`, for the ten number types, for `string` (whose `Ord` sits
+in `std/strings` beside the `strings.less` it delegates to, because a built-in belongs to no
+module and either half may be written from anywhere), for `Option<T>` over whatever it holds
+(`None` sorts first) and for `Result<T, E>` over both arms. Not for `List`, and no container
+answers `Show`: see R1. A method of a *pointer* is reached through what the pointer points
+at, which is a decision about ownership this library has not made yet.
+
 ```dux
 impl Option<T>
     fn unwrap(self) -> T                    // the value, or panic("unwrap of a None")
@@ -203,10 +237,13 @@ impl List<T>
     fn remove(self: *List<T>, at: usize) -> Option<T>   // shift the tail down
     fn reverse(self: *List<T>)
 
-impl HashMap<K, V>
-    fn get_or(self, key: K, fallback: V) -> V
+impl HashMap<K, V>                          // the shape, which asks nothing of a key
+    fn len(self) -> usize
     fn keys(self) -> []K                    // Owned: a fresh span, caller `del`s
     fn values(self) -> []V                  // Owned: a fresh span, caller `del`s
+
+impl HashMap<K: Key + Eq, V>                // the lookups, which need a key that answers
+    fn get_or(self, key: K, fallback: V) -> V
     fn remove(self: *HashMap<K, V>, key: K) -> Option<V>
 ```
 
@@ -244,7 +281,11 @@ pub fn greater(a: string, b: string) -> bool
 ```
 
 `&strings.less` and `&strings.greater` are the comparators `sort.sort` and
-`search.search_by` take. Byte order, which is what "sort the words" means.
+`search.search_by` take. Byte order, which is what "sort the words" means. The same
+question is asked two other ways now: `impl Ord for string` is written here — a built-in
+belongs to no module, so an `impl` for one may be written where the trait is or where the
+function that answers it is — and it delegates to `strings.less`, so `"a".less("b")`,
+`search.min` and `sort.sort_ascending` all mean what this says they mean.
 
 ### 6.2 Questions and scanning — all `#[no_context]`
 
@@ -440,8 +481,11 @@ the end, so a pipe of any length works; `read_stdin_lines` is the same bytes in 
 
 ## 8. `std/search`
 
-Everything here reads a `[]T` and never writes it. The operator-driven forms need `==` or
-`<` on the element (whole numbers, `rune`s, records have neither — use the callback form).
+Everything here reads a `[]T` and never writes it. The ordering forms ask `Ord` of the
+element, and `Eq` as well where they also test for one; the `…_if`/`…_by` forms ask nothing,
+because the caller's function answers instead. `find`, `contains` and `count` still compare
+by `==`, which is the identity of what was handed over — a view, a number, the address a
+pointer holds — and not the value a pointer points at.
 
 ```dux
 pub fn find<T>(xs: []T, value: T) -> Option<usize>                 // first index where ==
@@ -456,16 +500,16 @@ pub fn any<T>(xs: []T, test: fn(T) -> bool) -> bool
 pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool
 pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool
 
-pub fn min<T>(xs: []T) -> Option<T>                    // first least, `<`
-pub fn max<T>(xs: []T) -> Option<T>                    // first greatest, `>`
-pub fn min_at<T>(xs: []T) -> Option<usize>
-pub fn max_at<T>(xs: []T) -> Option<usize>
+pub fn min<T: Ord>(xs: []T) -> Option<T>               // first least, `Ord.less`
+pub fn max<T: Ord>(xs: []T) -> Option<T>               // first greatest
+pub fn min_at<T: Ord>(xs: []T) -> Option<usize>
+pub fn max_at<T: Ord>(xs: []T) -> Option<usize>
 pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
 pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
 
-pub fn binary_search<T>(xs: []T, value: T) -> Option<usize>   // sorted by `<`
-pub fn lower_bound<T>(xs: []T, value: T) -> usize              // first index not less
-pub fn upper_bound<T>(xs: []T, value: T) -> usize              // first index greater
+pub fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize>   // sorted by `less`
+pub fn lower_bound<T: Ord>(xs: []T, value: T) -> usize              // first index not less
+pub fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize              // first index greater
 pub fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize>
 ```
 
@@ -482,30 +526,32 @@ comparator `sort.sort` takes, so one `&strings.less` serves both.
 
 ```dux
 pub fn sort<T>(xs: []T, before: fn(T, T) -> bool)     // stable bottom-up merge sort
-pub fn sort_ascending<T>(xs: []T)                      // the same, ordered by `<`
+pub fn sort_ascending<T: Ord>(xs: []T)                 // the same, ordered by `Ord.less`
 pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T   // Owned: a sorted copy
-pub fn sorted_ascending<T>(xs: []T) -> []T                  // Owned: a sorted copy
+pub fn sorted_ascending<T: Ord>(xs: []T) -> []T              // Owned: a sorted copy
 pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool
-pub fn is_sorted_ascending<T>(xs: []T) -> bool
+pub fn is_sorted_ascending<T: Ord>(xs: []T) -> bool
 ```
 
 * **In place, on the view.** `sort` writes through the slice it is handed, so
   `sort.sort(grid.slice(), &by_score)` sorts a `List`'s filled prefix and a fixed array
-  (`&table`) with equal ease. There is no `List::sort` method (R5 of §3.2: no extension
-  impls), and the slice *is* the interface.
+  (`&table`) with equal ease. There is no `List::sort` method (the orphan rule, §3.2), and
+  the slice *is* the interface.
 * **Stable, always, both builds.** Bottom-up merge sort: runs of 1, 2, 4… merged into one
   scratch span `make(T, xs.len())` from the `context`, copied back each pass, and `del`'d
   before the return — so a sort allocates once, frees once, and reports no leak. It is
   `O(n log n)` with no worst case, which matters more than the constant does here.
-* **Two bodies, not one wrapped in the other**, because `&generic_less<T>` cannot be taken
-  (§3.2). `sort_ascending` carries the same merge loops reading `<` directly. `sorted_*`
-  is `make` + copy + `sort*`.
-* **`before` is a strict order**: `before(a, a)` is false. `sort` never calls it with equal
-  elements in the second position of a stable pair, so a comparator written as `<=` gives
-  a wrong answer rather than a crash — documented next to the signature.
+* **Two bodies, not one wrapped in the other**, because neither half of the pair can be
+  handed to the other: the address of an instantiated generic does not parse, and a trait
+  method has no address at all (§3.2). `sort_ascending<T: Ord>` carries the same merge loops
+  reading `xs[at].less(x)`. `sorted_*` is `make` + copy + `sort*`.
+* **`before` is a strict order**: `before(a, a)` is false, which is what `Ord.less` is too.
+  `sort` never calls it with equal elements in the second position of a stable pair, so a
+  comparator written as `<=` gives a wrong answer rather than a crash — documented next to
+  the signature.
 * **Descending is the caller's comparator**: `&strings.greater`, or a named
   `#[no_context] fn heavier(a: T, b: T) -> bool { return a > b }`. There is no
-  `sort_descending<T>`, because an operator-driven `>` body would be a third copy of the
+  `sort_descending<T>`, because a second bound-driven body would be another copy of the
   merge loops for a two-line comparator.
 * Sorting fewer than two elements returns without touching the `context`.
 
@@ -712,6 +758,8 @@ file compiles, runs, and its stdout is pinned.
 | `algo_slices` | every `algo` function, incl. `dedup`'s returned length, `rotate_left` by 0 and by len, `rows` over a 7-wide grid |
 | `math_numbers` | `abs`/`sign`/`clamp`/`wrap` (negative dividend), `pow`, `gcd`/`lcm`, `extended_gcd`'s identity, `chinese_remainder` incl. the disagreeing pair, `isqrt` at the square and one past, `is_prime`, `factors`, `factorial`, `choose` |
 | `aoc_calibration` | §13: a puzzle input read from a file, two answers printed, plus `//@stdin` for the third |
+| `traits`, `std_traits`, `hashmap_keys`, `prelude_options`, `impl_argument` | a trait of the program's own and the four the prelude brings: dispatch, defaults, `Self`, a qualified call, `std` ordering and keying a type it has never heard of, `Option`/`Result` answering `Eq`/`Ord`/`Key`, a parameter written `impl Trait` |
+| `no_trait_impl`, `hashmap_without_key`, `sort_without_ord`, `impl_argument_unanswered`, `bound_not_satisfied`, `impl_does_not_answer_trait`, `ambiguous_trait_method`, `orphan_trait_impl`, `trait_object_is_reserved` | the refusals, each pinned to its code: E0300 (nothing answers the trait, at the call), E0301, E0303, E0304, E0306, and the reserved word as E0005. E0302 — one `impl` of a trait for a type, written twice — is whole-program and is pinned by the Rust-side tests instead |
 
 Every fixture runs in both the debug and the release build (the harness's release road), so
 an algorithm that differs under `-O2` is caught. Fixtures that build a `List` or a `string`
@@ -768,7 +816,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | `std/rand` | seeded shuffles for testing, and one puzzle per year really does want it | xorshift/splitmix64 in a record the caller owns — never global state |
 | `std/fmt` grows | `{:>8.2}` and column output for a report | format holes in the language first (D29's note says holes are compiler work) |
 | argv for `main` | `duxc run day4.dux -- input.txt` | the language item: `fn main(args: []string)`, which DESIGN OPEN-11 already half-opens |
-| iterator machinery | `map`/`filter` chains would replace `into: *List` | needs something the language does not have; §1.2 keeps it out until it does |
+| iterator machinery | `map`/`filter` chains would replace `into: *List` | the traits are in (`docs/traits.md`); what is missing is a loop that walks one and a decision about what it borrows from (§6.8 there) |
 
 ---
 
