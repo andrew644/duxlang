@@ -10,9 +10,9 @@ scalar and for `string` (the `impl Ord for string` lives with `strings.less`,
 which it delegates to); the ordering half of `std/sort` and `std/search` asks
 for `Ord` rather than reading `<`; and `HashMap` probes by `Key.hash` and
 compares by `Eq.same`, so a key can be a type of the program's own.
-What is *not* in: `#[derive]` (the four
-traits above are answered by hand), iterators (§6.8), and `dyn`, which stays
-reserved. A parameter written `impl Trait` is in: it is spread into a bounded
+What is *not* in: `impl`s for pointers,
+`#[derive]` (the four traits above are answered by hand), iterators (§6.8), and
+`dyn`, which stays reserved. A parameter written `impl Trait` is in: it is spread into a bounded
 parameter of the function before any name is read, and the parameter it names
 borrows the name of the value, so a message about it reads as the line the
 program wrote.
@@ -323,6 +323,99 @@ A new `E03xx` family (the table in DESIGN §"diagnostics" has room):
 Every negative rule ships with a fixture that pins its code — the house rule
 already holds for `E02xx`.
 
+## Where the work stands (2026-12-09)
+
+**T1, T2, T3 and T4 are in**, each in its own commit with its own tests. T5 is
+in except for pointer `impl`s and `#[derive]`. T6 is in except for `DESIGN.md`,
+which is the owner's to write.
+
+**The surface.** `trait` with required and default methods; `impl Trait for
+Type`, bare and generic with bounds; `Self` as a type; bounds `T: Ord + Show`;
+a call that spells its trait out (`Ord.less(a, b)`); `dyn T` refused with a
+message naming what is missing; and `impl Trait` in argument position, which
+one AST pass turns into a bounded parameter named for the value it holds — the
+checker, the back end and the editor never see a second shape.
+
+**The checks.** Coherence, the orphan rule, method-signature agreement, bounds
+asked at the call and answered by the type, private methods reached only from
+where the trait is visible, ambiguity resolved by spelling the trait out —
+`E0300`–`E0306`, each with a negative fixture behind it.
+
+**The checker learned one shape, not three.** A parameter that is bounded reads
+as the type parameter, and so do its bounds, which is the circular answer §6.3
+warned about: `T: Show` is answered by the `impl Show for T` the caller's type
+brings with it. A method call therefore leaves the type alone when the receiver
+is a parameter, and reports only what is true — no method the type declares, no
+trait in scope answers it, the argument types do not match. That is why the
+unbounded generic did not move, and why an `Ord::less(x, y)` between two
+unbounded parameters is *still* accepted: nothing yet proves it wrong. A
+default body is checked once, against `Self` standing for itself, and every
+call site that reaches it through an `impl` re-checks that body with `Self`
+settled to the concrete type — which is what turns a bug in the prelude's
+`Ord.not_less` into an error at the place that used it.
+
+**Codegen lowers a trait call to a direct call.** A trait's methods get their
+own symbols (`Point.Show.show`) and, where nothing inherent claims the plain
+name, an alias to it (`Point.show`) — which is how a prelude `impl` answers for
+`Option` and `Result`, whose methods the checker knows by the plain name. A
+program that declares an inherent method and a trait method of the same name on
+the same type keeps the inherent one, at every instantiation, instead of failing
+to write an LLVM function twice.
+
+**What the standard library now does, and what it deliberately does not.**
+`Show`, `Eq`, `Ord` and `Key` are declared in `std/prelude.dux` — not in a
+`std/kinds.dux` of §8's T5 — so every program sees them without an import, and
+they are answered there for `bool`, `string` and the ten number types;
+`string`'s `Ord` lives in `std/strings` beside the `strings.less` it delegates
+to, because a built-in belongs to no module and either side may be written from
+anywhere. `Option` answers `Eq`, `Ord` and `Key` over whatever it holds (`None`
+sorts first); `Result` answers `Eq` and `Key` over both its arms. The bound is
+now load-bearing in the library: `sort.sort_ascending<T: Ord>`,
+`search.min<T: Ord>`, `binary_search<T: Ord + Eq>`, and `HashMap<K: Key + Eq, V>`
+splits the shape of a table, which asks nothing of a key, from the lookups,
+which probe with `Key.hash` and compare with `Eq.same` — so a table keyed by a
+type with no `impl` is refused at the call, and `tests/e2e/sort_without_ord.dux`
+and `tests/e2e/hashmap_without_key.dux` pin that refusal. `std/sort` keeps two
+merge bodies, because handing the comparison from `Ord` to the shared merge
+still means taking the address of an instantiated generic, which does not parse.
+No container answers `Show`, deliberately: a body that showed what a `Some`
+holds allocates a string the caller can neither name nor free, and `del` of text
+that never came from the allocator stops the program today. So a trait whose
+methods hand back text must allocate on every path or on none. `List` is left
+alone for that reason and because what two filled lists mean as the same list is
+the library's to say, not a mechanical walk's.
+
+**The editor knows the traits.** Hover on a trait reads back what it asks for;
+an `impl` naming a trait leads to where the trait is written; a method signature
+prints its receiver as the source wrote it rather than the `Self` the parser
+kept. What the editor does not do is resolve a call through a receiver: `a.loud()`
+is a name after a dot, and it has only ever resolved a name after a *module* —
+a gap of the editor's, older than traits, whose fix is the checker's types
+reaching the editor rather than the editor walking more syntax.
+
+A bug worth recording, because it was invisible everywhere else: a parameter
+that is bounded reads as the type parameter, and so do its bounds, which is
+exactly the circular answer the note in §6.3 warned about. It surfaced only
+when `sort` started asking for `Ord`: the body's `xs[at].less(x)` resolved as
+`Ord::less`, whose arguments are `Self`, and an `i32` argument against a `Self`
+parameter is a type mismatch — every bounded ordering would have been refused.
+Two smaller ones came with it, both of them a name resolved at the wrong
+moment: a literal `1` is a number *whose value is known*, whose shape is an
+`i32` for dispatch purposes, and an `impl` for a type that lives in another
+module was not found by the orphan rule, which asked whether the type was
+declared in this module by name rather than by what the name resolves to.
+
+**Still to do.** Pointer `impl`s (`impl Show for *T`) wait on the same question
+§6.4 asks of `==` on a pointer: is a pointer comparable because of the address it
+holds or because of the value behind it. `#[derive]` waits on §10/4, since D15
+forbids metaprogramming and derive has to be read as something more precise than
+that name before it can go in. `docs/stdlib.md` is rewritten to match all this:
+R4 names three shapes of generic algorithm with the bound-driven one first, and
+R1 carries the rule that a method handing back text allocates on every path. And
+T6's remainder is `DESIGN.md`: the grammar of §3.3 and the surface table, and D39
+written over §1.1 ("no traits") and D22 ("no constraints") — a decision, not
+compiler work.
+
 ## 7. Pros and cons
 
 ### For
@@ -402,36 +495,6 @@ L > 800.
 `dyn` (Option 3) would be T7–T9 (fat pointers, vtable emission with the
 context ABI of §6.5, object safety) at +3–4 sessions; iterators (phase 3)
 ride after T5 at their own milestone.
-
-**How the table reads now.** T1–T4 are in, each with its own commit and tests.
-T1 is complete, `impl Trait` in argument position included: `dux_ast::sugar`
-splits such a parameter into a bounded one named for the value it holds, and
-the driver runs that before anything reads a name, so the checker, the back end
-and the editor all see the one shape they already knew. T5 is part done: the four traits are
-declared in `std/prelude.dux` rather than a `std/kinds.dux`, so every program
-sees them without an import, and they are answered there for `bool`, `string`
-and the ten number types — `string`'s `Ord` sits in `std/strings` beside the
-`strings.less` it delegates to, because a built-in belongs to no module and
-either side may be written from anywhere. The ordering half of `std/sort` and
-`std/search` asks for `Ord` (and `Eq` where it also tests for one), and
-`HashMap` asks `Key + Eq` of its key. `Option` answers `Eq`, `Ord` and `Key`
-over whatever it holds (`None` sorts first) and `Result` answers `Eq` and `Key`
-over both its arms; there is no `Show` for a container, because a body that
-showed what a `Some` holds allocates a string the caller can neither name nor
-free, and `del` of text that never came from the allocator stops the program
-today — a trait whose methods hand back text has to allocate on every path, or
-nothing can safely free it. `List` is left alone for the same reason and
-because what two filled lists mean as the same list is the library's to say.
-Still to do in T5: impls for pointers, and `#[derive]`, which waits on §10/4
-(D15 forbids metaprogramming, and derive has to be read as more than that name
-suggests before it can go in). `docs/stdlib.md` is rewritten to match: R4 now
-names three shapes of generic algorithm with the bound-driven one first, and R1
-carries the rule that a method handing back text allocates on every path.
-`std/sort` still carries its two merge bodies: the bound did not remove the
-second one, because passing the comparison to the shared merge still means the
-address of an instantiated generic. T6 is the fixtures, `example/traits.dux`
-and the README, which are in; the DESIGN grammar, the surface table and D39
-over §1.1 and D22 are the owner's.
 
 ## 9. Recommendation
 
