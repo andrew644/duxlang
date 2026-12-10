@@ -1,0 +1,17 @@
+//@expect-error E0300
+package main
+
+import "std/sort"
+
+// `sort.sort_ascending` asks for `Ord`. `Tag` answers nothing, so the call is
+// where the program is wrong — the message lands here, in the file that made
+// the call, not inside `std/sort`.
+
+struct Tag {
+    id: i32,
+}
+
+fn main() {
+    tags: []Tag = [Tag { id: 2 }, Tag { id: 1 }]
+    sort.sort_ascending(tags)
+}

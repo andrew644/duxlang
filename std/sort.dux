@@ -11,8 +11,9 @@
 //
 // Two bodies, not one wrapped in the other: the address of an instantiated
 // generic cannot be taken, so `sort_ascending` carries its own merge loops
-// reading `<` directly instead of delegating with a generic `less`. The
-// callback form is the one text and records can use.
+// reading `Ord.less` directly instead of delegating with a callback. The
+// callback form stays the one for a type ordered some way other than its own,
+// and for a `string`, which orders by `strings.less` and says so.
 //
 // `before` is a strict order: `before(a, a)` is false. A comparator written
 // `<=` gives a wrong answer rather than a crash, and descending is simply
@@ -29,8 +30,9 @@ pub fn sort<T>(xs: []T, before: fn(T, T) -> bool) {
     del(scratch)
 }
 
-// The slice in place, ordered by `<` — whole numbers and `rune`s.
-pub fn sort_ascending<T>(xs: []T) {
+// The slice in place, ordered by the type's own `Ord`. Any type that answers
+// `less` sorts ascending here; a `string` answers it through `strings.less`.
+pub fn sort_ascending<T: Ord>(xs: []T) {
     if xs.len() < 2 {
         return
     }
@@ -53,7 +55,7 @@ pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
 }
 
 // Owned: a copy, in ascending order. The caller's `del` hands the block back.
-pub fn sorted_ascending<T>(xs: []T) -> []T {
+pub fn sorted_ascending<T: Ord>(xs: []T) -> []T {
     copy := make(T, xs.len())
     at: usize = 0
     for at < xs.len() {
@@ -76,10 +78,10 @@ pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
     return true
 }
 
-pub fn is_sorted_ascending<T>(xs: []T) -> bool {
+pub fn is_sorted_ascending<T: Ord>(xs: []T) -> bool {
     at: usize = 1
     for at < xs.len() {
-        if xs[at] < xs[at - 1] {
+        if xs[at].less(xs[at - 1]) {
             return false
         }
         at += 1
@@ -107,7 +109,7 @@ fn merge_up<T>(xs: []T, scratch: []T, before: fn(T, T) -> bool) {
     }
 }
 
-fn run_up<T>(xs: []T, scratch: []T) {
+fn run_up<T: Ord>(xs: []T, scratch: []T) {
     width: usize = 1
     for width < xs.len() {
         low: usize = 0
@@ -150,13 +152,13 @@ fn merge_two<T>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize,
     copy_back(xs, scratch, low, high)
 }
 
-fn merge_pair<T>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize) {
+fn merge_pair<T: Ord>(xs: []T, scratch: []T, low: usize, mid: usize, high: usize) {
     left := low
     right := mid
     at := low
     for at < high {
         if left < mid {
-            if right < high && xs[right] < xs[left] {
+            if right < high && xs[right].less(xs[left]) {
                 scratch[at] = xs[right]
                 right += 1
             } else {

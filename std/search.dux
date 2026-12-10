@@ -124,16 +124,17 @@ pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool {
 }
 
 // The least element — the first least, when several tie, so "the earliest
-// one" needs no tie-break.
+// one" needs no tie-break. Ordered by the type's own `Ord`, which is what lets
+// a slice of records have a least element at all.
 #[no_context]
-pub fn min<T>(xs: []T) -> Option<T> {
+pub fn min<T: Ord>(xs: []T) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
     best: usize = 0
     at: usize = 1
     for at < xs.len() {
-        if xs[at] < xs[best] {
+        if xs[at].less(xs[best]) {
             best = at
         }
         at += 1
@@ -143,14 +144,14 @@ pub fn min<T>(xs: []T) -> Option<T> {
 
 // The greatest element — the first greatest, when several tie.
 #[no_context]
-pub fn max<T>(xs: []T) -> Option<T> {
+pub fn max<T: Ord>(xs: []T) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
     best: usize = 0
     at: usize = 1
     for at < xs.len() {
-        if xs[at] > xs[best] {
+        if xs[best].less(xs[at]) {
             best = at
         }
         at += 1
@@ -160,14 +161,14 @@ pub fn max<T>(xs: []T) -> Option<T> {
 
 // The index of the first least element.
 #[no_context]
-pub fn min_at<T>(xs: []T) -> Option<usize> {
+pub fn min_at<T: Ord>(xs: []T) -> Option<usize> {
     if xs.len() == 0 {
         return None
     }
     best: usize = 0
     at: usize = 1
     for at < xs.len() {
-        if xs[at] < xs[best] {
+        if xs[at].less(xs[best]) {
             best = at
         }
         at += 1
@@ -177,14 +178,14 @@ pub fn min_at<T>(xs: []T) -> Option<usize> {
 
 // The index of the first greatest element.
 #[no_context]
-pub fn max_at<T>(xs: []T) -> Option<usize> {
+pub fn max_at<T: Ord>(xs: []T) -> Option<usize> {
     if xs.len() == 0 {
         return None
     }
     best: usize = 0
     at: usize = 1
     for at < xs.len() {
-        if xs[at] > xs[best] {
+        if xs[best].less(xs[at]) {
             best = at
         }
         at += 1
@@ -227,12 +228,12 @@ pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
     return Some(xs[best])
 }
 
-// The index of `value` in a slice ordered by `<`, or `None`. Garbage on
-// input that is not sorted — `sort.is_sorted` is the check.
+// The index of `value` in a slice ordered by the type's own `Ord`, or `None`.
+// Garbage on input that is not sorted — `sort.is_sorted` is the check.
 #[no_context]
-pub fn binary_search<T>(xs: []T, value: T) -> Option<usize> {
+pub fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize> {
     at := lower_bound(xs, value)
-    if at < xs.len() && xs[at] == value {
+    if at < xs.len() && xs[at].same(value) {
         return Some(at)
     }
     return None
@@ -242,12 +243,12 @@ pub fn binary_search<T>(xs: []T, value: T) -> Option<usize> {
 // slice, the shape that turns "how many are at most k" into one call.
 // Garbage on input that is not sorted.
 #[no_context]
-pub fn lower_bound<T>(xs: []T, value: T) -> usize {
+pub fn lower_bound<T: Ord>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
     for low < high {
         mid := low + (high - low) / 2
-        if xs[mid] < value {
+        if xs[mid].less(value) {
             low = mid + 1
         } else {
             high = mid
@@ -260,12 +261,12 @@ pub fn lower_bound<T>(xs: []T, value: T) -> usize {
 // slice, `upper_bound - lower_bound` is how many elements equal it. Garbage
 // on input that is not sorted.
 #[no_context]
-pub fn upper_bound<T>(xs: []T, value: T) -> usize {
+pub fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
     for low < high {
         mid := low + (high - low) / 2
-        if xs[mid] < value || xs[mid] == value {
+        if xs[mid].less(value) || xs[mid].same(value) {
             low = mid + 1
         } else {
             high = mid
