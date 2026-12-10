@@ -322,9 +322,16 @@ impl Key for f64 {
 
 // `HashMap<K, V>` is the prelude's open-addressing table: three parallel
 // views from the context — keys, values, and the `used` bits that say which
-// slots hold a key — probed by the builtin `hash` and doubled when they fill
-// past half.
-struct HashMap<K, V> {
+// slots hold a key — probed by the key's own `Key.hash`, compared by the key's
+// own `Eq.same`, and doubled when they fill past half.
+//
+// The table is split into two `impl`s: the shape of it — making, counting,
+// emptying, releasing, and the two views — asks nothing of `K`, while
+// anything that looks a key up asks for `Key` and `Eq`. A program that counts
+// words in a `HashMap<string, i32>` answers both without writing a line: the
+// prelude answered them above. A program that keys a table by a record of its
+// own answers them for that record.
+struct HashMap<K: Key + Eq, V> {
     keys: []K,
     values: []V,
     used: []bool,
@@ -349,6 +356,41 @@ impl HashMap<K, V> {
         return self.count == 0
     }
 
+    // Owned: the keys in slot order, which is neither sorted nor stable across
+    // a rehash — it is for walking, not for a pinned order. The caller `del`s.
+    fn keys(self) -> []K {
+        out := make(K, self.count)
+        at: usize = 0
+        seen: usize = 0
+        for seen < self.used.len() {
+            if self.used[seen] {
+                out[at] = self.keys[seen]
+                at += 1
+            }
+            seen += 1
+        }
+        return out
+    }
+
+    // Owned: the values in the same slot order as `keys`. The caller `del`s.
+    fn values(self) -> []V {
+        out := make(V, self.count)
+        at: usize = 0
+        seen: usize = 0
+        for seen < self.used.len() {
+            if self.used[seen] {
+                out[at] = self.values[seen]
+                at += 1
+            }
+            seen += 1
+        }
+        return out
+    }
+}
+
+// The half that reads a key: the probe walks the slots by the key's `hash`
+// and stops where `same` says the key lives.
+impl HashMap<K: Key + Eq, V> {
     fn get(self, key: K) -> Option<V> {
         at := self.probe(key)
         if self.used[at] {
@@ -394,37 +436,6 @@ impl HashMap<K, V> {
         return self.get(key).unwrap_or(fallback)
     }
 
-    // Owned: the keys in slot order, which is neither sorted nor stable across
-    // a rehash — it is for walking, not for a pinned order. The caller `del`s.
-    fn keys(self) -> []K {
-        out := make(K, self.count)
-        at: usize = 0
-        seen: usize = 0
-        for seen < self.used.len() {
-            if self.used[seen] {
-                out[at] = self.keys[seen]
-                at += 1
-            }
-            seen += 1
-        }
-        return out
-    }
-
-    // Owned: the values in the same slot order as `keys`. The caller `del`s.
-    fn values(self) -> []V {
-        out := make(V, self.count)
-        at: usize = 0
-        seen: usize = 0
-        for seen < self.used.len() {
-            if self.used[seen] {
-                out[at] = self.values[seen]
-                at += 1
-            }
-            seen += 1
-        }
-        return out
-    }
-
     // The value that was under the key, and the slot given back to the table.
     // A key found at the slot is enough to stop: the probe for any other key
     // that walked past it stops there too, so those are lifted out and placed
@@ -455,8 +466,8 @@ impl HashMap<K, V> {
     // key's own probe would have stopped too.
     fn probe(self, key: K) -> usize {
         span := self.used.len()
-        at := hash(key) % span
-        for self.used[at] && self.keys[at] != key {
+        at := key.hash() % span
+        for self.used[at] && !self.keys[at].same(key) {
             at = (at + 1) % span
         }
         return at

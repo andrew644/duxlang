@@ -1,0 +1,16 @@
+//@expect-error E0300
+package main
+
+// The shape of the table asks nothing of `K`: a `Bag` keyed by `Tag` is a
+// thing that exists. Putting a key *into* it asks for `Key` and `Eq`, and
+// `Tag` answers neither, so the call is where the program is wrong.
+
+struct Tag {
+    id: i32,
+}
+
+fn main() {
+    counted := HashMap<Tag, i32>.new()
+    println($"{}", counted.len())
+    counted.insert(Tag { id: 1 }, 1)
+}

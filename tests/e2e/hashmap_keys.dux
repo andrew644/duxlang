@@ -1,0 +1,61 @@
+//@stderr_empty
+package main
+
+import "std/strings"
+
+// The prelude's table keyed by a type the prelude has never heard of. `Key` is
+// what the table probes by and `Eq` is how it knows it found the key; both are
+// answered here, in the program, and `HashMap` did not have to change.
+
+struct Word {
+    text: string,
+}
+
+impl Key for Word {
+    fn hash(self) -> u64 {
+        return hash(self.text)
+    }
+}
+
+impl Eq for Word {
+    fn same(self, other: Word) -> bool {
+        return self.text == other.text
+    }
+}
+
+fn main() {
+    tally := HashMap<Word, i32>.new()
+    ant := Word { text: "ant" }
+    bee := Word { text: "bee" }
+    fly := Word { text: "fly" }
+    tally.insert(ant, 1)
+    tally.insert(bee, 2)
+    tally.insert(ant, 3)
+
+    println($"{} {} {}", tally.len(), tally.get_or(ant, 0), tally.get_or(fly, -1))
+    println($"{} {}", tally.has(bee), tally.has(fly))
+    if Some(count) := tally.get(ant) {
+        println($"ant holds {count}")
+    }
+
+    // The keys and values the table holds, and one taken back out. A new key
+    // is built for every ask: it is the `same` answer that finds the slot,
+    // not the same bits.
+    taken := tally.remove(Word { text: "bee" })
+    if Some(count) := taken {
+        println($"bee gave {count}")
+    }
+    println($"{} {}", tally.len(), tally.get_or(bee, 0))
+
+    // The same table over a type of the program's own, next to the types the
+    // prelude answered: a `string` key and a number key need nothing written.
+    words := HashMap<string, i32>.new()
+    words.insert("one", 1)
+    numbers := HashMap<i64, string>.new()
+    numbers.insert(42, "answer")
+    println($"{} {}", words.get_or("one", 0), numbers.get_or(42, "nothing"))
+
+    tally.destroy()
+    words.destroy()
+    numbers.destroy()
+}

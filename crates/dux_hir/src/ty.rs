@@ -4527,7 +4527,10 @@ impl<'a> Checker<'a> {
         // A bare `self` names the type the `impl` extends, filled with that
         // `impl`'s own parameters: a method of `impl Cell<T>` reads its
         // receiver as `Cell<T>`, symbolic and all.
-        let arguments: Vec<Ty> = self.instantiation.iter().map(|_| Ty::Opaque).collect();
+        // The receiver is the type the `impl` wrote, filled with the `impl`'s
+        // own parameters: a bounded parameter is a type of its own there, and
+        // a field written `[]K` means the same `K` the body writes.
+        let arguments: Vec<Ty> = self.instantiation.iter().map(|(_, stood)| stood.clone()).collect();
         // A sum type is a sum type whether or not the `impl` filled anything
         // in: a method of `enum Shape` reads its receiver as `Shape`, and only
         // then can it match on it.
