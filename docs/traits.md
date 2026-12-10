@@ -1,14 +1,21 @@
 # Traits for Dux — a proposal (D39 candidate)
 
-Status: **T1–T4 of §8 are implemented; the decision (D39) is still the owner's.**
-`trait`, `impl Trait for Type`, `Self`, bounds, coherence, the orphan rule and
-monomorphised dispatch through traits are in the compiler, with the fixtures
-of §6.9 pinning `E0300`–`E0306` and a running fixture under `tests/e2e/`.
-What is *not* in: `impl Trait` in argument position, the `std` migration of T5
-(`Show`/`Ord`/`Key` in the library, `#[derive]`), iterators (§6.8), and `dyn`,
-which stays reserved. The §2 gap table and the §10 questions therefore still
-stand: the built-ins are still compiler-owned, and the library still carries
-two merge bodies.
+Status: **T1–T4 of §8 are implemented, and most of T5. The decision (D39) is
+still the owner's.** `trait`, `impl Trait for Type`, `Self`, bounds, coherence,
+the orphan rule and monomorphised dispatch through traits are in the compiler,
+with the fixtures of §6.9 pinning `E0300`–`E0306` and running fixtures under
+`tests/e2e/`. The library now speaks the traits too: `Show`, `Eq`, `Ord` and
+`Key` are declared in `std/prelude.dux` and answered there for every built-in
+scalar and for `string` (the `impl Ord for string` lives with `strings.less`,
+which it delegates to); the ordering half of `std/sort` and `std/search` asks
+for `Ord` rather than reading `<`; and `HashMap` probes by `Key.hash` and
+compares by `Eq.same`, so a key can be a type of the program's own.
+What is *not* in: `impl Trait` in argument position, `#[derive]` (the four
+traits above are answered by hand), iterators (§6.8), and `dyn`, which stays
+reserved. The §2 gap table and the §10 questions therefore still stand for
+equality and the operators, which are untouched: `==` is still the identity the
+checker's lattice hands out, and `std/sort` still carries two merge bodies
+because the address of an instantiated generic cannot be taken.
 
 The document reopens §1.1 ("No traits / typeclasses / interfaces") and D22
 ("Generics are monomorphisation-only, no constraints"). Every "today" claim
@@ -383,6 +390,23 @@ L > 800.
 `dyn` (Option 3) would be T7–T9 (fat pointers, vtable emission with the
 context ABI of §6.5, object safety) at +3–4 sessions; iterators (phase 3)
 ride after T5 at their own milestone.
+
+**How the table reads now.** T1–T4 are in, each with its own commit and tests.
+T1 kept everything but `impl Trait` in argument position, which is sugar over a
+bounded parameter and is still to do. T5 is part done: the four traits are
+declared in `std/prelude.dux` rather than a `std/kinds.dux`, so every program
+sees them without an import, and they are answered there for `bool`, `string`
+and the ten number types — `string`'s `Ord` sits in `std/strings` beside the
+`strings.less` it delegates to, because a built-in belongs to no module and
+either side may be written from anywhere. The ordering half of `std/sort` and
+`std/search` asks for `Ord` (and `Eq` where it also tests for one), and
+`HashMap` asks `Key + Eq` of its key. Still to do in T5: `#[derive]`, impls for
+pointers and for `List`/`Option`/`Result`, and the `docs/stdlib.md` rewrite.
+`std/sort` still carries its two merge bodies: the bound did not remove the
+second one, because passing the comparison to the shared merge still means the
+address of an instantiated generic. T6 is the fixtures, `example/traits.dux`
+and the README, which are in; the DESIGN grammar, the surface table and D39
+over §1.1 and D22 are the owner's.
 
 ## 9. Recommendation
 
