@@ -135,6 +135,14 @@ pub enum Ty {
     /// `return`, `break`, `panic`: a value that cannot arrive, so an arm that
     /// ends in one has whatever type the other arms agree on (DESIGN 4.5).
     Never,
+    /// A type parameter written with a bound: `T: Show`. Everything a bounded
+    /// parameter may do is written by its bounds — a method of one of them, or
+    /// nothing at all — so a body is checked once, where it is defined, and
+    /// again at each call that says what the parameter stands for.
+    Param {
+        name: String,
+        bounds: Vec<String>,
+    },
     /// Unknown to the checker today: an imported or C type, a generic
     /// instantiation, a pointer target, a field of a shape M3 will know.
     /// Silences every rule it touches.
@@ -181,6 +189,7 @@ impl Ty {
                 args.iter().map(Ty::name).collect::<Vec<_>>().join(", ")
             ),
             Ty::Never => "never".to_string(),
+            Ty::Param { name, .. } => name.clone(),
             Ty::Opaque => "<opaque>".to_string(),
         }
     }
@@ -206,6 +215,28 @@ impl Ty {
     /// `*T` or `rawptr`: both hold an address.
     fn is_pointer(&self) -> bool {
         matches!(self, Ty::Ptr | Ty::Targeted(_))
+    }
+
+    /// A type the checker knows nothing of: an imported or C type, an
+    /// unbounded parameter, a shape a later milestone will name. Every rule
+    /// that touches one stays silent.
+    fn is_quiet(&self) -> bool {
+        matches!(self, Ty::Opaque | Ty::Param { .. })
+    }
+
+    /// Do two types agree? A type the checker does not model — an unbounded
+    /// parameter, an imported type, a shape a later milestone owns — agrees
+    /// with anything, because nothing here can say otherwise.
+    fn same(&self, other: &Ty) -> bool {
+        self == other || self.is_quiet() || other.is_quiet()
+    }
+
+    /// The parameter this type is, when it is one.
+    fn param(&self) -> Option<(&str, &[String])> {
+        match self {
+            Ty::Param { name, bounds } => Some((name.as_str(), bounds.as_slice())),
+            _ => None,
+        }
     }
 
     /// The record a method call reaches through: a record itself, or the
@@ -631,12 +662,56 @@ struct GenericRecord {
 #[derive(Clone)]
 struct GenericMethod {
     params: Vec<String>,
+    /// What each parameter must stand behind, by the name it is known by.
+    bounds: Vec<(String, Vec<String>)>,
     /// How the receiver was written, when there was one.
     receiver: Option<Param>,
     /// How the parameters after the receiver were written.
     declared: Vec<Param>,
     result: Option<Type>,
     body: Block,
+}
+
+/// One method a trait names, as it was written.
+#[derive(Clone)]
+struct TraitMethod {
+    /// The trait it belongs to, by the name it is known by.
+    named: String,
+    /// The method as the trait wrote it. A body here is a default: an `impl`
+    /// may leave it alone, and an `impl` can never leave a method with no body
+    /// alone.
+    decl: dux_ast::FnDecl,
+}
+
+/// An `impl` of a trait, kept whole: a call reaches through it for a body, a
+/// bound is answered by it, and a default is read with its parameters.
+#[derive(Clone)]
+struct TraitImpl {
+    /// The trait, by the name it is known by.
+    named: String,
+    /// The type the impl was written for, by the name that type is known by.
+    owner: String,
+    /// The impl's own parameters, in order.
+    params: Vec<String>,
+    /// What each of them must stand behind, by the name it is known by.
+    bounds: Vec<(String, Vec<String>)>,
+    /// The methods the impl wrote, as they were written.
+    methods: Vec<dux_ast::FnDecl>,
+}
+
+/// A call that reaches a method through a trait: the `impl` that brings the
+/// trait and the type together, the method as the trait named it, and the body
+/// that answers — the impl's own, or the trait's default left standing.
+#[derive(Clone)]
+struct Through {
+    /// The `impl` that answers, when one does: a bounded parameter has the
+    /// trait's own declaration and nothing else, which is enough to check a
+    /// call and nothing at all to compile one.
+    imp: Option<TraitImpl>,
+    /// The method as the trait named it.
+    asked: TraitMethod,
+    /// The body that answers the call.
+    decl: dux_ast::FnDecl,
 }
 
 /// A `fn` written with type parameters, kept as it was written so every call
@@ -647,6 +722,9 @@ struct GenericFunction {
     const_params: Vec<String>,
     params: Vec<Type>,
     result: Option<Type>,
+    /// What each type parameter must stand behind, by the name it is known
+    /// by. A call that says what the parameter stands for answers for it.
+    bounds: Vec<(String, Vec<String>)>,
 }
 
 struct Context {
@@ -672,6 +750,11 @@ pub(crate) struct Checker<'a> {
     generic_functions: HashMap<String, GenericFunction>,
     /// Methods of a generic `impl`, by the record they extend and their name.
     generic_methods: HashMap<(String, String), GenericMethod>,
+    /// Every trait, by the name it is known by: the methods it names, and the
+    /// ones it answers for itself.
+    traits: HashMap<String, Vec<TraitMethod>>,
+    /// Every `impl Trait for Type`, in the order they were written.
+    impls: Vec<TraitImpl>,
     /// The instantiation the body being checked is read under: a type
     /// parameter name means whatever this says it means.
     instantiation: Vec<(String, Ty)>,
@@ -707,6 +790,8 @@ impl<'a> Checker<'a> {
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
             generic_methods: HashMap::new(),
+            traits: HashMap::new(),
+            impls: Vec::new(),
             instantiation: Vec::new(),
             read_instantiations: HashSet::new(),
             receiver: None,
@@ -721,6 +806,7 @@ impl<'a> Checker<'a> {
             result: Ty::Unit,
             in_main: false,
         };
+        checker.collect_traits();
         checker.collect_types();
         checker.collect_functions();
         checker
@@ -798,6 +884,7 @@ impl<'a> Checker<'a> {
                 self.generic_functions.insert(
                     named.clone(),
                     GenericFunction {
+                        bounds: self.stand_behind(&function.type_params),
                         type_params,
                         const_params,
                         params: function.params.iter().map(|p| p.ty.clone()).collect(),
@@ -1040,6 +1127,7 @@ impl<'a> Checker<'a> {
         let saved = std::mem::take(&mut self.instantiation);
         let bound = self.substitution_for(generic, name, written, args, span);
         self.instantiation = bound.clone();
+        let answered = self.bounds_answered(&generic.bounds.clone(), span);
         for (declared, argument) in generic.params.iter().zip(args) {
             let param = self.resolve_type(declared);
             if param == Ty::Opaque {
@@ -1053,7 +1141,9 @@ impl<'a> Checker<'a> {
             .as_ref()
             .map(|ty| self.resolve_type(ty))
             .unwrap_or(Ty::Unit);
-        self.read_instantiation(name, &bound, span);
+        if answered {
+            self.read_instantiation(name, &bound, span);
+        }
         self.instantiation = saved;
         result
     }
@@ -1416,7 +1506,7 @@ impl<'a> Checker<'a> {
     /// failure modes distinctly: a literal that does not reach the type
     /// (E0204), and a typed value the type will not hold for free (E0200).
     fn coerce(&mut self, value: Ty, expected: &Ty, span: Span) -> Ty {
-        if *expected == Ty::Opaque || value == Ty::Opaque {
+        if expected.is_quiet() || value.is_quiet() {
             return expected.clone();
         }
         if value == Ty::Never {
@@ -1696,6 +1786,27 @@ impl<'a> Checker<'a> {
     }
 
     fn binary_types(&mut self, op: BinaryOp, left: Ty, right: Ty, span: Span) -> Ty {
+        if let Some(param) = left.param().or(right.param()) {
+            let named = param.0;
+            self.error(
+                code::TYPE_MISMATCH,
+                format!("there is no `{}` between `{named}` values", symbol(op)),
+                span,
+            );
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::NOT_A_TRAIT_METHOD,
+                    format!("`{named}` is a bounded parameter, and `{}` is not one of its bounds", symbol(op)),
+                )
+                .with_note(format!(
+                    "a trait names the operations it gives; call what `{named}`'s bound names — \
+                     `{named}.method({})` — or write the operator into a trait of your own",
+                    named
+                )),
+            );
+            return Ty::Opaque;
+        }
         if left == Ty::Opaque || right == Ty::Opaque {
             return Ty::Opaque;
         }
@@ -2785,7 +2896,7 @@ impl<'a> Checker<'a> {
 
     /// Infer `expr` in a position that demands `expected`, checking the fit.
     fn expect(&mut self, expr: &Expr, expected: &Ty) -> Ty {
-        if *expected == Ty::Opaque {
+        if expected.is_quiet() {
             let _ = self.infer(expr);
             return Ty::Opaque;
         }
@@ -3467,6 +3578,10 @@ impl<'a> Checker<'a> {
                     if let Some(signature) = self.functions.get(named.as_str()).cloned() {
                         return self.call_signature(&signature, args, span);
                     }
+                    if let Some(outcome) = self.spelled_out(qualifier, &name.name, args, name.span)
+                    {
+                        return outcome;
+                    }
                 }
                 // `V.zero()` written from the module that declares `V`. The
                 // name before the dot is a record and the method lives under
@@ -3524,6 +3639,12 @@ impl<'a> Checker<'a> {
             if name.name == "runes" && args.is_empty() && matches!(&base, Ty::Str) {
                 return Ty::Slice(Box::new(Ty::I32));
             }
+            // A bounded parameter has the methods its bounds name, and no
+            // others: which `impl` will answer is not known yet, but which
+            // trait does is, and that is enough to check the call.
+            if base.param().is_some() {
+                return self.within_bounds(&base, &name.name, args, name.span);
+            }
             // A sum type is a type an `impl` may extend too, and its arguments
             // say what the `impl`'s parameters stand for. A sum type with no
             // method of that name is the program's mistake: nothing below this
@@ -3538,6 +3659,9 @@ impl<'a> Checker<'a> {
                 if let Some(signature) = self.methods.get(&key).cloned() {
                     return self.call_signature(&signature, args, span);
                 }
+                if let Some(outcome) = self.reached(&base, &name.name, args, name.span) {
+                    return outcome;
+                }
                 for argument in args {
                     let _ = self.infer(argument);
                 }
@@ -3547,7 +3671,10 @@ impl<'a> Checker<'a> {
                         code::UNDECLARED,
                         format!("`{owner}` has no method `{}`", name.name),
                     )
-                    .with_note(format!("methods are declared in an `impl {owner}` block")),
+                    .with_note(format!(
+                        "methods are declared in an `impl {owner}` block, or in a trait that \
+                         `impl {owner}` answers"
+                    )),
                 );
                 return Ty::Opaque;
             }
@@ -3594,15 +3721,27 @@ impl<'a> Checker<'a> {
                     }
                     return Ty::Opaque;
                 }
+                if let Some(outcome) = self.reached(&base, &name.name, args, name.span) {
+                    return outcome;
+                }
                 self.report(
                     name.span,
                     Diagnostic::error(
                         code::UNDECLARED,
                         format!("`{owner}` has no method `{}`", name.name),
                     )
-                    .with_note(format!("methods are declared in an `impl {owner}` block")),
+                    .with_note(format!(
+                        "methods are declared in an `impl {owner}` block, or in a trait that \
+                         `impl {owner}` answers"
+                    )),
                 );
                 return Ty::Opaque;
+            }
+            // A primitive is a type an `impl` may extend like any other:
+            // `impl Ord for i32` is how `<` arrives for the numbers, written
+            // where the numbers are.
+            if let Some(outcome) = self.reached(&base, &name.name, args, name.span) {
+                return outcome;
             }
             // A method on a type the checker does not model yet (a string
             // view, a slice, `rawptr`) belongs to the standard library and is
@@ -3648,6 +3787,7 @@ impl<'a> Checker<'a> {
             .zip(given)
             .map(|(param, given)| (param.clone(), given.clone()))
             .collect();
+        let answered = self.bounds_answered(&generic.bounds, span);
         let arguments = given
             .iter()
             .map(|ty| ty.name())
@@ -3680,14 +3820,16 @@ impl<'a> Checker<'a> {
             read.push(receiver.clone());
         }
         read.extend(generic.declared.iter().cloned());
-        self.read_body(
-            &read,
-            &result,
-            &generic.body,
-            &asked,
-            &format!("{}.{}", key.0, key.1),
-            span,
-        );
+        if answered {
+            self.read_body(
+                &read,
+                &result,
+                &generic.body,
+                &asked,
+                &format!("{}.{}", key.0, key.1),
+                span,
+            );
+        }
         self.instantiation = saved;
         self.receiver = saved_receiver;
         outcome
@@ -3784,12 +3926,601 @@ impl<'a> Checker<'a> {
         self.scopes.pop();
     }
 
+    /// The traits, and every `impl` of one, before any body is read: a body
+    /// says what a name stands for only once the traits that name it are on
+    /// the table.
+    fn collect_traits(&mut self) {
+        let scoped = self.program.scoped();
+        for entry in scoped.iter() {
+            let Decl::Trait(definition) = entry.decl else {
+                continue;
+            };
+            self.home = entry.home.clone();
+            let named = format!("{}{}", entry.home, definition.name.name);
+            let methods = definition
+                .methods
+                .iter()
+                .map(|method| TraitMethod {
+                    named: named.clone(),
+                    decl: method.clone(),
+                })
+                .collect();
+            self.traits.insert(named, methods);
+        }
+        for entry in scoped.iter() {
+            let Decl::Impl(block) = entry.decl else {
+                continue;
+            };
+            let Some(written) = &block.trait_name else {
+                continue;
+            };
+            self.home = entry.home.clone();
+            let named = self.trait_written(&written.name);
+            let owner = if block.type_name.name.contains('.') {
+                block.type_name.name.clone()
+            } else {
+                named_owner(&self.home, &block.type_name.name)
+            };
+            self.impls.push(TraitImpl {
+                named,
+                owner,
+                params: block
+                    .type_params
+                    .iter()
+                    .filter(|param| !param.is_const)
+                    .map(|param| param.name.name.clone())
+                    .collect(),
+                bounds: self.stand_behind(&block.type_params),
+                methods: block.methods.clone(),
+            });
+        }
+        self.home.clear();
+    }
+
+    /// The trait a written name stands for, in the module that wrote it. The
+    /// resolver has already refused a name that answers to nothing, so a name
+    /// this pass cannot place keeps the spelling the program used.
+    fn trait_written(&self, written: &str) -> String {
+        let named = named_owner(&self.home, written);
+        if self.traits.contains_key(&named) {
+            return named;
+        }
+        if self.traits.contains_key(written) {
+            return written.to_string();
+        }
+        if let Some(found) = self
+            .traits
+            .keys()
+            .find(|key| key.rsplit('.').next().unwrap_or(key) == written)
+        {
+            return found.clone();
+        }
+        named
+    }
+
+    /// What a list of written type parameters must stand behind, by the name
+    /// each bound's trait is known by in the module that wrote it.
+    fn stand_behind(&self, params: &[dux_ast::TypeParam]) -> Vec<(String, Vec<String>)> {
+        let mut bounds = Vec::new();
+        for param in params {
+            if param.is_const || param.bounds.is_empty() {
+                continue;
+            }
+            bounds.push((
+                param.name.name.clone(),
+                param
+                    .bounds
+                    .iter()
+                    .map(|bound| self.trait_written(&bound.name))
+                    .collect(),
+            ));
+        }
+        bounds
+    }
+
+    /// What a written type parameter stands for while the body it belongs to is
+    /// read: the traits it was written to stand behind. A parameter with no
+    /// bound is as silent as it has always been.
+    fn parameter(&self, param: &dux_ast::TypeParam) -> Ty {
+        if param.bounds.is_empty() {
+            return Ty::Opaque;
+        }
+        Ty::Param {
+            name: param.name.name.clone(),
+            bounds: param
+                .bounds
+                .iter()
+                .map(|bound| self.trait_written(&bound.name))
+                .collect(),
+        }
+    }
+
+    /// A trait's own methods. A method with a body is a default, and an
+    /// ordinary body it is: read once, with `Self` standing for whatever type
+    /// comes to implement the trait. A method without a body asks for one, and
+    /// there is nothing here to read.
+    fn trait_declaration(&mut self, definition: &dux_ast::TraitDecl) {
+        let named = format!("{}{}", self.home, definition.name.name);
+        let stood = Ty::Param {
+            name: "Self".to_string(),
+            bounds: vec![named],
+        };
+        let saved = std::mem::take(&mut self.instantiation);
+        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        for method in &definition.methods {
+            if !method.body.stmts.is_empty() {
+                self.function(method, Some("Self"), &stood);
+            }
+        }
+        self.instantiation = saved;
+    }
+
+    /// An `impl Trait for Type`: what the impl wrote answers what the trait
+    /// asked, and every body is read with `Self` standing for the type that
+    /// implements.
+    fn trait_impl_block(&mut self, block: &ImplDecl) {
+        let owner = named_owner(&self.home, &block.type_name.name);
+        let arguments: Vec<Ty> = block
+            .type_args
+            .iter()
+            .map(|arg| self.resolve_type(arg))
+            .collect();
+        let stood = if !arguments.is_empty() {
+            if self.enums.contains_key(owner.as_str()) {
+                Ty::Enum {
+                    name: owner.clone(),
+                    args: arguments,
+                }
+            } else {
+                Ty::Instance {
+                    name: owner.clone(),
+                    args: arguments,
+                }
+            }
+        } else {
+            match primitive(&owner) {
+                Some(primitive) => primitive,
+                None => Ty::Struct(owner.clone()),
+            }
+        };
+        let asked = self
+            .trait_of(block)
+            .and_then(|named| self.traits.get(&named).cloned());
+        let saved = std::mem::take(&mut self.instantiation);
+        let mut bound: Vec<(String, Ty)> = block
+            .type_params
+            .iter()
+            .map(|param| (param.name.name.clone(), self.parameter(param)))
+            .collect();
+        bound.push(("Self".to_string(), stood.clone()));
+        self.instantiation = bound;
+        for method in &block.methods {
+            if let Some(asked) = &asked {
+                if let Some(asked) = asked
+                    .iter()
+                    .find(|asked| asked.decl.name.name == method.name.name)
+                {
+                    self.answers(method, asked);
+                }
+            }
+            self.function(method, Some(&owner), &stood);
+        }
+        self.instantiation = saved;
+    }
+
+    /// The trait an `impl` block answers for.
+    fn trait_of(&self, block: &ImplDecl) -> Option<String> {
+        let written = block.trait_name.as_ref()?;
+        Some(self.trait_written(&written.name))
+    }
+
+    /// Does a method an `impl` wrote answer the method the trait asked for? The
+    /// same parameters, in the same order, and the same thing back.
+    fn answers(&mut self, written: &dux_ast::FnDecl, asked: &TraitMethod) {
+        let mut missed = written.params.len() != asked.decl.params.len();
+        if !missed {
+            for (given, want) in written.params.iter().zip(asked.decl.params.iter()) {
+                let given = self.resolve_type(&given.ty);
+                let want = self.resolve_type(&want.ty);
+                if !given.same(&want) {
+                    missed = true;
+                }
+            }
+        }
+        let given = written
+            .return_ty
+            .as_ref()
+            .map(|ty| self.resolve_type(ty))
+            .unwrap_or(Ty::Unit);
+        let want = asked
+            .decl
+            .return_ty
+            .as_ref()
+            .map(|ty| self.resolve_type(ty))
+            .unwrap_or(Ty::Unit);
+        if !given.same(&want) {
+            missed = true;
+        }
+        if missed {
+            self.report(
+                written.name.span,
+                Diagnostic::error(
+                    code::MISSING_TRAIT_METHOD,
+                    format!(
+                        "`{}` does not answer `{}.{}`",
+                        written.name.name, asked.named, asked.decl.name.name
+                    ),
+                )
+                .with_note(format!(
+                    "`{}.{}` asks for what its parameters were written to hold",
+                    asked.named, asked.decl.name.name
+                )),
+            );
+        }
+    }
+
+    /// Every `impl` that brings a method of this name to this type: the one the
+    /// impl wrote, or the trait's default standing where the impl left it.
+    fn through_traits(&self, ty: &Ty, method: &str) -> Vec<Through> {
+        let Some(owner) = impl_key(ty) else {
+            return Vec::new();
+        };
+        let mut reached = Vec::new();
+        for imp in self.impls.iter() {
+            if imp.owner != owner {
+                continue;
+            }
+            let Some(asked) = self
+                .traits
+                .get(&imp.named)
+                .and_then(|asked| asked.iter().find(|asked| asked.decl.name.name == method))
+            else {
+                continue;
+            };
+            let written = imp.methods.iter().find(|decl| decl.name.name == method);
+            let answer = match written {
+                Some(decl) => Some(decl.clone()),
+                None if !asked.decl.body.stmts.is_empty() => Some(asked.decl.clone()),
+                None => None,
+            };
+            let Some(decl) = answer else { continue };
+            reached.push(Through {
+                imp: Some(imp.clone()),
+                asked: asked.clone(),
+                decl,
+            });
+        }
+        reached
+    }
+
+    /// A call spelled out: `Trait.method(value)`, where the trait is named
+    /// rather than reached through the dot. The first argument is the receiver,
+    /// and which `impl` answers is said by what that argument is.
+    fn spelled_out(&mut self, qualifier: &str, method: &str, args: &[Expr], span: Span) -> Option<Ty> {
+        let named = self.trait_written(qualifier);
+        if !self.traits.contains_key(&named)
+            || !same_name(qualifier, named.rsplit('.').next().unwrap_or(&named))
+                && !same_name(qualifier, &named)
+        {
+            return None;
+        }
+        let asked = self
+            .traits
+            .get(&named)?
+            .iter()
+            .find(|asked| asked.decl.name.name == method)?
+            .clone();
+        if args.is_empty() {
+            for argument in args {
+                let _ = self.infer(argument);
+            }
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::AMBIGUOUS_TRAIT_METHOD,
+                    format!("`{qualifier}.{method}` is not for any one type"),
+                )
+                .with_note(format!(
+                    "a trait says what many types can do; write `Type.{method}(..)` to say which"
+                )),
+            );
+            return Some(Ty::Opaque);
+        }
+        let receiver = self.infer(&args[0]);
+        let stood = receiver.target().cloned().unwrap_or_else(|| receiver.clone());
+        if stood.param().is_some() {
+            let saved = std::mem::take(&mut self.instantiation);
+            self.instantiation = vec![("Self".to_string(), stood.clone())];
+            let outcome = self.signature_of(&asked.decl, &stood, args, span);
+            self.instantiation = saved;
+            return Some(outcome);
+        }
+        let Some(imp) = self
+            .impls
+            .iter()
+            .find(|imp| same_name(&imp.named, &named) && Some(imp.owner.clone()) == impl_key(&stood))
+            .cloned()
+        else {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::NO_TRAIT_IMPL,
+                    format!("no `impl {named} for {}`", stood.name()),
+                )
+                .with_note(format!(
+                    "`{qualifier}.{method}` is asked of a value of this type, and no `impl` \
+                     brings the trait to it"
+                )),
+            );
+            return Some(Ty::Opaque);
+        };
+        let written = imp.methods.iter().find(|decl| decl.name.name == method);
+        let answer = match written {
+            Some(decl) => Some(decl.clone()),
+            None if !asked.decl.body.stmts.is_empty() => Some(asked.decl.clone()),
+            None => None,
+        };
+        let Some(decl) = answer else {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::MISSING_TRAIT_METHOD,
+                    format!("`impl {named} for {}` leaves `{method}` unwritten", stood.name()),
+                )
+                .with_note("the trait has no default for it either"),
+            );
+            return Some(Ty::Opaque);
+        };
+        let reached = Through {
+            imp: Some(imp),
+            asked,
+            decl,
+        };
+        Some(self.call_through(&stood, &reached, args, span))
+    }
+
+    /// A call that reaches its method through a trait rather than through the
+    /// type's own `impl`. Two traits that both name the method and both reach
+    /// the type is the program's mistake: which body runs is not said, and
+    /// guessing is worse than stopping.
+    fn reached(&mut self, base: &Ty, name: &str, args: &[Expr], span: Span) -> Option<Ty> {
+        let mut reached = self.through_traits(base, name);
+        if reached.is_empty() {
+            return None;
+        }
+        if reached.len() > 1 {
+            let named = reached
+                .iter()
+                .map(|reached| format!("`{}`", reached.asked.named))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::AMBIGUOUS_TRAIT_METHOD,
+                    format!("`{name}` is brought to `{}` by {named}", base.name()),
+                )
+                .with_note(format!(
+                    "spell the call out: `Trait.{name}({})` says which one is meant",
+                    base.name()
+                )),
+            );
+        }
+        let reached = reached.remove(0);
+        Some(self.call_through(base, &reached, args, span))
+    }
+
+    /// A method called on a value whose type is a bounded parameter: the bounds
+    /// answer, or nothing does. The trait's own declaration is the signature —
+    /// which `impl` will stand behind the call is not known here, and it does
+    /// not change what the call gives back.
+    fn within_bounds(&mut self, stood: &Ty, name: &str, args: &[Expr], span: Span) -> Ty {
+        let Ty::Param { bounds, .. } = stood else {
+            return Ty::Opaque;
+        };
+        let mut answers = Vec::new();
+        for bound in bounds {
+            if let Some(asked) = self
+                .traits
+                .get(bound)
+                .and_then(|asked| asked.iter().find(|asked| asked.decl.name.name == name))
+            {
+                answers.push(asked.clone());
+            }
+        }
+        if answers.is_empty() {
+            for argument in args {
+                let _ = self.infer(argument);
+            }
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::NOT_A_TRAIT_METHOD,
+                    format!("`{}` has no method `{name}`", stood.name()),
+                )
+                .with_note(format!(
+                    "a bounded parameter has the methods its bounds name; name `{name}` in a \
+                     trait, and put that trait on `{}`",
+                    stood.name()
+                )),
+            );
+            return Ty::Opaque;
+        }
+        if answers.len() > 1 {
+            let named = answers
+                .iter()
+                .map(|asked| format!("`{}`", asked.named))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::AMBIGUOUS_TRAIT_METHOD,
+                    format!("`{name}` is named by {named}"),
+                )
+                .with_note(format!(
+                    "which trait is meant is not said; write `Trait::{name}({})` to say it",
+                    stood.name()
+                )),
+            );
+        }
+        let asked = answers.remove(0);
+        let decl = asked.decl.clone();
+        let saved = std::mem::take(&mut self.instantiation);
+        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        let outcome = self.signature_of(&decl, stood, args, span);
+        self.instantiation = saved;
+        outcome
+    }
+
+    /// Check a call against a method as it was written. The receiver came
+    /// before the dot, so it is not among the arguments — unless the method
+    /// takes no receiver at all, in which case every argument is counted.
+    fn signature_of(
+        &mut self,
+        decl: &dux_ast::FnDecl,
+        stood: &Ty,
+        args: &[Expr],
+        span: Span,
+    ) -> Ty {
+        let saved = self.receiver.replace(stood.clone());
+        let mut params = Vec::new();
+        for param in &decl.params {
+            params.push(self.resolve_type(&param.ty));
+        }
+        if decl.params.first().is_some_and(|p| p.name.name == "self") && params.len() == args.len() + 1 {
+            params.remove(0);
+        }
+        let result = decl
+            .return_ty
+            .as_ref()
+            .map(|ty| self.resolve_type(ty))
+            .unwrap_or(Ty::Unit);
+        let outcome = self.call_signature(
+            &Signature {
+                params,
+                result,
+                check_arguments: true,
+                external: false,
+            },
+            args,
+            span,
+        );
+        self.receiver = saved;
+        outcome
+    }
+
+    /// A call that reaches a method through a trait. The `impl` says where the
+    /// body is; a generic `impl` and a default are each read once more with the
+    /// receiver's arguments in place of the `impl`'s parameters.
+    fn call_through(&mut self, stood: &Ty, reached: &Through, args: &[Expr], span: Span) -> Ty {
+        let saved = std::mem::take(&mut self.instantiation);
+        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        let mut answered = true;
+        if let Some(imp) = &reached.imp {
+            if let Some((_, given)) = stood.record() {
+                for (param, given) in imp.params.iter().zip(given) {
+                    self.instantiation.push((param.clone(), given.clone()));
+                }
+            }
+            // The receiver's arguments fill in the `impl`'s own parameters, so
+            // they answer for them the same way a call's arguments do.
+            answered = self.bounds_answered(&imp.bounds, span);
+        }
+        let outcome = self.signature_of(&reached.decl, stood, args, span);
+        let again = reached
+            .imp
+            .as_ref()
+            .is_some_and(|imp| !imp.params.is_empty())
+            || reached.imp.is_none();
+        if again && answered && !reached.decl.body.stmts.is_empty() {
+            let asked = format!("{}.{}", stood.name(), reached.decl.name.name);
+            self.read_body(
+                &reached.decl.params,
+                &outcome,
+                &reached.decl.body,
+                &asked,
+                &format!("{}.{}", reached.asked.named, reached.decl.name.name),
+                span,
+            );
+        }
+        self.instantiation = saved;
+        outcome
+    }
+
+    /// The traits a call must answer for the parameters it fills in: what a
+    /// call puts in a parameter's place stands behind everything the parameter
+    /// was written to require.
+    fn bounds_answered(&mut self, bounds: &[(String, Vec<String>)], span: Span) -> bool {
+        let bound = self.instantiation.clone();
+        let mut answered = true;
+        for (param, asked) in bounds {
+            let Some((_, given)) = bound.iter().find(|(name, _)| name == param) else {
+                continue;
+            };
+            for named in asked {
+                let said = self.diagnostics.len();
+                self.answers_bound(param, named, given, span);
+                answered &= self.diagnostics.len() == said;
+            }
+        }
+        answered
+    }
+
+    /// Does one type stand behind one trait?
+    fn answers_bound(&mut self, param: &str, named: &str, given: &Ty, span: Span) {
+        if *given == Ty::Opaque {
+            return;
+        }
+        if let Ty::Param { bounds, .. } = given {
+            if !bounds.iter().any(|bound| same_name(bound, named)) {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::BOUND_NOT_SATISFIED,
+                        format!("`{}` does not stand behind `{named}`", given.name()),
+                    )
+                    .with_note(format!(
+                        "`{param}` was written to require `{named}`; `{}` does not carry that \
+                         bound",
+                        given.name()
+                    )),
+                );
+            }
+            return;
+        }
+        if self.stands_behind(named, given) {
+            return;
+        }
+        self.report(
+            span,
+            Diagnostic::error(
+                code::NO_TRAIT_IMPL,
+                format!("no `impl {named} for {}`", given.name()),
+            )
+            .with_note(format!(
+                "`{param}` was written to require `{named}`, and this is the type the call gives \
+                 it"
+            )),
+        );
+    }
+
+    /// Did the program write an `impl` of this trait for this type?
+    fn stands_behind(&self, named: &str, ty: &Ty) -> bool {
+        let Some(owner) = impl_key(ty) else {
+            return false;
+        };
+        self.impls
+            .iter()
+            .any(|imp| same_name(&imp.named, named) && imp.owner == owner)
+    }
+
     fn impl_block(&mut self, block: &ImplDecl) {
         let saved = std::mem::take(&mut self.instantiation);
         self.instantiation = block
             .type_params
             .iter()
-            .map(|param| (param.name.name.clone(), Ty::Opaque))
+            .map(|param| (param.name.name.clone(), self.parameter(param)))
             .collect();
         let owner = named_owner(&self.home, &block.type_name.name);
         // A bare `self` names the type the `impl` extends, filled with that
@@ -4289,6 +5020,13 @@ impl<'a> Checker<'a> {
                     .map(|param| (param.name.name.clone(), Ty::Opaque))
                     .collect();
                 for method in &block.methods {
+                    if block.trait_name.is_some() {
+                        // A trait's methods belong to the trait: the type has
+                        // them because it stands behind the trait, and a call
+                        // reaches them that way rather than through the type's
+                        // own table.
+                        continue;
+                    }
                     let owner = named_owner(&home, &block.owner_of(method));
                     let mut signature = self.signature(method, false);
                     let mut written = method.params.clone();
@@ -4307,6 +5045,7 @@ impl<'a> Checker<'a> {
                                     .iter()
                                     .map(|param| param.name.name.clone())
                                     .collect(),
+                                bounds: self.stand_behind(&block.type_params),
                                 receiver,
                                 declared: written,
                                 result: method.return_ty.clone(),
@@ -4323,8 +5062,27 @@ impl<'a> Checker<'a> {
         for entry in self.program.scoped().iter() {
             self.home = entry.home.clone();
             match entry.decl {
-                Decl::Fn(function) => self.function(function, None, &Ty::Unit),
-                Decl::Impl(block) => self.impl_block(block),
+                Decl::Fn(function) => {
+                    // A body is read with its own parameters in it: bounded
+                    // ones stand for themselves, and the methods their bounds
+                    // name are the only ones the body may call.
+                    let saved = std::mem::take(&mut self.instantiation);
+                    self.instantiation = function
+                        .type_params
+                        .iter()
+                        .map(|param| (param.name.name.clone(), self.parameter(param)))
+                        .collect();
+                    self.function(function, None, &Ty::Unit);
+                    self.instantiation = saved;
+                }
+                Decl::Trait(definition) => self.trait_declaration(definition),
+                Decl::Impl(block) => {
+                    if block.trait_name.is_some() {
+                        self.trait_impl_block(block);
+                    } else {
+                        self.impl_block(block);
+                    }
+                }
                 _ => {}
             }
         }
@@ -4336,6 +5094,27 @@ impl<'a> Checker<'a> {
 /// The name a `struct` is known by from outside the module it lives in.
 fn named_owner(home: &str, name: &str) -> String {
     format!("{home}{name}")
+}
+
+/// The name an `impl` of a trait is written under: a record by the name it is
+/// known by, a primitive spelled the way the checker spells it. Together with
+/// `impl_key` it answers the one question an `impl` gets asked: does this type
+/// stand behind this trait?
+fn impl_key(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Opaque | Ty::Never | Ty::Unit | Ty::Param { .. } => None,
+        Ty::Struct(name) | Ty::Instance { name, .. } | Ty::Enum { name, .. } => Some(name.clone()),
+        _ => Some(ty.name()),
+    }
+}
+
+/// Do two spellings name the same trait, or the same record? A name written
+/// with its module in front of it and the same name written inside that module
+/// are one thing.
+fn same_name(written: &str, named: &str) -> bool {
+    written == named
+        || written.ends_with(&format!(".{named}"))
+        || named.ends_with(&format!(".{written}"))
 }
 
 /// Untyped constants keep their untyped-ness through arithmetic (D17), so a

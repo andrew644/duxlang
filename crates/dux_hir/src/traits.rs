@@ -271,7 +271,7 @@ fn impl_block(
                  declared in {}, and `{}` is declared in {}",
                 where_declared(&definition.home),
                 block.type_name.name,
-                where_declared(&types.home_of(&owner).unwrap_or("").to_string())
+                where_declared(types.home_of(&owner).unwrap_or(""))
             ))
             .with_span(block.span),
         );
@@ -312,7 +312,7 @@ fn impl_block(
         }
     }
     for required in definition.asks() {
-        if !written.iter().any(|written| *written == required) {
+        if !written.contains(&required) {
             diagnostics.push(
                 Diagnostic::error(
                     code::MISSING_TRAIT_METHOD,
