@@ -4056,6 +4056,18 @@ impl<'a> Checker<'a> {
     /// implements.
     fn trait_impl_block(&mut self, block: &ImplDecl) {
         let owner = owner_named(&self.home, &block.type_name.name);
+        let asked = self
+            .trait_of(block)
+            .and_then(|named| self.traits.get(&named).cloned());
+        let saved = std::mem::take(&mut self.instantiation);
+        let mut bound: Vec<(String, Ty)> = block
+            .type_params
+            .iter()
+            .map(|param| (param.name.name.clone(), self.parameter(param)))
+            .collect();
+        // The type the impl implements is written with the impl's own
+        // parameters in it, so they have to be standing before it is read.
+        self.instantiation = bound.clone();
         let arguments: Vec<Ty> = block
             .type_args
             .iter()
@@ -4077,15 +4089,6 @@ impl<'a> Checker<'a> {
                 None => Ty::Struct(owner.clone()),
             }
         };
-        let asked = self
-            .trait_of(block)
-            .and_then(|named| self.traits.get(&named).cloned());
-        let saved = std::mem::take(&mut self.instantiation);
-        let mut bound: Vec<(String, Ty)> = block
-            .type_params
-            .iter()
-            .map(|param| (param.name.name.clone(), self.parameter(param)))
-            .collect();
         bound.push(("Self".to_string(), stood.clone()));
         self.instantiation = bound;
         for method in &block.methods {

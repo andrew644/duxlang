@@ -699,6 +699,88 @@ impl Option<T> {
     }
 }
 
+// `Option` answers the same questions as the value it may hold: two `None`s are
+// the same value, `None` comes before any `Some` (which is what sorting a list
+// with holes in it wants), and a table can be keyed by an `Option` of anything a
+// table can be keyed by. There is no `Show` here on purpose: a body that showed
+// what a `Some` holds would allocate a string the caller can neither name nor
+// free, and how a container reads as text is a decision about text.
+impl<T: Eq> Eq for Option<T> {
+    fn same(self, other: Option<T>) -> bool {
+        if Some(v) := self {
+            if Some(w) := other {
+                return v.same(w)
+            }
+            return false
+        }
+        if Some(_) := other {
+            return false
+        }
+        return true
+    }
+}
+
+impl<T: Ord> Ord for Option<T> {
+    fn less(self, other: Option<T>) -> bool {
+        if None := self {
+            if None := other {
+                return false
+            }
+            return true
+        }
+        if Some(v) := self {
+            if Some(w) := other {
+                return v.less(w)
+            }
+            return false
+        }
+        return false
+    }
+}
+
+impl<T: Key> Key for Option<T> {
+    fn hash(self) -> u64 {
+        if Some(v) := self {
+            return v.hash() + 1
+        }
+        return 0
+    }
+}
+
+// `Result` is the same about sameness and keys: two `Ok`s match when their
+// values do, two `Err`s when their errors do, and an `Ok` never matches an
+// `Err`. It is not ordered, because `Err("disk")` before `Ok(3)` is a story
+// about errors, not about `E`; `match` when the arms mean something.
+impl<T: Eq, E: Eq> Eq for Result<T, E> {
+    fn same(self, other: Result<T, E>) -> bool {
+        if Ok(v) := self {
+            if Ok(w) := other {
+                return v.same(w)
+            }
+            return false
+        }
+        if Err(e) := self {
+            if Err(f) := other {
+                return e.same(f)
+            }
+            return false
+        }
+        return true
+    }
+}
+
+impl<T: Key, E: Key> Key for Result<T, E> {
+    fn hash(self) -> u64 {
+        if Ok(v) := self {
+            return v.hash() + 1
+        }
+        if Err(e) := self {
+            return e.hash() + 2
+        }
+        return 0
+    }
+}
+
 // `Result` read the way a program reads it at the end of a line: is it the good
 // arm, take the value out, or drop to one answer. The payload of `Err` is never
 // named in a message, because a generic body has no way to turn an arbitrary `E`

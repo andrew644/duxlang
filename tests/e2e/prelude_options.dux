@@ -1,0 +1,35 @@
+//@stderr_empty
+package main
+import "std/sort"
+
+// The prelude answers `Eq`, `Ord` and `Key` for `Option`, and `Eq` and `Key`
+// for `Result`: an `Option` of something comparable is comparable, `None` sorts
+// before any `Some`, and a table can be keyed by either. Nothing here allocates,
+// which is why `Show` is not among them.
+fn pair<T: Eq>(a: Option<T>, b: Option<T>) -> bool {
+    return a.same(b)
+}
+
+fn main() {
+    here: Option<i32> = Option::Some(2)
+    gone: Option<i32> = Option::None
+    println($"{} {} {}", pair(here, Option::Some(2)), pair(here, gone), pair(gone, gone))
+    holes: []Option<i32> = [Option::Some(3), gone, Option::Some(1)]
+    sort.sort_ascending(holes)
+    for hole in holes {
+        if Option::Some(v) := hole {
+            println($"some {v}")
+        } else {
+            println("none")
+        }
+    }
+    table := HashMap<Option<string>, i32>.new()
+    missing: Option<string> = Option::None
+    table.insert(missing, 0)
+    table.insert(Option::Some("here"), 1)
+    println($"{} {}", table.get_or(missing, -1), table.get_or(Option::Some("here"), -1))
+    table.destroy()
+    found: Result<i32, i32> = Result::Ok(2)
+    lost: Result<i32, i32> = Result::Err(2)
+    println($"{} {}", found.same(Result::Ok(2)), found.same(lost))
+}
