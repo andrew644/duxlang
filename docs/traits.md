@@ -422,9 +422,11 @@ free, and `del` of text that never came from the allocator stops the program
 today — a trait whose methods hand back text has to allocate on every path, or
 nothing can safely free it. `List` is left alone for the same reason and
 because what two filled lists mean as the same list is the library's to say.
-Still to do in T5: impls for pointers, the `docs/stdlib.md` rewrite, and
-`#[derive]`, which waits on §10/4 (D15 forbids metaprogramming, and derive has
-to be read as more than that name suggests before it can go in).
+Still to do in T5: impls for pointers, and `#[derive]`, which waits on §10/4
+(D15 forbids metaprogramming, and derive has to be read as more than that name
+suggests before it can go in). `docs/stdlib.md` is rewritten to match: R4 now
+names three shapes of generic algorithm with the bound-driven one first, and R1
+carries the rule that a method handing back text allocates on every path.
 `std/sort` still carries its two merge bodies: the bound did not remove the
 second one, because passing the comparison to the shared merge still means the
 address of an instantiated generic. T6 is the fixtures, `example/traits.dux`

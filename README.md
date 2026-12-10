@@ -2,10 +2,11 @@
 
 A small systems language for games and game engines: no garbage collector, no
 runtime, no borrow checker. Explicit ownership with an Odin-style implicit
-`context` carrying the allocator, C interop through libclang, and machine code
-through LLVM. The design is `DESIGN.md`; what the compiler does today is
-`docs/status.md`; the standard library's rules are `docs/stdlib.md`; the open
-proposal to grow traits is `docs/traits.md`.
+`context` carrying the allocator, generics that ask what they need of a type
+(`T: Ord`, or `impl Ord` where the value stands), C interop through libclang,
+and machine code through LLVM. The design is `DESIGN.md`; what the compiler does
+today is `docs/status.md`; the standard library's rules are `docs/stdlib.md`;
+`docs/traits.md` is how the traits are built.
 
 ## Building
 
@@ -89,6 +90,6 @@ std/                  the standard library, in Dux, embedded at build time
 example/              syntax probes, one per language area (see example/README.md)
 tests/e2e/            .dux fixtures + pinned output; the gate on every commit
 tests/interop/        C headers and libraries the importer must survive
-docs/                 status.md, stdlib.md, traits.md (a proposal)
+docs/                 status.md, stdlib.md, traits.md (how traits are built)
 DESIGN.md             the language as decided
 ```
