@@ -789,7 +789,7 @@ fn dux_test_says_so_when_a_file_has_no_tests() {
     let (said, complained, code) = dux_test("none", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert!(
-        complained.contains("has no #[test] functions to run"),
+        complained.contains("writes no `#[test]` function"),
         "stderr:{complained}"
     );
 }
