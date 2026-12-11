@@ -258,21 +258,32 @@ fn is_abbreviation(a: &str, b: &str) -> bool {
     short.chars().count() >= 2 && long.starts_with(short)
 }
 
+/// How far one spelling is from another: inserts, deletes, changes, and the
+/// two letters a fast hand swaps.
 fn distance(a: &str, b: &str) -> usize {
     let left: Vec<char> = a.chars().collect();
     let right: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=right.len()).collect();
-    for (i, x) in left.iter().enumerate() {
-        let mut previous = row[0];
-        row[0] = i + 1;
-        for (j, y) in right.iter().enumerate() {
-            let north_west = previous;
-            previous = row[j + 1];
-            let cost = usize::from(x != y);
-            row[j + 1] = (row[j + 1] + 1).min(row[j] + 1).min(north_west + cost);
+    let mut steps = vec![vec![0usize; right.len() + 1]; left.len() + 1];
+    for (i, row) in steps.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=right.len() {
+        steps[0][j] = j;
+    }
+    for i in 1..=left.len() {
+        for j in 1..=right.len() {
+            let same = usize::from(left[i - 1] != right[j - 1]);
+            let mut best = (steps[i - 1][j] + 1)
+                .min(steps[i][j - 1] + 1)
+                .min(steps[i - 1][j - 1] + same);
+            // Two letters written in the wrong order are one mistake, not two.
+            if i > 1 && j > 1 && left[i - 1] == right[j - 2] && left[i - 2] == right[j - 1] {
+                best = best.min(steps[i - 2][j - 2] + 1);
+            }
+            steps[i][j] = best;
         }
     }
-    row[right.len()]
+    steps[left.len()][right.len()]
 }
 
 pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
@@ -360,6 +371,8 @@ mod tests {
         assert_eq!(similar_name("lenght", ["len", "width"]), Some("len"));
         assert_eq!(similar_name("length", ["len", "width"]), Some("len"));
         assert_eq!(similar_name("show", ["sow", "draw"]), Some("sow"));
+        assert_eq!(similar_name("opne", ["open", "close"]), Some("open"));
+        assert_eq!(similar_name("colour", ["color", "counter"]), Some("color"));
         assert_eq!(similar_name("totally_different", ["x", "y"]), None);
         assert_eq!(similar_name("name", std::iter::empty::<&str>()), None);
     }

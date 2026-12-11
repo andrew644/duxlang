@@ -1538,7 +1538,11 @@ impl Emitter {
                 code::PRIVATE,
                 format!("`{name}` is not `pub`; it belongs to `{door}`"),
             )
-            .with_span(span),
+            .with_span(span)
+            .with_label("the module keeps this name to itself")
+            .with_help(format!(
+                "write `pub` where `{name}` is declared, in `{door}.dux`, to let another module reach it"
+            )),
         );
         false
     }

@@ -3845,6 +3845,16 @@ impl<'a> Checker<'a> {
                     {
                         return outcome;
                     }
+                    // The name before the dot answers to a module, so the
+                    // complaint belongs to the name after it: the module is
+                    // there and the member is not.
+                    if self.module_has_a_name(qualifier) {
+                        self.missing_from_module(qualifier, &name.name, name.span);
+                        for argument in args {
+                            let _ = self.infer(argument);
+                        }
+                        return Ty::Opaque;
+                    }
                 }
                 // `V.zero()` written from the module that declares `V`. The
                 // name before the dot is a record and the method lives under
@@ -4092,6 +4102,44 @@ impl<'a> Checker<'a> {
         self.instantiation = saved;
         self.receiver = saved_receiver;
         outcome
+    }
+
+    /// Whether the written name is a module the program reached: some
+    /// declaration lives under it.
+    fn module_has_a_name(&self, qualifier: &str) -> bool {
+        let door = format!("{qualifier}.");
+        self.functions.keys().any(|name| name.starts_with(&door))
+            || self
+                .generic_functions
+                .keys()
+                .any(|name| name.starts_with(&door))
+    }
+
+    /// A member a module does not carry, named beside the members it does.
+    fn missing_from_module(&mut self, qualifier: &str, member: &str, span: Span) {
+        let door = format!("{qualifier}.");
+        let known: Vec<&str> = self
+            .functions
+            .keys()
+            .chain(self.generic_functions.keys())
+            .filter_map(|name| name.strip_prefix(&door))
+            .filter(|known| *known != "main")
+            .collect();
+        let mut diagnostic = Diagnostic::error(
+            code::UNDECLARED,
+            format!("no `{member}` is written in `{qualifier}`"),
+        )
+        .with_span(span)
+        .with_label(format!("`{qualifier}` has no such member"));
+        if let Some(meant) = similar_name(member, known.iter().copied()) {
+            diagnostic = diagnostic.with_help(format!("`{qualifier}` has `{meant}`"));
+        } else if !known.is_empty() {
+            let mut names = known.clone();
+            names.sort_unstable();
+            names.dedup();
+            diagnostic = diagnostic.with_note(format!("`{qualifier}` writes {}", names.join(", ")));
+        }
+        self.report(span, diagnostic);
     }
 
     fn call_signature(&mut self, signature: &Signature, args: &[Expr], span: Span) -> Ty {

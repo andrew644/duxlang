@@ -14,7 +14,7 @@ struct Spec {
     expected: PathBuf,
     expect_error: Option<String>,
     expected_exit: i32,
-    expected_stderr: Option<String>,
+    expected_stderr: Vec<String>,
     require_clean_stderr: bool,
     release: bool,
     debug_only: bool,
@@ -38,7 +38,7 @@ impl Spec {
             expected,
             expect_error: None,
             expected_exit: 0,
-            expected_stderr: None,
+            expected_stderr: Vec::new(),
             require_clean_stderr: false,
             release: false,
             debug_only: false,
@@ -69,7 +69,8 @@ impl Spec {
                     );
                 }
                 Some("stderr") => {
-                    spec.expected_stderr = Some(directive["stderr".len()..].trim().to_string());
+                    spec.expected_stderr
+                        .push(directive["stderr".len()..].trim().to_string());
                 }
                 Some("stderr_empty") => spec.require_clean_stderr = true,
                 Some("release") => spec.release = true,
@@ -229,7 +230,7 @@ fn evaluate(spec: &Spec) -> Result<(), String> {
                     spec.name, run.stderr
                 ));
             }
-            if let Some(needle) = &spec.expected_stderr {
+            for needle in &spec.expected_stderr {
                 if !run.stderr.contains(needle) {
                     return Err(format!(
                         "{}: stderr does not contain {needle:?}, got:\n{}",
@@ -270,7 +271,7 @@ fn evaluate(spec: &Spec) -> Result<(), String> {
                     spec.name, run.stderr
                 ));
             }
-            if let Some(needle) = &spec.expected_stderr {
+            for needle in &spec.expected_stderr {
                 if !run.stderr.contains(needle) {
                     return Err(format!(
                         "{}: stderr does not contain {needle:?}, got:\n{}",
