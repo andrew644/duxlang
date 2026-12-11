@@ -45,7 +45,8 @@ pub fn resolve(program: &Program) -> Resolution {
     resolution
 }
 
-const UNIVERSE: &[&str] = &[
+/// The names every program starts with, before it declares a word of its own.
+pub const UNIVERSE: &[&str] = &[
     "print",
     "println",
     "new",
@@ -218,6 +219,8 @@ impl<'a> Resolver<'a> {
             return;
         }
         let written = name.rsplit('.').next().unwrap_or(name);
+        // A name the universe brings is the one a program may write for its
+        // own; the driver tells where that swap leaves the prelude.
         if self.top_level.insert(name.to_string(), item).is_some()
             && !UNIVERSE.contains(&name)
             && !PRIMITIVES.contains(&name)

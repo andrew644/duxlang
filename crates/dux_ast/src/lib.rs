@@ -999,6 +999,21 @@ pub enum Decl {
 }
 
 impl Decl {
+    /// The name a declaration writes, when it writes one.
+    pub fn name(&self) -> Option<&Ident> {
+        match self {
+            Decl::Fn(decl) => Some(&decl.name),
+            Decl::Struct(decl) => Some(&decl.name),
+            Decl::Enum(decl) => Some(&decl.name),
+            Decl::Const(decl) => Some(&decl.name),
+            Decl::Global(decl) => Some(&decl.name),
+            Decl::TypeAlias(decl) => Some(&decl.name),
+            Decl::Trait(decl) => Some(&decl.name),
+            Decl::Module(decl) => Some(&decl.name),
+            Decl::Impl(_) | Decl::Extern(_) | Decl::Error { .. } => None,
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Decl::Fn(decl) => decl.span,

@@ -3352,6 +3352,12 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         }
         "elif" => Some("a further condition is written `else if`"),
         "end" | "endif" | "endfunc" => Some("a block is closed with `}`"),
+        "use" | "using" | "include" | "require" => {
+            Some("a module is brought in with `import`: `import \"std/strings\"`")
+        }
+        "module" | "namespace" => Some(
+            "a module is a file of its own, brought in with `import`: `import \"std/strings\"`",
+        ),
         _ => None,
     }
 }

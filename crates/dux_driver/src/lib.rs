@@ -204,6 +204,7 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
     }
     if let Some(prelude) = prelude {
         quiet_the_shadowed_prelude(&mut diagnostics, prelude);
+        tell_the_stolen_name(&mut diagnostics, &program, prelude);
     }
     dux_diag::dedup(&mut diagnostics);
     Ok(Analyzed {
@@ -308,6 +309,42 @@ fn quiet_the_shadowed_prelude(diagnostics: &mut Vec<Diagnostic>, prelude: FileId
             && diagnostic.span.is_some_and(|span| span.file == prelude)
             && told.contains(&diagnostic.message))
     });
+}
+
+/// A program may write `make`, `hash` or `println` for its own work; those are
+/// the universe's names, and the program's writing of one wins. The prelude is
+/// written in those names too, so its bodies then reach the program's thing and
+/// complain in a file the program did not write. The complaint stays — the
+/// mismatch is real — but it says which name was taken.
+fn tell_the_stolen_name(
+    diagnostics: &mut Vec<Diagnostic>,
+    program: &dux_ast::Program,
+    prelude: FileId,
+) {
+    let mut stolen: Vec<String> = program
+        .scoped()
+        .into_iter()
+        .filter(|scoped| scoped.home.is_empty() && scoped.decl.span().file != prelude)
+        .filter_map(|scoped| scoped.decl.name().map(|name| name.name.clone()))
+        .filter(|name| dux_hir::UNIVERSE.contains(&name.as_str()))
+        .collect();
+    stolen.sort();
+    stolen.dedup();
+    if stolen.is_empty() {
+        return;
+    }
+    let named = stolen
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for diagnostic in diagnostics.iter_mut() {
+        if diagnostic.span.is_some_and(|span| span.file == prelude) {
+            diagnostic.help = Some(format!(
+                "the program declares {named}, and the prelude calls that name for its own work: the program's is the one its calls reach"
+            ));
+        }
+    }
 }
 
 /// Whether a diagnostic points at a file, either at once or through a span

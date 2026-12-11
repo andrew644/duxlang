@@ -3434,7 +3434,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let _ = span;
+                if let Some(declared) = declared {
+                    self.fields_written(name, fields, &declared, *span);
+                }
                 match self.structs.contains_key(name) {
                     true => Ty::Struct(name.to_string()),
                     false => Ty::Opaque,
@@ -3582,6 +3584,52 @@ impl<'a> Checker<'a> {
             }
         }
         Ty::Opaque
+    }
+
+    /// A record value writes every field the record declares. A field left
+    /// out is not a default waiting to be filled: the value would carry
+    /// nothing where the program means to read something.
+    fn fields_written(
+        &mut self,
+        owner: &str,
+        fields: &[(dux_ast::Ident, dux_ast::Expr)],
+        declared: &[(String, Type)],
+        span: Span,
+    ) {
+        let left: Vec<String> = declared
+            .iter()
+            .filter(|(known, _)| !fields.iter().any(|(written, _)| &written.name == known))
+            .map(|(known, _)| known.clone())
+            .collect();
+        if left.is_empty() {
+            return;
+        }
+        let every = declared
+            .iter()
+            .map(|(known, _)| format!("{known}: .."))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let list = match left.len() {
+            1 => format!("the field `{}`", left[0]),
+            _ => format!(
+                "the fields {}",
+                left.iter()
+                    .map(|field| format!("`{field}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        self.report(
+            span,
+            Diagnostic::error(
+                code::MISSING_FIELD,
+                format!("`{owner}` is written without {list}"),
+            )
+            .with_label("this record value leaves a field out")
+            .with_help(format!(
+                "write every field `{owner}` declares: `{owner} {{ {every} }}`"
+            )),
+        );
     }
 
     fn missing_field(&mut self, owner: &str, field: &str, span: Span) {
