@@ -57,7 +57,14 @@ fn codes(source: &str) -> Vec<&'static str> {
 fn said(source: &str) -> Vec<String> {
     diagnose(source)
         .iter()
-        .map(|d| format!("{} {}", d.message, d.note.clone().unwrap_or_default()))
+        .map(|d| {
+            let mut text = d.message.clone();
+            for extra in [d.note.as_deref(), d.help.as_deref()].into_iter().flatten() {
+                text.push(' ');
+                text.push_str(extra);
+            }
+            text
+        })
         .collect()
 }
 

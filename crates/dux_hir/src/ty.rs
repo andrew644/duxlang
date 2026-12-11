@@ -3699,7 +3699,7 @@ impl<'a> Checker<'a> {
             ));
         } else if !known.is_empty() {
             diagnostic =
-                diagnostic.with_note(format!("the fields of `{owner}` are {}", known.join(", ")));
+                diagnostic.with_help(format!("`{owner}` writes the fields {}", known.join(", ")));
         }
         self.report(span, diagnostic);
     }
