@@ -138,30 +138,42 @@ impl Diagnostic {
 /// to be written beside them. Every snippet of one diagnostic shares a gutter
 /// width, so the bars line up down the page.
 fn snippet(sources: &SourceMap, span: Span, label: &str, gutter: usize) -> String {
-    let text = sources.line_at(span.file, span.start);
-    let (line, col) = sources.line_col(span.file, span.start);
-    let blank = " ".repeat(gutter + 1);
-    let caret_start = col.saturating_sub(1);
+    let text = sources.drawn_line(span.file, span.start);
+    let (line, _) = sources.line_col(span.file, span.start);
+    let blank = " ".repeat(gutter);
     let room = text.chars().count();
+    let start = sources
+        .drawn_column(span.file, span.start)
+        .saturating_sub(1);
+    let end = span.start + span.len.max(1);
     // A span that runs past the line is drawn to the end of the line and says
     // so, rather than raining carets over the next one.
-    let caret_len = (span.len.max(1) as usize)
-        .max(1)
-        .min(room.saturating_sub(caret_start).max(1));
-    let clipped = caret_start + caret_len >= room && span.len as usize > caret_len;
+    let past = sources.line_col(span.file, end).0 > line;
+    let full = room.saturating_sub(start).max(1);
+    let caret_len = if past {
+        full
+    } else {
+        sources
+            .drawn_column(span.file, end)
+            .saturating_sub(start + 1)
+            .max(1)
+    }
+    .min(full);
     let mut out = format!("\n{blank} |\n{line:>gutter$} | {text}\n{blank} | ");
-    for _ in 0..caret_start {
+    for _ in 0..start {
         out.push(' ');
     }
     for _ in 0..caret_len {
         out.push('^');
     }
-    if clipped {
-        out.push_str(" ...");
-    }
     if !label.is_empty() {
         out.push(' ');
         out.push_str(label);
+    }
+    // The mark saying the span goes on comes last: the label is the part worth
+    // reading first.
+    if past {
+        out.push_str(" ...");
     }
     out
 }
@@ -169,7 +181,8 @@ fn snippet(sources: &SourceMap, span: Span, label: &str, gutter: usize) -> Strin
 pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
     let mut out = match diagnostic.span {
         Some(span) => {
-            let (line, col) = sources.line_col(span.file, span.start);
+            let (line, _) = sources.line_col(span.file, span.start);
+            let col = sources.drawn_column(span.file, span.start);
             format!(
                 "{}:{}:{}: {}[{}]: {}",
                 sources.name_of(span.file),
@@ -204,7 +217,8 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
     }
 
     for (span, message) in &diagnostic.related {
-        let (line, col) = sources.line_col(span.file, span.start);
+        let (line, _) = sources.line_col(span.file, span.start);
+        let col = sources.drawn_column(span.file, span.start);
         out.push_str(&format!(
             "\n{}--> {}:{line}:{col}",
             " ".repeat(gutter),
@@ -401,6 +415,75 @@ mod tests {
     }
 
     #[test]
+    fn every_bar_stands_in_the_same_column() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux", "fn main() {\n    nope = 1\n}\n");
+        let diagnostic = Diagnostic::error("E0001", "unreadable")
+            .with_span(Span::new(file, 17, 4))
+            .with_related(Span::new(file, 12, 4), "the name is written here");
+        let drawn = render(&sources, &diagnostic);
+        let bars: Vec<usize> = drawn
+            .lines()
+            .filter_map(|line| {
+                let at = line.find('|')?;
+                line[..at]
+                    .chars()
+                    .all(|letter| letter.is_ascii_digit() || letter == ' ')
+                    .then_some(at)
+            })
+            .collect();
+        assert!(bars.len() >= 4, "{drawn}");
+        assert!(
+            bars.windows(2).all(|pair| pair[0] == pair[1]),
+            "the bars stand at {bars:?}:\n{drawn}"
+        );
+    }
+
+    #[test]
+    fn a_caret_lands_under_the_letter_it_names_even_behind_a_tab() {
+        let drawn = drawn_under("fn main() {\n\tnope = 1\n}\n", 13, 4);
+        let source = drawn
+            .lines()
+            .find(|line| line.contains("nope"))
+            .expect("line");
+        let carets = drawn
+            .lines()
+            .find(|line| line.contains('^'))
+            .expect("carets");
+        let named = source.find("nope").expect("the name is drawn");
+        assert_eq!(carets.find('^'), Some(named), "\n{drawn}");
+    }
+
+    #[test]
+    fn a_caret_lands_under_the_letter_it_names_behind_a_letter_wider_than_one() {
+        let drawn = drawn_under("fn main() {\n    \u{00e9} = 1\n}\n", 16, 2);
+        let letter = "\u{00e9}";
+        let source = drawn
+            .lines()
+            .find(|line| line.contains(letter))
+            .expect("line");
+        let carets = drawn
+            .lines()
+            .find(|line| line.contains('^'))
+            .expect("carets");
+        let named = source.find(letter).expect("the letter is drawn");
+        assert_eq!(carets.find('^'), Some(named), "\n{drawn}");
+    }
+
+    /// One line of source, complained about at one span, as the terminal sees
+    /// it.
+    fn drawn_under(written: &str, at: u32, len: u32) -> String {
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux", written);
+        render(
+            &sources,
+            &Diagnostic::error("E0001", "unreadable")
+                .with_span(Span::new(file, at, len))
+                .with_label("not found"),
+        )
+    }
+
+    #[test]
     fn renders_a_label_beside_the_carets() {
         let mut sources = SourceMap::new();
         let file = sources.add("app.dux", "fn main() { nope }");
@@ -422,7 +505,10 @@ mod tests {
             .with_span(Span::new(file, 0, 24))
             .with_label("pattern `None` not covered");
         let rendered = render(&sources, &diagnostic);
-        assert!(rendered.contains("^^^^^^^^^ ..."), "{rendered}");
+        assert!(
+            rendered.contains("^^^^^^^^^ pattern `None` not covered ..."),
+            "{rendered}"
+        );
         assert!(!rendered.contains("^^^^^^^^^^^^^^^^^^^^^^^^"), "{rendered}");
     }
 

@@ -103,6 +103,46 @@ impl SourceMap {
             .unwrap_or("")
     }
 
+    /// How wide a tab is drawn, and where the next one lands.
+    pub const TAB_WIDTH: usize = 4;
+
+    /// The line an offset sits on, drawn the way a diagnostic draws it: every
+    /// tab widened to the spaces it stands for.
+    pub fn drawn_line(&self, file: FileId, offset: u32) -> String {
+        let written = self.line_at(file, offset);
+        let mut drawn = String::with_capacity(written.len() + 4);
+        let mut column = 0;
+        for letter in written.chars() {
+            if letter == '\t' {
+                let room = Self::TAB_WIDTH - column % Self::TAB_WIDTH;
+                drawn.push_str(&" ".repeat(room));
+                column += room;
+            } else {
+                drawn.push(letter);
+                column += 1;
+            }
+        }
+        drawn
+    }
+
+    /// Where an offset stands on its line, counted in the letters a person
+    /// reads rather than the bytes they were stored in, and with a tab worth
+    /// the spaces it stands for. This is the column a caret lands under.
+    pub fn drawn_column(&self, file: FileId, offset: u32) -> usize {
+        let text = self.text_of(file);
+        let offset = (offset as usize).min(text.len());
+        let line_start = text[..offset].rfind('\n').map(|at| at + 1).unwrap_or(0);
+        let mut column = 1;
+        for letter in text[line_start..offset].chars() {
+            if letter == '\t' {
+                column += Self::TAB_WIDTH - (column - 1) % Self::TAB_WIDTH;
+            } else {
+                column += 1;
+            }
+        }
+        column
+    }
+
     pub fn line_col(&self, file: FileId, offset: u32) -> (usize, usize) {
         let text = self.text_of(file);
         let offset = (offset as usize).min(text.len());

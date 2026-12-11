@@ -289,6 +289,9 @@ impl<'a> Parser<'a> {
             TokenKind::Keyword(Keyword::Type) => Decl::TypeAlias(self.type_alias()),
             TokenKind::Keyword(Keyword::Trait) => Decl::Trait(self.trait_decl(attributes)),
             TokenKind::Keyword(Keyword::Impl) => Decl::Impl(self.impl_block()),
+            TokenKind::Keyword(Keyword::Mod) if self.path_written_for_a_module() => {
+                self.mod_named_by_its_path()
+            }
             TokenKind::Keyword(Keyword::Mod) => Decl::Module(self.module_decl(attributes)),
             TokenKind::Keyword(Keyword::Extern) => Decl::Extern(self.extern_block(attributes)),
             TokenKind::Keyword(Keyword::Import) => {
@@ -1063,25 +1066,42 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Whether the word after `mod` is a quoted path, which is an `import`
+    /// wearing another language's word.
+    fn path_written_for_a_module(&self) -> bool {
+        matches!(
+            self.peek_at(1).map(|token| token.kind),
+            Some(TokenKind::Str | TokenKind::RawStr | TokenKind::CString)
+        )
+    }
+
+    /// `mod "std/strings"`: the file is wanted, the word is not. The line is
+    /// swallowed so the declarations after it read whole.
+    fn mod_named_by_its_path(&mut self) -> Decl {
+        let start = self.peek().span;
+        self.bump();
+        let path = self.peek().clone();
+        self.bump();
+        self.diagnostics.push(
+            Diagnostic::error(
+                CODE_UNEXPECTED_TOKEN,
+                "a quoted path is an `import`, not a `mod`",
+            )
+            .with_span(path.span)
+            .with_label("`mod` names a C module to link")
+            .with_help("a Dux module is brought in with `import`: `import \"std/strings\"`"),
+        );
+        if self.at_punct(Punct::Semicolon) {
+            self.bump();
+        }
+        Decl::Error {
+            span: start.merge(path.span),
+        }
+    }
+
     fn module_decl(&mut self, attributes: Vec<Attribute>) -> ModuleDecl {
         let start = self.peek().span;
         self.bump();
-        if matches!(
-            self.peek().kind,
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString
-        ) {
-            let token = self.peek().clone();
-            self.diagnostics.push(
-                Diagnostic::error(
-                    CODE_UNEXPECTED_TOKEN,
-                    "a quoted path is an `import`, not a `mod`",
-                )
-                .with_span(token.span)
-                .with_label("`mod` names a C module to link")
-                .with_help("a Dux module is brought in with `import`: `import \"std/strings\"`"),
-            );
-            self.bump();
-        }
         let name = self.expect_ident("module name");
         let mut decls = Vec::new();
         let end = if self.at_punct(Punct::LBrace) {
@@ -3385,9 +3405,9 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         }
         "elif" => Some("a further condition is written `else if`"),
         "end" | "endif" | "endfunc" => Some("a block is closed with `}`"),
-        "switch" | "case" | "unless" => Some(
-            "a value is answered arm by arm with `match`: `match value { other => ... }`",
-        ),
+        "switch" | "case" | "unless" => {
+            Some("a value is answered arm by arm with `match`: `match value { other => ... }`")
+        }
         "use" | "using" | "include" | "require" => {
             Some("a module is brought in with `import`: `import \"std/strings\"`")
         }

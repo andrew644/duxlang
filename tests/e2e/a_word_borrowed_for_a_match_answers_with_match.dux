@@ -1,0 +1,10 @@
+//@expect-error E0005
+//@stderr there is no `switch` here
+//@stderr a value is answered arm by arm with `match`
+package main
+
+fn main() {
+    switch "b" {
+        case "b": println("one")
+    }
+}
