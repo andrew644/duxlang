@@ -1,7 +1,9 @@
 # Overloading for Dux — a proposal (D40 candidate)
 
-Status: **proposal, no code.** Nothing here is implemented. Dux today says
-no to overloading in two places and the sentences are deliberate:
+Status: **O1 (operator overloading) is decided in — see §3.0 for the
+owner's four rulings — no code yet.** O2 and O3 remain proposals.
+Dux today says no to overloading in two places and the sentences are
+deliberate:
 
 - DESIGN §4.7: "`fn name(a: T, b: U) -> R`; **no overloading**, no default
   arguments". A second definition of the same name in the same scope is
@@ -119,6 +121,31 @@ R8. **`duxc check` cost stays linear in practice.** Candidate sets are
 
 ## 3. O1 — operator overloading (via traits)
 
+### 3.0 The owner's rulings (recorded 2026-07-29)
+
+Four questions were put; the answers are law:
+
+1. **Operand and result types are free ("loose", Q1=B).** An operator
+   trait carries the right-hand type and the result type as parameters,
+   and one type may answer the same operator several ways:
+   `impl Mul<Vec3, f32> for Vec3` is the dot product and
+   `impl Mul<f32, Vec3> for Vec3` is scaling, both for the same `Vec3`.
+   `pos + vel * dt` is the target spelling, not `pos.add(vel.scale(dt))`.
+   Consequence: the checker must *select* an impl per operator call from
+   the (left type, right type) pair, which is new machinery — see §3.1a.
+2. **A user `impl Eq` wins (Q2=A).** Where a type answers `Eq`, `==` and
+   `!=` are that `same`, even for a plain struct the lattice would have
+   compared field by field. The library's rules (D35's voice) must say
+   plainly that `==` on such a type is whatever `same` says it is.
+3. **Bitwise operators are in (Q3=B).** `& | ^ << >> ~` join the table.
+   D30's lattice still answers whole numbers first and unchanged; a user
+   impl widens the domain, never the semantics.
+4. **Method names are lowercase verbs, the parameter is `rhs`** —
+   `fn add(self, rhs: Rhs) -> Out`, `fn same(self, rhs: Self) -> bool`
+   stands where `Eq.same`'s existing spelling does. Trait names are
+   types and stay Pascal: `Add Sub Mul Div Rem Eq Ord BitAnd BitOr
+   BitXor Shl Shr Not Neg`.
+
 ### 3.1 Shape
 
 Keep operators as syntax (table §3.2 unchanged: spellings, precedence,
@@ -128,18 +155,37 @@ first: `+` on integers is still checked and lowered by the compiler, fast,
 and unmangleable by users. Traits only extend the domain of each operator
 to types that implement the right trait.
 
-| operator | trait (working names) | method | notes |
+| operator | trait | method | notes |
 |---|---|---|---|
-| `+ - * / %` | `Add Sub Mul Div Rem` | `fn add(self, rhs: Self) -> Self` | same-type, same-outcome first (see Q3); vector × scalar is then *not* `*` |
-| `== !=` | `Eq` (already in `std/prelude`) | `Eq.same` | checker's structural equality stays the answer for scalars and plain aggregates; a user `impl Eq` overrides it per type |
-| `< <= > >=` | `Ord` (already in) | `Ord.less` | same story; `sort`/`search` already ask for `Ord` |
-| `& \| ^ << >> ~` | `BitAnd BitOr BitXor Shl Shr Not` | — | D30 restricts these to whole numbers today; a user impl widens the *domain*, never the semantics (`&` on a float stays refused) |
-| unary `-` | `Neg` | `fn neg(self) -> Self` | |
+| `+ - * / %` | `Add<Rhs, Out>` `Sub` `Mul` `Div` `Rem` | `fn add(self, rhs: Rhs) -> Out` | one impl per (Self, Rhs); `Out` rides in the trait arguments (no associated types, per `docs/traits.md`) |
+| `== !=` | `Eq` (already in `std/prelude`) | `Eq.same` | a user `impl Eq` **replaces** the lattice's structural equality for that type (ruling 2) |
+| `< <= > >=` | `Ord` (already in) | `Ord.less` | `sort`/`search` already ask for `Ord`; `impl Ord` hands `<` to the same method |
+| `& \| ^ << >> ~` | `BitAnd<Rhs, Out>` `BitOr` `BitXor` `Shl` `Shr`, `Not` | `fn bit_and(self, rhs: Rhs) -> Out`, `fn not(self) -> Self` | ruling 3; the lattice answers whole numbers first and untouched (`&` on a float stays refused) |
+| unary `-` | `Neg` | `fn neg(self) -> Self` | out type fixed to `Self`: there is no sensible `-Vec3 -> f32` |
 
 Rewriting: `a + b` where the lattice refuses lowers to `Add.add(a, b)` and
 is checked as a trait call; everything a trait call does (bound
 satisfaction `E0300`-style, monomorphised direct call in codegen) already
 exists from traits T3/T4. No vtables, no `dyn`, no dispatch cost.
+
+### 3.1a What ruling 1 costs: selection
+
+Ruling 1 buys `vel * 2.0` at the price the §4.2 selection algorithm
+*would* have cost, in miniature — but in a much kinder setting:
+
+- The candidate set is **one trait's impls for one Self type** — at most
+  a handful, always found by key, never a name search across modules.
+- The left type is known and fixed; only the (Rhs, Out) pair is chosen.
+  **Selection key is (Self, Rhs).** An `impl Mul<Vec3, f32> for Vec3` and
+  an `impl Mul<Vec3, f64> for Vec3` would both answer `Vec3 * Vec3` with
+  different results: that pair is refused at definition (one impl per
+  (trait, Self, Rhs) — coherence, `E0402`), so *no call can be
+  ambiguous*. Out is not an input to selection; it is whatever the found
+  impl declares. R2 holds by construction, not by a ranking pass.
+- Untyped literals stay the sharp edge, but narrower: `vel * 2` with
+  `Mul<f32, Vec3>` and `Mul<i32, Vec3>` impls is refused (`E0403`) until
+  written `2.0` or with `as`. A literal picks an impl only when exactly
+  one fits.
 
 ### 3.2 Tradeoffs
 
@@ -173,7 +219,9 @@ No user-defined operators (`a <> b`), no conversions via `as`
 (`From`/`Into`-style stays named: `as` is provably-lossless only, per
 §4.1), no assignment-operator overloading (`x += y` rewrites to `Add.add`
 and moves; no `AddAssign` — with by-value `self` there is nothing to gain),
-no `[]`, `()`, `.` overloads.
+no `[]`, `()`, `.` overloads, and no operator impls for built-in scalars
+or `string` — the lattice and the prelude own those, and an `impl Add<f32,
+bool> for i32` would be a lie the checker has no way to see through.
 
 ---
 
@@ -393,8 +441,8 @@ traits T3/T4 being in.
 
 | # | step | crates, files | size |
 |---|---|---|---|
-| S1 | O1: operator-trait declarations in `std/prelude` (`Add`…`Neg`), `impl`s for scalars/`string`/`rune` (identity — lattice still answers first), checker fall-through lattice→trait, `E0401` | `dux_hir` (ty), `std/prelude.dux` | M |
-| S2 | O1: codegen of rewritten operator calls (uses trait call path verbatim), `+`-compound forms ride; D30 fixture siblings for a user `Vec3` (the `example/` math type) | `dux_codegen`, `tests/e2e` | S |
+| S1 | Operator-trait declarations in `std/prelude` (`Add<Rhs, Out>`…`Neg`), checker fall-through lattice→selection→trait call, `E0401`; selection keyed (trait, Self, Rhs) with definition-time `E0402` (one impl per key) and the literal rule of §3.1a | `dux_hir` (resolve, ty), `std/prelude.dux` | L |
+| S2 | Codegen of rewritten operator calls (uses trait call path verbatim; impl symbols carry the Rhs/Out tag), compound forms (`+=` … `>>=`) rewrite through the same door; `Eq`-override of structural `==` (ruling 2) with its fixtures; D30 fixture siblings for a user `Vec3` and a user bitset | `dux_codegen`, `tests/e2e` | M |
 | S3 | Resolve: `fn`-namespace name → candidate set, definition-time exact-signature check (`E0400`, `E0402`), import sets, visibility; single-candidate degradation keeps every existing message byte-identical | `dux_hir/src/resolve.rs` | M |
 | S4 | Checker: call selection. **Middle-door O2** (exact match, literals pour, no lattice walk): selection + `E0404`; then, *only if full O2 is decided*, the ranking pass, literal rule (Q1), and `E0403` | `dux_hir/src/ty.rs` | S (door) / L (full) |
 | S5 | Codegen: distinct emitted names (`name#<tag>` scheme of §6.3), export/extern never mangled; LSP per-candidate hover/complete/goto | `dux_codegen`, `dux_lsp` | M |
@@ -407,7 +455,7 @@ the literal rule and the message-design work of R4.
 
 ## 9. Recommendation
 
-**Yes to O1, maybe to O2-door, no to O3.**
+**O1 is decided in (§3.0). Of what remains: maybe O2-door, no O3.**
 
 - **O1 (operator traits)** is the feature the language's own users need
   first — game math — and the one the architecture is already holding a
@@ -424,21 +472,16 @@ the literal rule and the message-design work of R4.
 
 ---
 
-## 10. Questions for the owner
+## 10. Questions for the owner — O1 answered, O2 open
 
-1. **Literal rule (Q1).** If full O2 ever ships: untyped literal against
-   two exact-fit integer candidates — prefer `int`, or ambiguity?
-   (Middle door still needs the smaller answer: `f(1)` against `f(i32)`
-   and `f(i64)` — today that call is `E0403`-free only if exactly one is
-   `int`-sized. Pick: prefer `int`, or refuse.)
-2. **`==` override (O1).** Does a user `impl Eq for T` *replace* the
-   checker's structural equality for `==` on `T`, or only supply it where
-   the lattice refuses (pointer fields make structural `==` today's
-   identity — is that a footgun to overwrite)?
-3. **Out-types (O1).** `Mul` with `self` and `rhs` both `Self` but out
-   type free (`Vec3 * f32` needs out `Vec3`, `Vec3 * Mat4`…) — same-type
-   `rhs` only (then `*` stays `Vec3*Vec3`-shaped and vector×scalar keeps
-   its name `scale`), or `Mul<Other>`-style multi-candidate operator
-   traits (which drags §4 selection into the operator table)?
-4. **Which subset, and D-number.** O1 alone as D40; O2-door as D41 with
-   its own decision, or one combined decision?
+The four O1 questions were put to the owner and answered 2026-07-29;
+the rulings are §3.0 and are not open. What remains:
+
+1. **O2 and O3.** The recommendation (§9) stands awaiting a ruling:
+   middle-door O2 as D41, or nothing; O3 stays out on record.
+2. **Literal rule, if full O2 ever ships.** Untyped literal against two
+   exact-fit integer candidates — prefer `int`, or ambiguity? (The
+   operator rule of §3.1a — refuse until written out — is the precedent
+   the owner has already set by choosing ruling 1's narrow form.)
+3. **D-number.** O1 ships as D40; O2-door would be its own D41 if ever
+   ruled.
