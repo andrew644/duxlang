@@ -608,7 +608,7 @@ impl<'a> Parser<'a> {
 
     fn field_list(&mut self) -> (Vec<Field>, Span) {
         let mut fields = Vec::new();
-        self.expect_punct(Punct::LBrace, "expected `{` to open the field list");
+        let open = self.expect_punct(Punct::LBrace, "expected `{` to open the field list");
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
             let name = self.expect_ident("field name");
             if self.at_punct(Punct::Colon) {
@@ -628,7 +628,12 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the field list");
+        let end = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the field list",
+            open,
+            "the fields start here",
+        );
         (fields, end)
     }
 
@@ -637,7 +642,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("enum name");
         let type_params = self.type_params();
-        self.expect_punct(Punct::LBrace, "expected `{` to open the enum");
+        let open = self.expect_punct(Punct::LBrace, "expected `{` to open the enum");
         let mut variants = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
             let variant_start = self.peek().span;
@@ -675,7 +680,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the enum");
+        let end = self.expect_close(Punct::RBrace, "expected `}` to close the enum", open, "the variants start here");
         EnumDecl {
             attributes,
             public: false,
@@ -929,7 +934,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("trait name");
         let type_params = self.type_params();
-        self.expect_punct(Punct::LBrace, "expected `{` to open the trait");
+        let open = self.expect_punct(Punct::LBrace, "expected `{` to open the trait");
         let mut methods = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
             let before = self.cursor;
@@ -948,7 +953,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the trait");
+        let end = self.expect_close(Punct::RBrace, "expected `}` to close the trait", open, "the methods start here");
         TraitDecl {
             attributes,
             public: false,
@@ -1296,7 +1301,7 @@ impl<'a> Parser<'a> {
 
     fn block(&mut self) -> Block {
         let start = self.peek().span;
-        self.expect_punct(Punct::LBrace, "expected `{` to open a block");
+        let open = self.expect_punct(Punct::LBrace, "expected `{` to open a block");
         let mut stmts = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
             if self.at_punct(Punct::Semicolon) {
@@ -1357,7 +1362,7 @@ impl<'a> Parser<'a> {
                 self.recover_to_next_line();
             }
         }
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the block");
+        let end = self.expect_close(Punct::RBrace, "expected `}` to close the block", open, "the block starts here");
         Block {
             stmts,
             span: start.merge(end),
@@ -2499,9 +2504,15 @@ impl<'a> Parser<'a> {
     }
 
     fn struct_literal(&mut self, name: String, start: Span) -> Expr {
-        self.expect_punct(Punct::LBrace, "expected `{` to open the struct value");
+        let open = self.expect_punct(Punct::LBrace, "expected `{` to open the struct value");
         let fields = self.within_brackets(|parser| parser.struct_fields());
-        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the struct value");
+        let end =
+            self.expect_close(
+                Punct::RBrace,
+                "expected `}` to close the struct value",
+                open,
+                "the value starts here",
+            );
         Expr::StructLiteral {
             name,
             args: Vec::new(),
@@ -2590,7 +2601,13 @@ impl<'a> Parser<'a> {
             }
             arms.push(arm);
         }
-        let close = self.expect_punct(Punct::RBrace, "expected `}` to close the `match` arms");
+        let close =
+            self.expect_close(
+                Punct::RBrace,
+                "expected `}` to close the `match` arms",
+                open,
+                "the arms start here",
+            );
         (arms, open.merge(close))
     }
 
@@ -3144,18 +3161,42 @@ impl<'a> Parser<'a> {
     }
 
     fn error(&mut self, token: &Token, message: impl Into<String>) {
-        let message = if token.kind == TokenKind::Eof {
-            format!("{}, found end of input", message.into())
+        let said = message.into();
+        let found = if token.kind == TokenKind::Eof {
+            "end of input".to_string()
         } else {
-            message.into()
+            token.kind.describe()
+        };
+        self.diagnostics.push(
+            Diagnostic::error(CODE_UNEXPECTED_TOKEN, format!("{said}, found {found}"))
+                .with_label(suggestion(&said, &found))
+                .with_span(token.span),
+        );
+    }
+
+    /// A closing word the file never reached is easier to read when the
+    /// opening one is shown too: the eye goes where the brace was left open.
+    fn expect_close(&mut self, punct: Punct, message: &str, opened: Span, where_: &str) -> Span {
+        let token = self.peek().clone();
+        if token.is_punct(punct) {
+            self.bump();
+            return token.span;
+        }
+        let found = if token.kind == TokenKind::Eof {
+            "end of input".to_string()
+        } else {
+            token.kind.describe()
         };
         self.diagnostics.push(
             Diagnostic::error(
                 CODE_UNEXPECTED_TOKEN,
-                format!("{message}, found {}", token.kind.describe()),
+                format!("{message}, found {found}"),
             )
-            .with_span(token.span),
+            .with_label(suggestion(message, &found))
+            .with_span(token.span)
+            .with_related(opened, where_.to_string()),
         );
+        token.span
     }
 
     fn peek(&self) -> &Token {
@@ -3202,6 +3243,17 @@ impl<'a> Parser<'a> {
     fn error_at(&mut self, span: Span, message: impl Into<String>) {
         self.diagnostics
             .push(Diagnostic::error(CODE_UNEXPECTED_TOKEN, message).with_span(span));
+    }
+}
+
+/// The one thing the writer most likely meant, said in the fewest words.
+fn suggestion(message: &str, found: &str) -> String {
+    match found {
+        "`=`" if message.contains("block") || message.contains("expression") => {
+            "write `==` to compare two values".to_string()
+        }
+        "end of input" => "the file ends before the statement does".to_string(),
+        _ => String::new(),
     }
 }
 
