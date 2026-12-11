@@ -1,4 +1,5 @@
 //@expect-error E0300
+//@stderr the trait bound `Silent: Tally` is not satisfied
 package main
 
 trait Tally {

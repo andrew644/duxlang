@@ -1,4 +1,5 @@
 //@expect-error E0112
+//@stderr `free` takes one owner, and this hands over 2
 package main
 
 fn main() {

@@ -1,4 +1,5 @@
 //@expect-error E0203
+//@stderr `UNIT` is a `const`; its fields cannot be assigned
 package main
 
 struct Vec3 {

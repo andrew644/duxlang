@@ -1,4 +1,5 @@
 //@expect-error E0005
+//@stderr expected a body for `elsewhere`, found `;`
 
 // A `fn` without a body is a declaration, and Dux writes those in an `extern`
 // block; written out in the open it is a name with no meaning behind it.

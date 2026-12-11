@@ -1,4 +1,5 @@
 //@expect-error E0300
+//@stderr the trait bound `i32: Loud` is not satisfied
 package main
 
 // A bounded parameter promises the call will bring a type that stands behind

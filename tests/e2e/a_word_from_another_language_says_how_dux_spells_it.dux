@@ -1,0 +1,19 @@
+//@expect-error E0005
+//@stderr there is no `use` at top level
+//@stderr a module is brought in with `import`
+//@stderr there is no `let` here
+//@stderr a name takes its value with `:=`
+//@stderr there is no `elif` here
+//@stderr a further condition is written `else if`
+package main
+
+use "std/strings"
+
+fn main() {
+    let total := 0
+    if total == 0 {
+        println("none")
+    } elif total == 1 {
+        println("one")
+    }
+}

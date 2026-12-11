@@ -1,4 +1,5 @@
 //@expect-error E0401
+//@stderr cannot add `Point` to `Point`
 package main
 
 struct Point {

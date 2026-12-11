@@ -1,4 +1,5 @@
 //@expect-error E0307
+//@stderr `impl Scale<T> for Pair` gives arguments to its trait, and the `impl` is written over its own parameters
 package main
 
 // A generic `impl` has nothing to answer the trait's parameters with yet:

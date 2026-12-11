@@ -1,4 +1,5 @@
 //@expect-error E0133
+//@stderr non-exhaustive patterns: no arm of this `match` reaches a `i32`
 package main
 
 fn tally(n: i32) -> string {

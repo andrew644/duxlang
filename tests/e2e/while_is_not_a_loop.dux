@@ -1,4 +1,5 @@
 //@expect-error E0005
+//@stderr there is no `while`: a loop over a condition is written `for cond { }`
 package main
 
 fn main() {

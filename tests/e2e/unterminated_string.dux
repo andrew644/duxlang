@@ -1,4 +1,5 @@
 //@expect-error E0002
+//@stderr a string literal is not closed before the end of the line
 package main
 
 fn main() {

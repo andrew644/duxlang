@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr `?` hands back an error of type `Small`, but this function returns `Big`
 package main
 
 enum Small {

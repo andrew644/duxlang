@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr missing field: `Rect` also wants `h`
 package main
 
 enum Shape {

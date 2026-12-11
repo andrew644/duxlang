@@ -1,4 +1,5 @@
 //@expect-error E0302
+//@stderr `impl Scale<f32> for Vec3` is written twice
 package main
 
 // Same trait, same type, same arguments: one `impl` written twice. The

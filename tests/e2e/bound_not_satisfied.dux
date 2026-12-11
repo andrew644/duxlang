@@ -1,4 +1,5 @@
 //@expect-error E0304
+//@stderr the trait bound `V: Ord` is not satisfied
 package main
 
 // A parameter that carries a bound can be handed on to another generic, but

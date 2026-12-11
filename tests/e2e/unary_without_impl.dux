@@ -1,4 +1,5 @@
 //@expect-error E0401
+//@stderr there is no `-` on `Point` values
 package main
 
 struct Point {

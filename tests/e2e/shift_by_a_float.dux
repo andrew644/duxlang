@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr a shift counts with a whole number, not a `f64`
 package main
 
 fn main() {

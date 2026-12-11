@@ -1,4 +1,5 @@
 //@expect-error E0200
+//@stderr `i32` does not fit `i8` for free
 package main
 
 fn main() {

@@ -632,6 +632,7 @@ tests/e2e/
 | `E0204` | literal or constant does not fit its target integer type | checker |
 | `E0205` | `#[align]` did not name one power-of-two byte count | codegen |
 | `E0206` | the body of a function is blank; a function that lives elsewhere is declared in an `extern` block | checker |
+| `E0207` | a record value leaves one of its fields unwritten | checker |
 | `E0300` | a bound asks a type for a trait it does not stand behind | checker |
 | `E0301` | an `impl` does not answer what its trait asks | checker |
 | `E0302` | the same `impl` of a trait for a type, written twice | checker |

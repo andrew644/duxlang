@@ -1,4 +1,5 @@
 //@expect-error E0110
+//@stderr cannot find `missing_counter` in this scope
 package main
 
 fn main() {

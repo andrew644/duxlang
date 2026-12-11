@@ -1,4 +1,5 @@
 //@expect-error E0111
+//@stderr the name `helper` is defined more than once
 package main
 
 fn helper() {

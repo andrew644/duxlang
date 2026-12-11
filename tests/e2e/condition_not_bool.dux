@@ -1,4 +1,5 @@
 //@expect-error E0202
+//@stderr expected `bool`, found `i32`
 package main
 
 fn main() {

@@ -1,4 +1,5 @@
 //@expect-error E0100
+//@stderr `main` not found in the package built as a program
 package main
 
 fn helper() {

@@ -1,0 +1,13 @@
+//@expect-error E0207
+//@stderr `Point` is written without the field `y`
+package main
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    p := Point { x: 1 }
+    println($"{p.y}")
+}

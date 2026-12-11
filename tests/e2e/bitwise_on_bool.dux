@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr there is no `&` on `bool` values
 package main
 
 fn main() {

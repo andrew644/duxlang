@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr `free` gives back what `new` allocated, and `i32` holds none
 package main
 
 fn main() {

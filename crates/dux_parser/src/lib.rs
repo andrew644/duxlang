@@ -1390,12 +1390,22 @@ impl<'a> Parser<'a> {
                     }
                     _ => None,
                 };
+                let borrowed = match token.kind {
+                    TokenKind::Ident => borrowed_word(token.text(self.sources)),
+                    _ => None,
+                };
                 let mut diagnostic = if let Some(punct) = stray {
                     Diagnostic::error(
                         CODE_EXPECTED_SEMICOLON,
                         format!("Dux has no infix `{}`", punct.as_str()),
                     )
                     .with_span(token.span)
+                } else if let Some(advice) = borrowed {
+                    let word = token.text(self.sources).to_string();
+                    Diagnostic::error(CODE_UNEXPECTED_TOKEN, format!("there is no `{word}` here"))
+                        .with_span(token.span)
+                        .with_label("this is a name, not a keyword")
+                        .with_help(advice)
                 } else {
                     Diagnostic::error(
                         CODE_EXPECTED_SEMICOLON,

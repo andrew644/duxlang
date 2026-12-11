@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr expected `i32`, found `string`
 package main
 
 enum Coin {

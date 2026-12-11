@@ -1,4 +1,5 @@
 //@expect-error E0307
+//@stderr `Scale` names 1 parameter, `impl Scale for Vec3` gives 0
 package main
 
 // A trait written with a parameter is answered by an `impl` that says the

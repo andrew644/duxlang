@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr this array literal has 4 values; the annotation wants 3
 package main
 
 const TRI: [u32; 3] = [1, 2, 3, 4]

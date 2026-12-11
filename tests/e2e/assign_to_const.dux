@@ -1,4 +1,5 @@
 //@expect-error E0203
+//@stderr cannot assign to `MAX`: it is a `const`
 package main
 
 const MAX: i32 = 10

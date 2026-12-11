@@ -1,4 +1,5 @@
 //@expect-error E0301
+//@stderr not all trait items implemented: `speak` is missing from `impl Loud for Vec3`
 package main
 
 // The trait asked for `speak`; the impl wrote `shows`, which is a method of

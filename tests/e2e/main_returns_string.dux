@@ -1,4 +1,5 @@
 //@expect-error E0101
+//@stderr `fn main()` returns nothing or `i32`, not `string`
 package main
 
 fn main() -> string {

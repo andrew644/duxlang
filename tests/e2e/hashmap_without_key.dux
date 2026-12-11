@@ -1,4 +1,5 @@
 //@expect-error E0300
+//@stderr the trait bound `Tag: Key` is not satisfied
 package main
 
 // The shape of the table asks nothing of `K`: a `Bag` keyed by `Tag` is a

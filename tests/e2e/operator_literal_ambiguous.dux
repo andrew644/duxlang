@@ -1,4 +1,5 @@
 //@expect-error E0403
+//@stderr this `*` on `Vec2` could mean `f32` and `i32`
 package main
 
 struct Vec2 {

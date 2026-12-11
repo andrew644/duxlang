@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr this arm is a `Die`, the `match` is on a `Coin`
 package main
 
 enum Coin {

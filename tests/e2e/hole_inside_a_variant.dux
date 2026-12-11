@@ -1,4 +1,5 @@
 //@expect-error E0133
+//@stderr non-exhaustive patterns: `Some(None)` is not covered
 package main
 
 fn depth(o: Option<Option<i32>>) -> i32 {

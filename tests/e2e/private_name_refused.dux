@@ -1,4 +1,5 @@
 //@expect-error E0113
+//@stderr `vault.secret` is not `pub`; it belongs to `vault`
 package main
 
 mod vault {

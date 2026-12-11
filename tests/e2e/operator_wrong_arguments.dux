@@ -1,4 +1,5 @@
 //@expect-error E0401
+//@stderr cannot add `Amount` to `Amount`
 package main
 
 struct Amount {

@@ -1,4 +1,5 @@
 //@expect-error E0300
+//@stderr the trait bound `Tag: Ord` is not satisfied
 package main
 
 import "std/sort"

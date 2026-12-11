@@ -1,4 +1,5 @@
 //@expect-error E0306
+//@stderr this module may not write `impl show.Show for shapes.Vec3`
 package main
 
 // An `impl` is written where the trait lives or where the type lives. `other`

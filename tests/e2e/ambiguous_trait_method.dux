@@ -1,4 +1,5 @@
 //@expect-error E0303
+//@stderr `name` is brought to `Job` by more than one trait: `Mark` and `Log`
 package main
 
 // Two traits bring the same name to one type, so the call cannot say which

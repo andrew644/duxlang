@@ -1,4 +1,5 @@
 //@expect-error E0133
+//@stderr non-exhaustive patterns: `Shape::Rect` is not covered
 package main
 
 enum Shape {

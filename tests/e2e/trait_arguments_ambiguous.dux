@@ -1,4 +1,5 @@
 //@expect-error E0303
+//@stderr `scale` answers to 2 `impl`s of `Scale` for Vec3
 package main
 
 // One type answers one trait through two arguments. Both `impl`s bring

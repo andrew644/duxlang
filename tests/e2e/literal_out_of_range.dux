@@ -1,4 +1,5 @@
 //@expect-error E0204
+//@stderr the literal 1000 does not fit a `u8`
 package main
 
 fn main() {

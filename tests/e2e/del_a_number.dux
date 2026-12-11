@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr `del` gives back what `make` or a string operation allocated, and `i64` holds none
 package main
 
 fn main() {

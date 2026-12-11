@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr `new` wants a type to allocate, and this is a value
 package main
 
 fn main() {

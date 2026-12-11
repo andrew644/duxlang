@@ -1,4 +1,5 @@
 //@expect-error E0201
+//@stderr `Vec3` has no field `w`
 package main
 
 struct Vec3 {
