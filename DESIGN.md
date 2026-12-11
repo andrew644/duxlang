@@ -623,6 +623,8 @@ tests/e2e/
 | `E0110` | name is not declared in this scope | resolver |
 | `E0111` | duplicate definition (top level or parameter) | resolver |
 | `E0112` | call supplies the wrong number of arguments | resolver |
+| `E0113` | the name belongs to another module and is not `pub` | resolver |
+| `E0133` | a `match` leaves a value unhandled | checker |
 | `E0200` | implicit conversion would lose information; write `as` | checker |
 | `E0201` | type mismatch (argument, return, operand, arms) | checker |
 | `E0202` | `bool` required — condition, `!`, `&&`, `||` — but the value is not | checker |
@@ -630,9 +632,26 @@ tests/e2e/
 | `E0204` | literal or constant does not fit its target integer type | checker |
 | `E0205` | `#[align]` did not name one power-of-two byte count | codegen |
 | `E0206` | the body of a function is blank; a function that lives elsewhere is declared in an `extern` block | checker |
+| `E0300` | a bound asks a type for a trait it does not stand behind | checker |
+| `E0301` | an `impl` does not answer what its trait asks | checker |
+| `E0302` | the same `impl` of a trait for a type, written twice | checker |
+| `E0303` | a method name two traits in scope both answer | checker |
+| `E0304` | a call cannot say what its bound asks of the type it passed | checker |
+| `E0305` | a method an `impl` writes that its trait does not name | checker |
+| `E0306` | an `impl` written where it owns neither the trait nor the type | checker |
+| `E0307` | an `impl` says the wrong number of arguments to its trait | checker |
+| `E0401` | an operator on a type that no `impl` of its trait answers | checker |
+| `E0403` | an untyped literal on the right of an overloaded operator fits more than one `impl` | checker |
 | `E0900` | link failure | driver |
 | `E0901` | source/output I/O failure | driver |
 | `E0902` | LLVM failure | codegen |
+
+A diagnostic is written the way a compiler should talk to a person: one line saying what is wrong
+(`expected `bool`, found the number 1`), a caret in the source saying what that place wanted
+(`this place answers `true` or `false``), a `= note:` for the fact that explains the rule and a
+`= help:` for the next thing to type. A second span is shown where the other half of the story
+lives — the definition a name stepped on, the brace that was left open, the path that ran off the
+end of a function — and a name written wrong is answered with the name it was reaching for.
 
 ### 8.2 Unit tests
 
