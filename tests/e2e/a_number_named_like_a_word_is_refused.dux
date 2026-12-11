@@ -1,0 +1,8 @@
+//@expect-error E0004
+//@stderr a number ends where its digits end
+package main
+
+fn main() {
+    n := 1i32
+    println($"{n}")
+}

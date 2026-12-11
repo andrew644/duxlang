@@ -1,0 +1,8 @@
+//@expect-error E0002
+//@stderr a `"` closes the text
+package main
+
+fn main() {
+    s := "open
+    println(s)
+}

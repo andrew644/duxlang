@@ -85,24 +85,24 @@ fn every_formatable_example_survives_a_format_round_trip() {
 #[test]
 fn every_clean_e2e_fixture_survives_a_format_round_trip() {
     let mut formatted = 0;
-    let mut rejected = Vec::new();
+    let mut refused = Vec::new();
     for path in dux_files(Path::new(FIXTURE_DIR)) {
         if assert_round_trips(&path) {
             formatted += 1;
-        } else {
-            rejected.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(path).expect("corpus file is readable");
+        let the_language_refuses_it = source
+            .lines()
+            .any(|line| line.trim_start().starts_with("//@expect-error"));
+        if !the_language_refuses_it {
+            refused.push(name);
         }
     }
-    assert_eq!(
-        rejected,
-        vec![
-            "bodiless_function.dux".to_string(),
-            "trait_object_is_reserved.dux".to_string(),
-            "unclosed_block_shows_where_it_opened.dux".to_string(),
-            "unterminated_string.dux".to_string(),
-            "while_is_not_a_loop.dux".to_string(),
-        ],
-        "only a fixture the language itself refuses may refuse to format"
+    assert!(
+        refused.is_empty(),
+        "only a fixture the language itself refuses may refuse to format: {refused:?}"
     );
     assert!(formatted >= 4, "the runnable fixtures must format");
 }
