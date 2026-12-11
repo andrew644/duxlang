@@ -1066,6 +1066,22 @@ impl<'a> Parser<'a> {
     fn module_decl(&mut self, attributes: Vec<Attribute>) -> ModuleDecl {
         let start = self.peek().span;
         self.bump();
+        if matches!(
+            self.peek().kind,
+            TokenKind::Str | TokenKind::RawStr | TokenKind::CString
+        ) {
+            let token = self.peek().clone();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    CODE_UNEXPECTED_TOKEN,
+                    "a quoted path is an `import`, not a `mod`",
+                )
+                .with_span(token.span)
+                .with_label("`mod` names a C module to link")
+                .with_help("a Dux module is brought in with `import`: `import \"std/strings\"`"),
+            );
+            self.bump();
+        }
         let name = self.expect_ident("module name");
         let mut decls = Vec::new();
         let end = if self.at_punct(Punct::LBrace) {
@@ -1527,7 +1543,14 @@ impl<'a> Parser<'a> {
         let Some(next) = self.peek_at(1) else {
             return false;
         };
-        if next.kind != TokenKind::Ident || next.newline_before {
+        // Only a word that is followed by the thing it works on is a borrowed
+        // keyword: `case "a"`, `switch x`. A word followed by `(` is a call the
+        // program wrote on purpose, however it is spelled.
+        let worth_saying = matches!(
+            next.kind,
+            TokenKind::Ident | TokenKind::Int | TokenKind::Float | TokenKind::Str | TokenKind::Char
+        );
+        if !worth_saying || next.newline_before {
             return false;
         }
         let word = token.text(self.sources).to_string();
@@ -3362,6 +3385,9 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         }
         "elif" => Some("a further condition is written `else if`"),
         "end" | "endif" | "endfunc" => Some("a block is closed with `}`"),
+        "switch" | "case" | "unless" => Some(
+            "a value is answered arm by arm with `match`: `match value { other => ... }`",
+        ),
         "use" | "using" | "include" | "require" => {
             Some("a module is brought in with `import`: `import \"std/strings\"`")
         }

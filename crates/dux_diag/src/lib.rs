@@ -320,6 +320,23 @@ pub fn similar_name<'a>(
     best.map(|(_, candidate)| candidate)
 }
 
+/// The candidates nearest to what was written, nearest first, no more than
+/// `limit` of them. A list of what exists is worth showing even when nothing
+/// is close enough to be *the* thing meant.
+pub fn closest_names<'a>(
+    written: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+    limit: usize,
+) -> Vec<&'a str> {
+    let mut ranked: Vec<(usize, &'a str)> = candidates
+        .into_iter()
+        .map(|candidate| (distance(written, candidate), candidate))
+        .collect();
+    ranked.sort_by_key(|(distance, candidate)| (*distance, *candidate));
+    ranked.truncate(limit);
+    ranked.into_iter().map(|(_, candidate)| candidate).collect()
+}
+
 /// Names one edit of each other, or one a prefix of the other: `len` is what
 /// someone writing `length` meant, and `x` is what someone writing `z` reached for.
 fn is_abbreviation(a: &str, b: &str) -> bool {

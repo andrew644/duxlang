@@ -18,7 +18,7 @@ use dux_ast::{
 
 /// A variant's payload once an instantiation has filled it in.
 use dux_diag::code;
-use dux_diag::{similar_name, Diagnostic};
+use dux_diag::{closest_names, similar_name, Diagnostic};
 use dux_source::Span;
 
 /// The C integer types, distinct from Dux's own (D18): `c_long` is not `i64`
@@ -4275,6 +4275,9 @@ impl<'a> Checker<'a> {
                 .any(|name| name.starts_with(&door))
     }
 
+    /// How many of a module's members are worth naming when one is missing.
+    const CLOSEST_SAID: usize = 6;
+
     /// A member a module does not carry, named beside the members it does.
     fn missing_from_module(&mut self, qualifier: &str, member: &str, span: Span) {
         let door = format!("{qualifier}.");
@@ -4294,10 +4297,18 @@ impl<'a> Checker<'a> {
         if let Some(meant) = similar_name(member, known.iter().copied()) {
             diagnostic = diagnostic.with_help(format!("`{qualifier}` has `{meant}`"));
         } else if !known.is_empty() {
-            let mut names = known.clone();
-            names.sort_unstable();
-            names.dedup();
-            diagnostic = diagnostic.with_note(format!("`{qualifier}` writes {}", names.join(", ")));
+            let mut written = known.clone();
+            written.sort_unstable();
+            written.dedup();
+            let total = written.len();
+            let nearest = closest_names(member, written.iter().copied(), Self::CLOSEST_SAID);
+            let said = nearest.join(", ");
+            let rest = total - nearest.len();
+            diagnostic = diagnostic.with_help(if rest == 0 {
+                format!("`{qualifier}` writes {said}")
+            } else {
+                format!("`{qualifier}` writes {total} members, among them {said}")
+            });
         }
         self.report(span, diagnostic);
     }
