@@ -360,12 +360,32 @@ fn tell_the_stolen_name(
             .with_help("write yours under another name"),
         );
     }
+    let blamed = format!(
+        "the program declares {named}, and the prelude calls that name for its own work: \
+         the program's is the one its calls reach"
+    );
     for diagnostic in diagnostics.iter_mut() {
-        if diagnostic.span.is_some_and(|span| span.file == prelude) {
-            diagnostic.help = Some(format!(
-                "the program declares {named}, and the prelude calls that name for its own work: the program's is the one its calls reach"
-            ));
+        let Some(at) = diagnostic.span else { continue };
+        if at.file != prelude {
+            continue;
         }
+        // The prelude tripped over something the program owns. The line worth
+        // showing is the declaration the program wrote, not the prelude's.
+        let written = diagnostic
+            .related
+            .iter()
+            .position(|(span, _)| span.file != prelude)
+            .map(|index| diagnostic.related.remove(index));
+        if let Some((place, said)) = written {
+            let seen = diagnostic
+                .label
+                .take()
+                .unwrap_or_else(|| "the prelude reaches here".to_string());
+            diagnostic.related.push((at, seen));
+            diagnostic.span = Some(place);
+            diagnostic.label = Some(said);
+        }
+        diagnostic.help = Some(blamed.clone());
     }
 }
 
