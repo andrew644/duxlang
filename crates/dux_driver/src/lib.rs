@@ -119,7 +119,7 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
     // arrive bare, not under a namespace: the prelude is not a place names
     // live in, it is the set of names every program starts with. Where it is
     // not there, the universe scope is what the program has, as it was.
-    read_prelude(path, &mut sources, &mut program, &mut diagnostics);
+    let prelude = read_prelude(path, &mut sources, &mut program, &mut diagnostics);
     // An import brings a file in beside the one that was named, and what it
     // brings is a namespace: the declarations arrive under the name the import
     // wrote, so `import "std/math"` makes `math.sqrt` mean something.
@@ -161,6 +161,10 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
             diagnostics.extend(dux_hir::check(&program));
         }
     }
+    if let Some(prelude) = prelude {
+        quiet_the_shadowed_prelude(&mut diagnostics, prelude);
+    }
+    dux_diag::dedup(&mut diagnostics);
     Ok(Analyzed {
         sources,
         file,
@@ -184,17 +188,15 @@ fn read_prelude(
     sources: &mut SourceMap,
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
-) {
-    let Some(found) = find_module(&module_roots(entry), PRELUDE) else {
-        return;
-    };
+) -> Option<FileId> {
+    let found = find_module(&module_roots(entry), PRELUDE)?;
     let shown = found.shown(PRELUDE);
     let Ok(text) = found.text() else {
         diagnostics.push(Diagnostic::error(
             code::SOURCE_IO,
             format!("cannot read {shown}: {PRELUDE}"),
         ));
-        return;
+        return None;
     };
     let id = sources.add(shown, text);
     let lexed = dux_lexer::lex(sources, id);
@@ -203,6 +205,78 @@ fn read_prelude(
     diagnostics.extend(parsed.diagnostics);
     program.imports.extend(parsed.program.imports);
     program.decls.extend(parsed.program.decls);
+    Some(id)
+}
+
+/// A name the program declares over one the prelude declares makes every
+/// `impl` in the prelude a complaint about the program's trait. The collision
+/// is the story, and it is told where the program wrote the name; the
+/// prelude's confusion after it is not told twenty times.
+fn quiet_the_shadowed_prelude(diagnostics: &mut Vec<Diagnostic>, prelude: FileId) {
+    let collides = diagnostics.iter().any(|diagnostic| {
+        diagnostic.severity == Severity::Error
+            && diagnostic.code == code::DUPLICATE_DEFINITION
+            && written_in(diagnostic, prelude)
+    });
+    if !collides {
+        return;
+    }
+    diagnostics.retain(|diagnostic| {
+        diagnostic.code == code::DUPLICATE_DEFINITION || !written_in(diagnostic, prelude)
+    });
+    // The collision is told once, from the side of the program that can walk
+    // to it; the same collision read from inside the prelude is dropped.
+    let mut told: Vec<String> = Vec::new();
+    for diagnostic in diagnostics.iter_mut() {
+        if diagnostic.code != code::DUPLICATE_DEFINITION {
+            continue;
+        }
+        let Some(at) = diagnostic.span else {
+            continue;
+        };
+        let Some(written) = diagnostic
+            .related
+            .iter()
+            .find(|(span, _)| span.file != prelude)
+            .map(|(span, _)| *span)
+        else {
+            continue;
+        };
+        if at.file != prelude {
+            continue;
+        }
+        let name = diagnostic
+            .message
+            .split('`')
+            .nth(1)
+            .unwrap_or("a name")
+            .to_string();
+        told.push(diagnostic.message.clone());
+        diagnostic.message = format!("`{name}` is already a name every program starts with");
+        diagnostic.span = Some(written);
+        diagnostic.label = Some("the program declares this name".to_string());
+        diagnostic.related = vec![(at, "the prelude declares the same name".to_string())];
+        diagnostic.help = Some(
+            "a name the prelude declares is already there in every program: write yours under another name"
+                .to_string(),
+        );
+        diagnostic.note = None;
+    }
+    diagnostics.retain(|diagnostic| {
+        !(diagnostic.code == code::DUPLICATE_DEFINITION
+            && diagnostic.span.is_some_and(|span| span.file == prelude)
+            && told.contains(&diagnostic.message))
+    });
+}
+
+/// Whether a diagnostic points at a file, either at once or through a span
+/// shown with it.
+fn written_in(diagnostic: &Diagnostic, file: FileId) -> bool {
+    diagnostic.span.is_some_and(|span| span.file == file)
+        || diagnostic
+            .related
+            .iter()
+            .any(|(span, _)| span.file == file)
 }
 
 /// Where `import "a/b"` looks on disk: every directory above the file that was

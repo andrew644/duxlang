@@ -335,6 +335,7 @@ fn impl_block(
                     block.type_name.name
                 ),
             )
+            .with_span(block.span)
             .with_label("this `impl` was already written")
             .with_help("one `impl` of a trait for a type: the program picks one implementation");
             if at != block.span {

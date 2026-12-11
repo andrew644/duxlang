@@ -227,6 +227,26 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
 
 /// The candidate that a misspelling of `written` most likely meant, the way a
 /// compiler names the one it thinks the programmer reached for.
+/// Drop a diagnostic that says over again what one already says. The phases
+/// each have their own look at the program, and the same name defined twice
+/// is one story, not two.
+pub fn dedup(diagnostics: &mut Vec<Diagnostic>) {
+    let mut told: Vec<(Severity, String, Option<Span>, String)> = Vec::new();
+    diagnostics.retain(|diagnostic| {
+        let key = (
+            diagnostic.severity,
+            diagnostic.code.to_string(),
+            diagnostic.span,
+            diagnostic.message.clone(),
+        );
+        if told.contains(&key) {
+            return false;
+        }
+        told.push(key);
+        true
+    });
+}
+
 pub fn similar_name<'a>(
     written: &str,
     candidates: impl IntoIterator<Item = &'a str>,

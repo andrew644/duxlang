@@ -1,0 +1,20 @@
+//@expect-error E0111
+//@stderr `Show` is already a name every program starts with
+package main
+
+trait Show {
+    fn show(self) -> string
+}
+
+struct A {}
+
+impl Show for A {
+    fn show(self) -> string {
+        return "a"
+    }
+}
+
+fn main() {
+    a := A {}
+    println(a.show())
+}
