@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "dux_ast"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_lexer",
  "dux_source",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "dux_cinterop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clang-sys",
  "dux_diag",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "dux_codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_ast",
  "dux_diag",
@@ -65,14 +65,14 @@ dependencies = [
 
 [[package]]
 name = "dux_diag"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_source",
 ]
 
 [[package]]
 name = "dux_driver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_ast",
  "dux_cinterop",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "dux_hir"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_ast",
  "dux_diag",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "dux_lexer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_diag",
  "dux_source",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "dux_lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_ast",
  "dux_diag",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "dux_parser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_ast",
  "dux_diag",
@@ -127,15 +127,15 @@ dependencies = [
 
 [[package]]
 name = "dux_source"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "dux_std"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "duxc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dux_diag",
  "dux_driver",
