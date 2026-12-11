@@ -10939,12 +10939,14 @@ impl Emitter {
                 Diagnostic::error(
                     code::UNEXPECTED_TOKEN,
                     format!(
-                        "{} arguments given for {} holes",
-                        positional.len(),
-                        next_positional
+                        "the text writes {} and the call gives {}",
+                        dux_diag::counted(next_positional, "hole"),
+                        dux_diag::counted(positional.len(), "value")
                     ),
                 )
-                .with_span(span),
+                .with_span(span)
+                .with_label("these do not come to the same count")
+                .with_help("one value fills one hole: leave the extra values out"),
             );
             return None;
         }
@@ -10995,9 +10997,15 @@ impl Emitter {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNEXPECTED_TOKEN,
-                    format!("{} arguments given for {} holes", values.len(), next_value),
+                    format!(
+                        "the text writes {} and the call gives {}",
+                        dux_diag::counted(next_value, "hole"),
+                        dux_diag::counted(values.len(), "value")
+                    ),
                 )
-                .with_span(span),
+                .with_span(span)
+                .with_label("these do not come to the same count")
+                .with_help("one value fills one hole: leave the extra values out"),
             );
             return None;
         }
