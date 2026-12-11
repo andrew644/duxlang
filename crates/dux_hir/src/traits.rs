@@ -7,7 +7,7 @@
 //! `impl`, an orphan `impl`, and an `impl` that leaves a required method
 //! unanswered are nobody's until every module is on the table.
 
-use dux_ast::{Decl, FnDecl, ImplDecl, Program, TypeParam};
+use dux_ast::{Decl, FnDecl, ImplDecl, Program, Type, TypeParam};
 use dux_diag::{code, Diagnostic};
 use dux_source::Span;
 use std::collections::HashMap;
@@ -17,6 +17,8 @@ struct Trait {
     /// The module that declared it, written the way a use would write it.
     home: String,
     public: bool,
+    /// The trait's own parameters, in order: `By` in `trait Scale<By>`.
+    params: Vec<String>,
     methods: Vec<(String, bool)>,
 }
 
@@ -76,8 +78,11 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         homes: HashMap::new(),
     };
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    // One `impl` of one trait for one type, and the first place it was written.
-    let mut pairs: HashMap<(String, String), Span> = HashMap::new();
+    // One `impl` of one trait for one type, and the first place it was
+    // written. The arguments an `impl` gives its trait join the pair: two
+    // `impl`s of one trait for one type are two `impl`s when their arguments
+    // differ and one `impl` written twice when they do not.
+    let mut pairs: HashMap<(String, String, String), Span> = HashMap::new();
 
     for entry in scoped.iter() {
         let home = entry.home.as_str();
@@ -129,6 +134,12 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                     Trait {
                         home: home.to_string(),
                         public: definition.public,
+                        params: definition
+                            .type_params
+                            .iter()
+                            .filter(|param| !param.is_const)
+                            .map(|param| param.name.name.clone())
+                            .collect(),
                         methods: definition
                             .methods
                             .iter()
@@ -221,7 +232,7 @@ fn impl_block(
     types: &Types,
     home: &str,
     block: &ImplDecl,
-    pairs: &mut HashMap<(String, String), Span>,
+    pairs: &mut HashMap<(String, String, String), Span>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let Some(trait_name) = block.trait_name.as_ref() else {
@@ -255,18 +266,68 @@ fn impl_block(
     // The type the `impl` is about, by the name that reaches it from outside
     // the module it was written in: `Vec3` at home, `shapes.Vec3` from away.
     let owner = types.at_home(home, &block.type_name.name);
+    if !block.trait_args.is_empty() && !block.type_params.is_empty() {
+        let spelled = spelled_arguments(&block.trait_args);
+        diagnostics.push(
+            Diagnostic::error(
+                code::TRAIT_ARGUMENTS,
+                format!(
+                    "`impl {named}{spelled} for {}` gives arguments to its trait, and the `impl` is written over its own parameters",
+                    block.type_name.name
+                ),
+            )
+            .with_note("a trait's arguments name the types an `impl` answers for; a generic `impl` has nothing to answer them with yet")
+            .with_span(block.span),
+        );
+        return;
+    }
+    if block.trait_args.len() != definition.params.len() {
+        let spelled = spelled_arguments(&block.trait_args);
+        diagnostics.push(
+            Diagnostic::error(
+                code::TRAIT_ARGUMENTS,
+                if definition.params.is_empty() {
+                    format!(
+                        "`{named}` is written without parameters; `impl {named}{spelled} for {}` gives it arguments",
+                        block.type_name.name
+                    )
+                } else {
+                    format!(
+                        "`{named}` names {} {}, `impl {named}{spelled} for {}` gives {}",
+                        definition.params.len(),
+                        if definition.params.len() == 1 {
+                            "parameter"
+                        } else {
+                            "parameters"
+                        },
+                        block.type_name.name,
+                        block.trait_args.len(),
+                    )
+                },
+            )
+            .with_note(format!(
+                "`{named}` is declared `trait {named}<{}>`",
+                definition.params.join(", ")
+            ))
+            .with_span(block.trait_name.as_ref().map(|name| name.span).unwrap_or(block.span)),
+        );
+        return;
+    }
     // One `impl` of a trait for a type, in the whole program. Two impls that
-    // differ only in how generic they are are the same pair: the second is
-    // refused where it is written, before either is called.
+    // differ only in how generic they are are the same pair, and two impls
+    // that say the same arguments are the same impl: either is refused where
+    // it is written, before either is called.
     let shape = shape_of(&owner, &block.type_args);
-    match pairs.entry((named.clone(), shape)) {
+    let arguments = arguments_shape(&block.trait_args);
+    let written = format!("{named}{}", spelled_arguments(&block.trait_args));
+    match pairs.entry((named.clone(), shape, arguments)) {
         std::collections::hash_map::Entry::Occupied(first) => {
             let at = *first.get();
             diagnostics.push(
                 Diagnostic::error(
                     code::DUPLICATE_TRAIT_IMPL,
                     format!(
-                        "`impl {named} for {}` is written twice",
+                        "`impl {written} for {}` is written twice",
                         block.type_name.name
                     ),
                 )
@@ -434,6 +495,25 @@ fn shape_of(owner: &str, args: &[dux_ast::Type]) -> String {
         "{owner}<{}>",
         args.iter().map(|_| "_").collect::<Vec<_>>().join(", ")
     )
+}
+
+/// The arguments an `impl` gives its trait, spelled as they were written:
+/// two `impl`s answer one trait for one type through different arguments,
+/// and the same arguments twice is one `impl` written twice.
+fn arguments_shape(args: &[Type]) -> String {
+    args.iter()
+        .map(Type::spelled)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The arguments a trait was written with, said the way the program wrote
+/// them: `<f32>` for one, `<f32, Vec3>` for two, nothing for none.
+fn spelled_arguments(args: &[Type]) -> String {
+    if args.is_empty() {
+        return String::new();
+    }
+    format!("<{}>", arguments_shape(args))
 }
 
 /// Where a declaration was written, said the way a reader would name it.

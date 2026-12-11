@@ -1238,7 +1238,7 @@ impl Emitter {
                 // and the trait together; only an `impl` the type owns names a
                 // method by the method alone.
                 let through = match &block.trait_name {
-                    Some(named) => format!("{}.", named.name),
+                    Some(_) => format!("{}.", trait_tag(block)),
                     None => String::new(),
                 };
                 for method in &block.methods {
@@ -1267,7 +1267,7 @@ impl Emitter {
                 continue;
             };
             for method in &block.methods {
-                self.record_method(block, &asked.name, method);
+                self.record_method(block, &trait_tag(block), method);
             }
             let Some(definition) = self.traits.get(&asked.name).cloned() else {
                 continue;
@@ -1283,7 +1283,7 @@ impl Emitter {
                 {
                     continue;
                 }
-                self.record_method(block, &asked.name, method);
+                self.record_method(block, &trait_tag(block), method);
             }
         }
         self.shapes = sums::prelude()
@@ -1363,16 +1363,16 @@ impl Emitter {
             let Decl::Impl(block) = decl else {
                 continue;
             };
-            let Some(asked) = &block.trait_name else {
+            if block.trait_name.is_none() {
                 continue;
-            };
+            }
             if !block.type_params.is_empty() {
                 // A generic `impl` of a trait is code that says nothing until a
                 // receiver says its types, like any other generic `impl`.
                 continue;
             }
             let owner: &str = Box::leak(block.type_name.name.clone().into_boxed_str());
-            let named = asked.name.clone();
+            let named = trait_tag(block);
             let mut written: Vec<(String, &'static FnDecl)> = self
                 .trait_methods
                 .iter()
@@ -1397,10 +1397,22 @@ impl Emitter {
         // name as well — unless the type's own `impl` already holds it, which
         // is what the checker said wins.
         let mut aliases: Vec<(String, String)> = Vec::new();
+        let mut supplies: HashMap<(String, String), usize> = HashMap::new();
+        for (owner, _named, method) in self.trait_methods.keys() {
+            *supplies.entry((owner.clone(), method.clone())).or_default() += 1;
+        }
         for (owner, named, method) in self.trait_methods.keys() {
             let full = format!("{owner}.{named}.{method}");
             let plain = format!("{owner}.{method}");
             if self.generic_methods.contains_key(&full) || self.functions.contains_key(&plain) {
+                continue;
+            }
+            if supplies
+                .get(&(owner.clone(), method.clone()))
+                .copied()
+                .unwrap_or(0)
+                > 1
+            {
                 continue;
             }
             if self.functions.contains_key(&full) {
@@ -1635,7 +1647,11 @@ impl Emitter {
                 for method in &block.methods {
                     let owner = owner_at(home, &block.owner_of(method));
                     let key = match &block.trait_name {
-                        Some(named) => format!("{owner}.{}.{}", named.name, method.name.name),
+                        Some(named) => format!(
+                            "{owner}.{}.{}",
+                            trait_name_of(named, &block.trait_args),
+                            method.name.name
+                        ),
                         None => format!("{owner}.{}", method.name.name),
                     };
                     self.home_of.insert(key, home.to_string());
@@ -1648,6 +1664,19 @@ impl Emitter {
                         local
                     };
                     if let Some(definition) = self.traits.get(&named).cloned() {
+                        let named = if block.trait_args.is_empty() {
+                            named
+                        } else {
+                            format!(
+                                "{named}<{}>",
+                                block
+                                    .trait_args
+                                    .iter()
+                                    .map(dux_ast::Type::spelled)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        };
                         for method in &definition.methods {
                             let key = format!(
                                 "{}.{named}.{}",
@@ -2438,7 +2467,7 @@ impl Emitter {
             // A method an `impl` brings through a trait is the function this
             // key must name, so the context it needs is decided for it here.
             let through = match &item.trait_name {
-                Some(named) => format!("{}.", named.name),
+                Some(_) => format!("{}.", trait_tag(item)),
                 None => String::new(),
             };
             for method in &item.methods {
@@ -12860,11 +12889,42 @@ fn owner_at(home: &str, name: &str) -> String {
 }
 
 /// Do two spellings name the same trait? `Show` written at home and
-/// `kinds.Show` written from anywhere else are one trait.
+/// `kinds.Show` written from anywhere else are one trait, and the arguments
+/// an `impl` gave it say which `impl`, not which trait.
 fn same_trait(written: &str, named: &str) -> bool {
+    fn head(name: &str) -> &str {
+        name.split('<').next().unwrap_or(name)
+    }
+    let written = head(written);
+    let named = head(named);
     written == named
         || written.ends_with(&format!(".{named}"))
         || named.ends_with(&format!(".{written}"))
+}
+
+/// The trait an `impl` names, said with the arguments it gave it:
+/// `Mul<f32, Vec3>`. One trait answered through different arguments is
+/// several `impl`s, and each one's functions carry the arguments they were
+/// answered with.
+fn trait_tag(block: &dux_ast::ImplDecl) -> String {
+    let Some(named) = &block.trait_name else {
+        return String::new();
+    };
+    trait_name_of(named, &block.trait_args)
+}
+
+fn trait_name_of(named: &dux_ast::Ident, args: &[dux_ast::Type]) -> String {
+    if args.is_empty() {
+        return named.name.clone();
+    }
+    format!(
+        "{}<{}>",
+        named.name,
+        args.iter()
+            .map(dux_ast::Type::spelled)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String>) -> Decl {

@@ -1,0 +1,25 @@
+//@expect-error E0307
+package main
+
+// A generic `impl` has nothing to answer the trait's parameters with yet:
+// the arguments must name the types the `impl` answers for, and a `impl`
+// written over `T` has only `T` to say.
+trait Scale<By> {
+    fn scale(self, by: By) -> f32
+}
+
+struct Pair {
+    a: f32,
+    b: f32,
+}
+
+impl<T> Scale<T> for Pair {
+    fn scale(self, by: T) -> f32 {
+        return self.a
+    }
+}
+
+fn main() {
+    p := Pair { a: 1.0, b: 2.0 }
+    println($"{}", p.scale(2.0))
+}

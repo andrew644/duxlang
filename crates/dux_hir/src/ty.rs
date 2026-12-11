@@ -753,6 +753,9 @@ pub(crate) struct Checker<'a> {
     /// Every trait, by the name it is known by: the methods it names, and the
     /// ones it answers for itself.
     traits: HashMap<String, Vec<TraitMethod>>,
+    /// Every trait's own parameters, by the name the trait is known by:
+    /// `By` for `trait Scale<By>`.
+    trait_params: HashMap<String, Vec<String>>,
     /// Every `impl Trait for Type`, in the order they were written.
     impls: Vec<TraitImpl>,
     /// The instantiation the body being checked is read under: a type
@@ -791,6 +794,7 @@ impl<'a> Checker<'a> {
             generic_functions: HashMap::new(),
             generic_methods: HashMap::new(),
             traits: HashMap::new(),
+            trait_params: HashMap::new(),
             impls: Vec::new(),
             instantiation: Vec::new(),
             read_instantiations: HashSet::new(),
@@ -3941,6 +3945,15 @@ impl<'a> Checker<'a> {
             };
             self.home = entry.home.clone();
             let named = format!("{}{}", entry.home, definition.name.name);
+            self.trait_params.insert(
+                named.clone(),
+                definition
+                    .type_params
+                    .iter()
+                    .filter(|param| !param.is_const)
+                    .map(|param| param.name.name.clone())
+                    .collect(),
+            );
             let methods = definition
                 .methods
                 .iter()
@@ -4046,7 +4059,15 @@ impl<'a> Checker<'a> {
             bounds: vec![named],
         };
         let saved = std::mem::take(&mut self.instantiation);
-        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        let mut stood_by = vec![("Self".to_string(), stood.clone())];
+        stood_by.extend(
+            definition
+                .type_params
+                .iter()
+                .filter(|param| !param.is_const)
+                .map(|param| (param.name.name.clone(), Ty::Opaque)),
+        );
+        self.instantiation = stood_by;
         for method in &definition.methods {
             if !method.body.stmts.is_empty() {
                 self.function(method, Some("Self"), &stood);
@@ -4077,6 +4098,16 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|arg| self.resolve_type(arg))
             .collect();
+        let trait_arguments: Vec<Ty> = block
+            .trait_args
+            .iter()
+            .map(|arg| self.resolve_type(arg))
+            .collect();
+        let params = self
+            .trait_of(block)
+            .and_then(|named| self.trait_params.get(&named).cloned())
+            .unwrap_or_default();
+        bound.extend(params.into_iter().zip(trait_arguments));
         let stood = if self.enums.contains_key(owner.as_str()) {
             Ty::Enum {
                 name: owner.clone(),
@@ -4245,14 +4276,32 @@ impl<'a> Checker<'a> {
             self.instantiation = saved;
             return Some(outcome);
         }
-        let Some(imp) = self
+        let matched: Vec<TraitImpl> = self
             .impls
             .iter()
-            .find(|imp| {
+            .filter(|imp| {
                 same_name(&imp.named, &named) && Some(imp.owner.clone()) == impl_key(&stood)
             })
             .cloned()
-        else {
+            .collect();
+        if matched.len() > 1 {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::AMBIGUOUS_TRAIT_METHOD,
+                    format!(
+                        "`{qualifier}.{method}` reaches {} `impl`s of `{named}` for {}",
+                        matched.len(),
+                        stood.name()
+                    ),
+                )
+                .with_note(
+                    "two `impl`s answer one trait for one type through different arguments; \
+                     the call cannot say which one it means",
+                ),
+            );
+        }
+        let Some(imp) = matched.into_iter().next() else {
             self.report(
                 span,
                 Diagnostic::error(
@@ -4307,22 +4356,41 @@ impl<'a> Checker<'a> {
             return None;
         }
         if reached.len() > 1 {
-            let named = reached
-                .iter()
-                .map(|reached| format!("`{}`", reached.asked.named))
-                .collect::<Vec<_>>()
-                .join(" and ");
-            self.report(
-                span,
-                Diagnostic::error(
-                    code::AMBIGUOUS_TRAIT_METHOD,
-                    format!("`{name}` is brought to `{}` by {named}", base.name()),
-                )
-                .with_note(format!(
-                    "spell the call out: `Trait.{name}({})` says which one is meant",
-                    base.name()
-                )),
-            );
+            let first = reached[0].asked.named.clone();
+            if reached.iter().all(|reached| reached.asked.named == first) {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::AMBIGUOUS_TRAIT_METHOD,
+                        format!(
+                            "`{name}` is brought to `{}` by {} `impl`s of `{first}`",
+                            base.name(),
+                            reached.len()
+                        ),
+                    )
+                    .with_note(
+                        "one type may answer one trait through several arguments; \
+                         a dot-call cannot say which one it means",
+                    ),
+                );
+            } else {
+                let named = reached
+                    .iter()
+                    .map(|reached| format!("`{}`", reached.asked.named))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::AMBIGUOUS_TRAIT_METHOD,
+                        format!("`{name}` is brought to `{}` by {named}", base.name()),
+                    )
+                    .with_note(format!(
+                        "spell the call out: `Trait.{name}({})` says which one is meant",
+                        base.name()
+                    )),
+                );
+            }
         }
         let reached = reached.remove(0);
         Some(self.call_through(base, &reached, args, span))

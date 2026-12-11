@@ -1,0 +1,23 @@
+//@expect-error E0307
+package main
+
+// A trait written without parameters has nothing for an `impl` to answer;
+// arguments written after its name belong to no parameter.
+trait Named {
+    fn name(self) -> string
+}
+
+struct Cell {
+    row: i32,
+}
+
+impl Named<string> for Cell {
+    fn name(self) -> string {
+        return "cell"
+    }
+}
+
+fn main() {
+    c := Cell { row: 1 }
+    println(c.name())
+}

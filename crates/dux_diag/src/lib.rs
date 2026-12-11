@@ -37,6 +37,8 @@ pub mod code {
     pub const NOT_A_TRAIT_METHOD: &str = "E0305";
     /// An `impl` written where it owns neither the trait nor the type.
     pub const ORPHAN_IMPL: &str = "E0306";
+    /// An `impl` says the wrong number of arguments to its trait.
+    pub const TRAIT_ARGUMENTS: &str = "E0307";
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";

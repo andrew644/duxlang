@@ -1,0 +1,32 @@
+//@expect-error E0303
+package main
+
+// One type answers one trait through two arguments. Both `impl`s bring
+// `scale` to `Vec3`, and a dot-call says nothing about which argument it
+// means; choosing among `impl`s by the arguments a call brings is a step
+// this build has not taken yet.
+trait Scale<By> {
+    fn scale(self, by: By) -> f32
+}
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+}
+
+impl Scale<f32> for Vec3 {
+    fn scale(self, by: f32) -> f32 {
+        return self.x * by
+    }
+}
+
+impl Scale<i32> for Vec3 {
+    fn scale(self, by: i32) -> f32 {
+        return self.y
+    }
+}
+
+fn main() {
+    v := Vec3 { x: 1.0, y: 2.0 }
+    println($"{}", v.scale(2.0))
+}

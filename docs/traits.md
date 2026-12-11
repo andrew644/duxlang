@@ -319,6 +319,7 @@ A new `E03xx` family (the table in DESIGN §"diagnostics" has room):
 | `E0304` | the bound `T: Show` is not satisfied at this instantiation |
 | `E0305` | `fn wiggle` is not a method of `Show` |
 | `E0306` | this module may not write `impl` of `X` for `Y` (orphan rule) |
+| `E0307` | an `impl` gives its trait the wrong number of arguments, or a generic `impl` answers a trait that carries parameters |
 
 Every negative rule ships with a fixture that pins its code — the house rule
 already holds for `E02xx`.

@@ -1,7 +1,15 @@
 # Overloading for Dux — a proposal (D40 candidate)
 
 Status: **O1 (operator overloading) is decided in — see §3.0 for the
-owner's four rulings — no code yet.** O2 and O3 remain proposals.
+owner's four rulings.** The prerequisite — traits that carry type
+arguments (`Add<Rhs, Out>`), with coherence keyed on the arguments — is
+**implemented**: the checker binds a trait's parameters to an `impl`'s
+arguments, codegen names each `impl`'s functions by them
+(`Vec3.Mul.f32.Vec3.mul`), and the refusals are pinned (`E0302` with
+arguments, `E0307` for a wrong count, `E0303` where one type answers one
+trait two ways and a dot-call cannot choose). The operator traits
+themselves and the lattice→trait fall-through (§3.1) are not yet written.
+O2 and O3 remain proposals.
 Dux today says no to overloading in two places and the sentences are
 deliberate:
 
@@ -434,6 +442,18 @@ strictness *and* shipping function overloading, and the middle door of
 ---
 
 ## 8. Work required
+
+**Done (the prerequisite, before S1):** traits carry type arguments
+through the checker and the whole-program coherence pass; `impl`s bind
+their trait's parameters and are keyed, for coherence and for codegen
+symbols, by (trait, Self, arguments). `E0307` refuses an `impl` that
+gives its trait the wrong number of arguments and a generic `impl` that
+answers a parameterised trait; `E0302` now counts arguments; `E0303`
+covers a dot-call one trait answers two ways. Fixtures:
+`trait_arguments` (runs), and `trait_impl_missing_arguments`,
+`trait_impl_extra_arguments`, `trait_impl_generic_arguments`,
+`trait_impl_arguments_twice`, `trait_arguments_ambiguous` (refusals).
+Operator traits and the fall-through are the next step.
 
 One commit per step, tests per step, each independently shippable.
 Sizes: S ≤ ~300 lines of compiler+tests, M ≈ 300–800, L > 800. Depends on

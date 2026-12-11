@@ -1,0 +1,48 @@
+package main
+
+// A trait that carries a type: the `impl` answers for the trait by naming
+// the argument, and one type may answer one trait through one argument and
+// other traits through others. This is the shape operator overloading will
+// be built on: `impl Mul<f32, Vec3> for Vec3` scales.
+trait Scale<By> {
+    fn scale(self, by: By) -> f32
+}
+
+trait Labelled<Kind> {
+    fn label(self) -> Kind
+}
+
+trait Pick<From, To> {
+    fn pick(self, value: From) -> To
+}
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+}
+
+impl Scale<f32> for Vec3 {
+    fn scale(self, by: f32) -> f32 {
+        return self.x * by + self.y * by
+    }
+}
+
+impl Labelled<string> for Vec3 {
+    fn label(self) -> string {
+        return "vec3"
+    }
+}
+
+impl Pick<i32, f32> for Vec3 {
+    fn pick(self, value: i32) -> f32 {
+        if value > 0 {
+            return self.x
+        }
+        return self.y
+    }
+}
+
+fn main() {
+    v := Vec3 { x: 1.5, y: 2.5 }
+    println($"scale={v.scale(2.0)} label={v.label()} pick={v.pick(3)}")
+}

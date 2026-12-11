@@ -1,0 +1,31 @@
+//@expect-error E0302
+package main
+
+// Same trait, same type, same arguments: one `impl` written twice. The
+// arguments join the pair that coherence keeps unique, so `Scale<f32>`
+// twice is the duplicate that `Scale` twice always was.
+trait Scale<By> {
+    fn scale(self, by: By) -> f32
+}
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+}
+
+impl Scale<f32> for Vec3 {
+    fn scale(self, by: f32) -> f32 {
+        return self.x * by
+    }
+}
+
+impl Scale<f32> for Vec3 {
+    fn scale(self, by: f32) -> f32 {
+        return self.y * by
+    }
+}
+
+fn main() {
+    v := Vec3 { x: 1.0, y: 2.0 }
+    println($"{}", v.scale(2.0))
+}

@@ -1,0 +1,24 @@
+//@expect-error E0307
+package main
+
+// A trait written with a parameter is answered by an `impl` that says the
+// argument; one that gives nothing has not answered the trait.
+trait Scale<By> {
+    fn scale(self, by: By) -> f32
+}
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+}
+
+impl Scale for Vec3 {
+    fn scale(self, by: f32) -> f32 {
+        return self.x * by
+    }
+}
+
+fn main() {
+    v := Vec3 { x: 1.0, y: 2.0 }
+    println($"{}", v.scale(2.0))
+}
