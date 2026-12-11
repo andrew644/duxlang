@@ -7,9 +7,16 @@ arguments (`Add<Rhs, Out>`), with coherence keyed on the arguments — is
 arguments, codegen names each `impl`'s functions by them
 (`Vec3.Mul.f32.Vec3.mul`), and the refusals are pinned (`E0302` with
 arguments, `E0307` for a wrong count, `E0303` where one type answers one
-trait two ways and a dot-call cannot choose). The operator traits
-themselves and the lattice→trait fall-through (§3.1) are not yet written.
-O2 and O3 remain proposals.
+trait two ways and a dot-call cannot choose). The operator traits are
+declared in `std/prelude` and the lattice→trait fall-through (§3.1) is
+written: the lattice answers first, and a record or sum type that asks
+an operator reaches its trait — selection by (Self, Rhs) at the call,
+untyped literals pouring into a numeric `Rhs` and refused with `E0403`
+when two `impl`s could answer, `E0401` when none does. `Eq` answers
+`==`/`!=` and `Ord` the ordering ladder (ruling 2: an `impl Eq` is how
+a type says what equality means), unary `-`/`~` reach `Neg`/`Not`, and
+the compound forms step through the same door. O2 and O3 remain
+proposals.
 Dux today says no to overloading in two places and the sentences are
 deliberate:
 
@@ -453,7 +460,19 @@ covers a dot-call one trait answers two ways. Fixtures:
 `trait_arguments` (runs), and `trait_impl_missing_arguments`,
 `trait_impl_extra_arguments`, `trait_impl_generic_arguments`,
 `trait_impl_arguments_twice`, `trait_arguments_ambiguous` (refusals).
-Operator traits and the fall-through are the next step.
+Operator traits and the fall-through are in: S1 and the running parts
+of S2 have landed. `std/prelude` declares `Add<Rhs, Out>`…`Neg`; the
+checker falls through lattice→trait for records and sum types, selects
+by (Self, Rhs), pours untyped literals and refuses an ambiguous pour
+(`E0403`) or an unanswered ask (`E0401`); codegen builds the call —
+monomorphised through the trait-method path, no vtable. `Eq` answers
+`==`/`!=`, `Ord` the ordering ladder through `less` (with the operands
+traded and the answer turned for `>`/`<=`/`>=`), unary `-`/`~` reach
+`Neg`/`Not`, and every compound form steps through the same rewrite.
+Fixtures: `operator_overloads` (a `Vec2` multiplied two ways, a `Suit`
+that says what equal means), `operator_compound_assign`, and the
+refusals `operator_without_impl`, `operator_literal_ambiguous`,
+`operator_wrong_arguments`, `unary_without_impl`.
 
 One commit per step, tests per step, each independently shippable.
 Sizes: S ≤ ~300 lines of compiler+tests, M ≈ 300–800, L > 800. Depends on

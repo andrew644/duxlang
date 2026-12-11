@@ -1,11 +1,10 @@
-// Four type classes (docs/traits.md). The operators keep the rules the lattice
-// gives them; these are the *named* methods a bound asks for, so a generic can
-// say what it needs of a type and a library algorithm can be written once for
+// Four type classes (docs/traits.md). These are the *named* methods a bound
+// asks for, so a generic can say what it needs of a type and a library
+// algorithm can be written once for
 // every type that answers. The built-ins answer for themselves here, in the
 // language: `int`, `rune` and `i32` are one type written three ways, so one
 // `impl` covers all three, and `string`'s `less` lives with the other text
 // functions in `std/strings`.
-
 trait Show {
     fn show(self) -> string
 }
@@ -35,6 +34,61 @@ trait Ord {
 // can answer, and the library has no business creating one.
 trait Key {
     fn hash(self) -> u64
+}
+
+// The operators a type answers (docs/overloading.md). The lattice answers
+// first — `+` between two numbers is still the lattice's, untouched — and
+// these traits extend an operator's domain to a program's own types. `Rhs`
+// says what stands on the right and `Out` what comes back, so one type can
+// answer one operator several ways: `Mul<f32, Vec3>` scales a vector and
+// `Mul<Vec3, f32>` measures it. `==` and `!=` belong to `Eq`, the ordering
+// operators to `Ord`, and the unary ones to traits that answer in `Self`.
+trait Add<Rhs, Out> {
+    fn add(self, rhs: Rhs) -> Out
+}
+
+trait Sub<Rhs, Out> {
+    fn sub(self, rhs: Rhs) -> Out
+}
+
+trait Mul<Rhs, Out> {
+    fn mul(self, rhs: Rhs) -> Out
+}
+
+trait Div<Rhs, Out> {
+    fn div(self, rhs: Rhs) -> Out
+}
+
+trait Rem<Rhs, Out> {
+    fn rem(self, rhs: Rhs) -> Out
+}
+
+trait BitAnd<Rhs, Out> {
+    fn bit_and(self, rhs: Rhs) -> Out
+}
+
+trait BitOr<Rhs, Out> {
+    fn bit_or(self, rhs: Rhs) -> Out
+}
+
+trait BitXor<Rhs, Out> {
+    fn bit_xor(self, rhs: Rhs) -> Out
+}
+
+trait Shl<Rhs, Out> {
+    fn shl(self, rhs: Rhs) -> Out
+}
+
+trait Shr<Rhs, Out> {
+    fn shr(self, rhs: Rhs) -> Out
+}
+
+trait Not {
+    fn not(self) -> Self
+}
+
+trait Neg {
+    fn neg(self) -> Self
 }
 
 impl Show for bool {
@@ -319,7 +373,6 @@ impl Key for f64 {
 // The prelude: ordinary Dux, read into every program (DESIGN 3.1). `Option`
 // and `Result` are the two predeclared enums; everything else the language
 // uses through them is written here, in the language.
-
 // `HashMap<K, V>` is the prelude's open-addressing table: three parallel
 // views from the context — keys, values, and the `used` bits that say which
 // slots hold a key — probed by the key's own `Key.hash`, compared by the key's
@@ -340,12 +393,7 @@ struct HashMap<K: Key + Eq, V> {
 
 impl HashMap<K, V> {
     fn new() -> HashMap<K, V> {
-        return HashMap<K, V> {
-            keys: make(K, 16),
-            values: make(V, 16),
-            used: make(bool, 16),
-            count: 0,
-        }
+        return HashMap<K, V> { keys: make(K, 16), values: make(V, 16), used: make(bool, 16), count: 0 }
     }
 
     fn len(self) -> usize {

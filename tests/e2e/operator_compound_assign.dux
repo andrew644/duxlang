@@ -1,0 +1,32 @@
+package main
+
+struct Counter {
+    value: i64,
+}
+
+impl Add<Counter, Counter> for Counter {
+    fn add(self, rhs: Counter) -> Counter {
+        return Counter { value: self.value + rhs.value }
+    }
+}
+
+impl Sub<Counter, Counter> for Counter {
+    fn sub(self, rhs: Counter) -> Counter {
+        return Counter { value: self.value - rhs.value }
+    }
+}
+
+impl Mul<Counter, Counter> for Counter {
+    fn mul(self, rhs: Counter) -> Counter {
+        return Counter { value: self.value * rhs.value }
+    }
+}
+
+fn main() {
+    total := Counter { value: 1 }
+    step := Counter { value: 5 }
+    total += step
+    total -= step
+    total *= step
+    println($"{total.value}")
+}

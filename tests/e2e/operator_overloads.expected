@@ -1,0 +1,9 @@
+add 4 6
+scale 2 4
+dot 11
+neg -1 -2
+eq true false true
+lt true false
+le true false
+ge true false
+suit true false true

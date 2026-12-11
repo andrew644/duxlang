@@ -1,0 +1,79 @@
+package main
+
+struct Vec2 {
+    x: f32,
+    y: f32,
+}
+
+impl Add<Vec2, Vec2> for Vec2 {
+    fn add(self, rhs: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + rhs.x, y: self.y + rhs.y }
+    }
+}
+
+impl Mul<f32, Vec2> for Vec2 {
+    fn mul(self, k: f32) -> Vec2 {
+        return Vec2 { x: self.x * k, y: self.y * k }
+    }
+}
+
+impl Mul<Vec2, f32> for Vec2 {
+    fn mul(self, rhs: Vec2) -> f32 {
+        return self.x * rhs.x + self.y * rhs.y
+    }
+}
+
+impl Neg for Vec2 {
+    fn neg(self) -> Vec2 {
+        return Vec2 { x: 0.0 - self.x, y: 0.0 - self.y }
+    }
+}
+
+impl Eq for Vec2 {
+    fn same(self, other: Vec2) -> bool {
+        return self.x == other.x && self.y == other.y
+    }
+}
+
+impl Ord for Vec2 {
+    fn less(self, other: Vec2) -> bool {
+        return self.x * self.x + self.y * self.y < other.x * other.x + other.y * other.y
+    }
+}
+
+enum Suit {
+    Club
+    Heart
+}
+
+fn rank(a: Suit) -> i32 {
+    return match a {
+        Suit::Club => 0,
+        Suit::Heart => 1,
+    }
+}
+
+impl Eq for Suit {
+    fn same(self, other: Suit) -> bool {
+        return rank(self) == rank(other)
+    }
+}
+
+fn main() {
+    a := Vec2 { x: 1.0, y: 2.0 }
+    b := Vec2 { x: 3.0, y: 4.0 }
+    s := a + b
+    println($"add {s.x} {s.y}")
+    scaled := a * 2.0
+    println($"scale {scaled.x} {scaled.y}")
+    println($"dot {a * b}")
+    n := -a
+    println($"neg {n.x} {n.y}")
+    println($"eq {a == a} {a == b} {a != b}")
+    println($"lt {a < b} {b < a}")
+    println($"le {a <= a} {b <= a}")
+    println($"ge {b >= a} {a >= b}")
+    club := Suit::Club
+    heart := Suit::Heart
+    println($"suit {club == club} {club == heart} {club != heart}")
+}

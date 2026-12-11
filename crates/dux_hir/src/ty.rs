@@ -691,6 +691,9 @@ struct TraitImpl {
     named: String,
     /// The type the impl was written for, by the name that type is known by.
     owner: String,
+    /// The arguments the `impl` gave the trait, read as the `impl` was read:
+    /// `Add<Vec3, Vec3>` holds `Vec3` and `Vec3`.
+    args: Vec<Ty>,
     /// The impl's own parameters, in order.
     params: Vec<String>,
     /// What each of them must stand behind, by the name it is known by.
@@ -810,8 +813,8 @@ impl<'a> Checker<'a> {
             result: Ty::Unit,
             in_main: false,
         };
-        checker.collect_traits();
         checker.collect_types();
+        checker.collect_traits();
         checker.collect_functions();
         checker
     }
@@ -1818,6 +1821,9 @@ impl<'a> Checker<'a> {
         if left == Ty::Opaque || right == Ty::Opaque {
             return Ty::Opaque;
         }
+        if let Some(out) = self.operator_types(op, &left, &right, span) {
+            return out;
+        }
         let (left, right) = (left.adopt(&right), right.adopt(&left));
         let left = left.defaulted();
         let right = right.defaulted();
@@ -1842,6 +1848,8 @@ impl<'a> Checker<'a> {
         }
         if matches!(left, Ty::Struct(_) | Ty::Instance { .. } | Ty::Array(_))
             || matches!(right, Ty::Struct(_) | Ty::Instance { .. } | Ty::Array(_))
+            || matches!(left, Ty::Enum { .. })
+            || matches!(right, Ty::Enum { .. })
         {
             if !op.is_comparison() {
                 self.error(
@@ -1898,6 +1906,157 @@ impl<'a> Checker<'a> {
             return common;
         }
         common
+    }
+
+    /// The operator's trait, its method, whether the operands trade places,
+    /// and whether the answer is turned over: how each spelled-out operator
+    /// reaches a trait (`docs/overloading.md` §3). `&&` and `||` join
+    /// conditions and answer to no trait.
+    fn operator(op: BinaryOp) -> Option<(&'static str, &'static str, bool, bool)> {
+        Some(match op {
+            BinaryOp::Add => ("Add", "add", false, false),
+            BinaryOp::Sub => ("Sub", "sub", false, false),
+            BinaryOp::Mul => ("Mul", "mul", false, false),
+            BinaryOp::Div => ("Div", "div", false, false),
+            BinaryOp::Mod => ("Rem", "rem", false, false),
+            BinaryOp::BitAnd => ("BitAnd", "bit_and", false, false),
+            BinaryOp::BitOr => ("BitOr", "bit_or", false, false),
+            BinaryOp::BitXor => ("BitXor", "bit_xor", false, false),
+            BinaryOp::Shl => ("Shl", "shl", false, false),
+            BinaryOp::Shr => ("Shr", "shr", false, false),
+            BinaryOp::Eq => ("Eq", "same", false, false),
+            BinaryOp::NotEq => ("Eq", "same", false, true),
+            BinaryOp::Lt => ("Ord", "less", false, false),
+            BinaryOp::Gt => ("Ord", "less", true, false),
+            BinaryOp::Le => ("Ord", "less", true, true),
+            BinaryOp::Ge => ("Ord", "less", false, true),
+            BinaryOp::And | BinaryOp::Or => return None,
+        })
+    }
+
+    /// The trait call an operator means, when the lattice does not answer and
+    /// one of the operands is a type of the program's own. The left type
+    /// chooses the `impl` and the right type its arguments, exactly as a call
+    /// will: `Vec3 * f32` is the `impl Mul<f32, Out> for Vec3`, and nothing
+    /// else answers. A type the lattice already answers — a number, a
+    /// `string`, a pointer — never comes here.
+    fn operator_types(&mut self, op: BinaryOp, left: &Ty, right: &Ty, span: Span) -> Option<Ty> {
+        let (named, method, swap, _) = Self::operator(op)?;
+        let (base, other) = if swap {
+            (right.clone(), left.clone())
+        } else {
+            (left.clone(), right.clone())
+        };
+        self.operator_answer(named, method, &base, Some(&other), symbol(op), span)
+    }
+
+    /// The one `impl` an operator or unary operator means: named trait, left
+    /// type, and the argument on the right (`None` for a unary one, which
+    /// answers in `Self`). One `impl` answers through the arguments it gave
+    /// its trait, or the operator is not answered and `E0401` says so.
+    fn operator_answer(
+        &mut self,
+        spelled: &str,
+        method: &str,
+        base: &Ty,
+        other: Option<&Ty>,
+        symbol: &str,
+        span: Span,
+    ) -> Option<Ty> {
+        if !matches!(base, Ty::Struct(_) | Ty::Instance { .. } | Ty::Enum { .. }) {
+            return None;
+        }
+        let named = self.trait_written(spelled);
+        if !self.traits.contains_key(&named) {
+            return None;
+        }
+        let owner = impl_key(base)?;
+        let short = spelled;
+        let mut answered: Vec<(String, Ty)> = Vec::new();
+        let mut candidates = 0;
+        for imp in self.impls.iter() {
+            if !same_name(&imp.named, &named) || !same_name(&imp.owner, &owner) {
+                continue;
+            }
+            candidates += 1;
+            if imp.args.is_empty() {
+                let same_kind = other.is_none()
+                    || other
+                        .and_then(impl_key)
+                        .is_some_and(|key| same_name(&imp.owner, &key));
+                if same_kind {
+                    answered.push((
+                        owner.clone(),
+                        match method {
+                            "same" | "less" => Ty::Bool,
+                            _ => base.clone(),
+                        },
+                    ));
+                }
+            } else if let Some(other) = other {
+                if imp.args.len() == 2 && operand_fits(&imp.args[0], other) {
+                    answered.push((imp.args[0].name(), imp.args[1].clone()));
+                }
+            }
+        }
+        match answered.len() {
+            0 => {}
+            1 => return answered.pop().map(|(_, out)| out),
+            _ => {
+                let options = answered
+                    .iter()
+                    .map(|(right, _)| format!("`{right}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::AMBIGUOUS_OPERATOR,
+                        format!(
+                            "`{symbol}` on a `{}` has more than one answer here: {options}",
+                            base.name()
+                        ),
+                    )
+                    .with_note(format!(
+                        "an untyped literal is not enough to say which `impl {short} for {owner}` is meant; write the argument's type out"
+                    )),
+                );
+                return Some(Ty::Opaque);
+            }
+        }
+        let short = named.rsplit('.').next().unwrap_or(short);
+        if candidates > 0 {
+            let right = other.map(Ty::name).unwrap_or_else(|| "nothing".to_string());
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::NO_OPERATOR_IMPL,
+                    format!(
+                        "`{symbol}` asks `{short}` of a `{}` with `{right}` on the right, and its `impl`s answer other arguments",
+                        base.name()
+                    ),
+                )
+                .with_note(format!(
+                    "an `impl {short} for {owner}` answering `{right}` answers this `{symbol}`"
+                )),
+            );
+        } else {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::NO_OPERATOR_IMPL,
+                    format!(
+                        "`{symbol}` asks `{short}` of a `{}`, and no `impl` answers it",
+                        base.name()
+                    ),
+                )
+                .with_note(format!(
+                    "`{symbol}` on a value of this type means `{short}.{method}`; \
+                     an `impl {short} for {owner}` answers it"
+                )),
+            );
+        }
+        Some(Ty::Opaque)
     }
 
     /// `&`, `|` and `^` join the bits of two whole numbers; `<<` and `>>` step
@@ -2125,6 +2284,10 @@ impl<'a> Checker<'a> {
                         let concrete = concrete.defaulted();
                         if concrete.is_numeric() {
                             concrete
+                        } else if let Some(out) =
+                            self.operator_answer("Neg", "neg", &concrete, None, "-", span)
+                        {
+                            out
                         } else {
                             self.error(
                                 code::TYPE_MISMATCH,
@@ -2145,6 +2308,10 @@ impl<'a> Checker<'a> {
                         let concrete = concrete.defaulted();
                         if concrete.is_integral() {
                             concrete
+                        } else if let Some(out) =
+                            self.operator_answer("Not", "not", &concrete, None, "~", span)
+                        {
+                            out
                         } else {
                             self.error(
                                 code::TYPE_MISMATCH,
@@ -3974,9 +4141,15 @@ impl<'a> Checker<'a> {
             self.home = entry.home.clone();
             let named = self.trait_written(&written.name);
             let owner = owner_named(&self.home, &block.type_name.name);
+            let args = block
+                .trait_args
+                .iter()
+                .map(|arg| self.resolve_type(arg))
+                .collect();
             self.impls.push(TraitImpl {
                 named,
                 owner,
+                args,
                 params: block
                     .type_params
                     .iter()
@@ -5009,6 +5182,48 @@ impl<'a> Checker<'a> {
         if matches!(target, Ty::Slice(_)) {
             return;
         }
+        let Some((named, method, _, _)) = Self::operator(match op {
+            AssignOp::Add => BinaryOp::Add,
+            AssignOp::Sub => BinaryOp::Sub,
+            AssignOp::Mul => BinaryOp::Mul,
+            AssignOp::Div => BinaryOp::Div,
+            AssignOp::Mod => BinaryOp::Mod,
+            AssignOp::BitOr => BinaryOp::BitOr,
+            AssignOp::BitAnd => BinaryOp::BitAnd,
+            AssignOp::BitXor => BinaryOp::BitXor,
+            AssignOp::Shl => BinaryOp::Shl,
+            AssignOp::Shr => BinaryOp::Shr,
+            AssignOp::Set => {
+                self.error(
+                    code::TYPE_MISMATCH,
+                    format!("`{}` needs a number", op.symbol()),
+                    span,
+                );
+                return;
+            }
+        }) else {
+            return;
+        };
+        if let Some(out) =
+            self.operator_answer(named, method, target, Some(target), op.symbol(), span)
+        {
+            if !out.same(target) {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::NO_OPERATOR_IMPL,
+                        format!(
+                            "`{}` moves the answer back into a `{}`, and this one gives back `{}`",
+                            op.symbol(),
+                            target.name(),
+                            out.name()
+                        ),
+                    )
+                    .with_note("a compound step is the plain one written out: the answer must fit the place"),
+                );
+            }
+            return;
+        }
         self.error(
             code::TYPE_MISMATCH,
             format!(
@@ -5234,6 +5449,20 @@ fn impl_key(ty: &Ty) -> Option<String> {
         Ty::FloatConst(_) => Some("f64".to_string()),
         Ty::Struct(name) | Ty::Instance { name, .. } | Ty::Enum { name, .. } => Some(name.clone()),
         _ => Some(ty.name()),
+    }
+}
+
+/// Does an operand on the right of an operator fit the argument an `impl`
+/// answers? Its own type does, and an untyped number pours into a numeric
+/// argument as it does everywhere else (D17).
+fn operand_fits(arg: &Ty, given: &Ty) -> bool {
+    if arg.same(given) {
+        return true;
+    }
+    match given {
+        Ty::FloatConst(_) => arg.is_float(),
+        Ty::IntConst(_) => arg.is_integral() || arg.is_float(),
+        _ => false,
     }
 }
 

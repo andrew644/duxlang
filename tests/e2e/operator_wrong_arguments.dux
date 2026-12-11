@@ -1,0 +1,19 @@
+//@expect-error E0401
+package main
+
+struct Amount {
+    cents: i64,
+}
+
+impl Add<i64, Amount> for Amount {
+    fn add(self, rhs: i64) -> Amount {
+        return Amount { cents: self.cents + rhs }
+    }
+}
+
+fn main() {
+    a := Amount { cents: 10 }
+    b := Amount { cents: 20 }
+    c := a + b
+    println($"{c.cents}")
+}

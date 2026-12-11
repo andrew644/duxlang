@@ -1,0 +1,13 @@
+//@expect-error E0401
+package main
+
+struct Point {
+    x: f32,
+    y: f32,
+}
+
+fn main() {
+    a := Point { x: 1.0, y: 2.0 }
+    n := -a
+    println($"{n.x}")
+}

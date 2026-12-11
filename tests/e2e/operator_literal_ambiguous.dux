@@ -1,0 +1,25 @@
+//@expect-error E0403
+package main
+
+struct Vec2 {
+    x: f32,
+    y: f32,
+}
+
+impl Mul<f32, Vec2> for Vec2 {
+    fn mul(self, k: f32) -> Vec2 {
+        return Vec2 { x: self.x * k, y: self.y * k }
+    }
+}
+
+impl Mul<i32, Vec2> for Vec2 {
+    fn mul(self, k: i32) -> Vec2 {
+        return Vec2 { x: self.x * k as f32, y: self.y * k as f32 }
+    }
+}
+
+fn main() {
+    a := Vec2 { x: 1.0, y: 2.0 }
+    t := a * 2
+    println($"{t.x}")
+}

@@ -4836,10 +4836,21 @@ impl Emitter {
             let Some(current) = self.load(ty, slot) else {
                 return;
             };
-            match self.binary_typed(module, op, current, stored, span) {
-                Some(value) => value,
-                None => return,
-            }
+            let combined = if !current.ty.is_numeric() || !stored.ty.is_numeric() {
+                match self.operator_dispatch(module, op, current, stored, span) {
+                    Some(value) => value,
+                    None => {
+                        self.unsupported(span, "this compound assignment");
+                        return;
+                    }
+                }
+            } else {
+                match self.binary_typed(module, op, current, stored, span) {
+                    Some(value) => value,
+                    None => return,
+                }
+            };
+            combined
         };
         match (ty.array_info(), final_value.core) {
             (Some(info), Core::Ptr(source)) => self.copy_array(slot, source, info),
@@ -8536,10 +8547,18 @@ impl Emitter {
             UnaryOp::BitNot => {
                 let value = self.expr(module, operand, expected)?;
                 if !value.ty.is_integral() || value.ty == DuxType::Bool {
+                    let found = value.ty.name();
+                    let broken = value.ty == DuxType::Error;
+                    if let Some(out) = self.unary_operator(module, "Not", "not", "~", value, span) {
+                        return Some(out);
+                    }
+                    if broken {
+                        return None;
+                    }
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
-                            format!("`~` needs a whole number, found `{}`", value.ty.name()),
+                            format!("`~` needs a whole number, found `{found}`"),
                         )
                         .with_span(span),
                     );
@@ -8588,10 +8607,18 @@ impl Emitter {
                         .ok()?;
                     Some(Typed::int(negated, value.ty))
                 } else {
+                    let found = value.ty.name();
+                    let broken = value.ty == DuxType::Error;
+                    if let Some(out) = self.unary_operator(module, "Neg", "neg", "-", value, span) {
+                        return Some(out);
+                    }
+                    if broken {
+                        return None;
+                    }
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
-                            format!("`-` needs a number, found `{}`", value.ty.name()),
+                            format!("`-` needs a number, found `{found}`"),
                         )
                         .with_span(span),
                     );
@@ -8799,10 +8826,219 @@ impl Emitter {
             } else {
                 right.ty
             };
+            if let Some(out) = self.operator_dispatch(module, op, left, right, span) {
+                return Some(out);
+            }
             self.unsupported(span, &format!("this operator on `{}` values", bad.name()));
             return None;
         }
         self.binary_typed(module, op, left, right, span)
+    }
+
+    /// The trait an operator reaches for a type of the program's own, its
+    /// method, whether the operands trade places, and whether the answer is
+    /// turned over — the checker's table, kept where the call is built.
+    fn operator_of(op: BinaryOp) -> Option<(&'static str, &'static str, bool, bool)> {
+        Some(match op {
+            BinaryOp::Add => ("Add", "add", false, false),
+            BinaryOp::Sub => ("Sub", "sub", false, false),
+            BinaryOp::Mul => ("Mul", "mul", false, false),
+            BinaryOp::Div => ("Div", "div", false, false),
+            BinaryOp::Mod => ("Rem", "rem", false, false),
+            BinaryOp::BitAnd => ("BitAnd", "bit_and", false, false),
+            BinaryOp::BitOr => ("BitOr", "bit_or", false, false),
+            BinaryOp::BitXor => ("BitXor", "bit_xor", false, false),
+            BinaryOp::Shl => ("Shl", "shl", false, false),
+            BinaryOp::Shr => ("Shr", "shr", false, false),
+            BinaryOp::Eq => ("Eq", "same", false, false),
+            BinaryOp::NotEq => ("Eq", "same", false, true),
+            BinaryOp::Lt => ("Ord", "less", false, false),
+            BinaryOp::Gt => ("Ord", "less", true, false),
+            BinaryOp::Le => ("Ord", "less", true, true),
+            BinaryOp::Ge => ("Ord", "less", false, true),
+            BinaryOp::And | BinaryOp::Or => return None,
+        })
+    }
+
+    /// The `impl` an operator means, as the call reads it: the method of the
+    /// trait named, kept under the arguments the `impl` gave it. The argument
+    /// on the right picks between several `impl`s of one trait; an untyped
+    /// number pours in, and the checker has already refused the call that
+    /// two of them could answer.
+    fn operator_unit(
+        &self,
+        owner: &str,
+        spelled: &str,
+        method: &str,
+        right: Option<DuxType>,
+    ) -> Option<String> {
+        let held = self
+            .brought_by
+            .get(&(owner.to_string(), method.to_string()))?;
+        let right = right.map(|ty| ty.name());
+        let mut poured = None;
+        for brought in held {
+            if !same_trait(brought, spelled) {
+                continue;
+            }
+            let Some(arguments) = trait_arguments_of(brought) else {
+                if right.is_none() || right.as_deref() == Some(owner) {
+                    return Some(format!("{brought}.{method}"));
+                }
+                continue;
+            };
+            let Some(first) = arguments.first() else {
+                continue;
+            };
+            if right.as_deref() == Some(first.as_str()) {
+                return Some(format!("{brought}.{method}"));
+            }
+            if poured.is_none()
+                && right
+                    .as_deref()
+                    .is_some_and(|name| numeric_names(name) == numeric_names(first))
+            {
+                poured = Some(format!("{brought}.{method}"));
+            }
+        }
+        poured
+    }
+
+    /// The call an operator means when the lattice does not answer: the
+    /// method of the trait, on an `impl` of the left type with the right
+    /// type's arguments. Only a record or a sum type asks; everything the
+    /// lattice answers — numbers, text, pointers — never comes here.
+    fn operator_dispatch(
+        &mut self,
+        module: &Module<'static>,
+        op: BinaryOp,
+        left: Typed,
+        right: Typed,
+        span: Span,
+    ) -> Option<Typed> {
+        let (spelled, method, swap, negate) = Self::operator_of(op)?;
+        let (base, other) = if swap { (right, left) } else { (left, right) };
+        if !matches!(base.ty, DuxType::Struct(_) | DuxType::Enum(_)) {
+            return None;
+        }
+        let owner = if let Some(record) = self.record_of(base.ty) {
+            record.name
+        } else if let Some(shape) = self.enum_of(base.ty) {
+            shape.name
+        } else {
+            return None;
+        };
+        let Some(unit) = self.operator_unit(owner, spelled, method, Some(other.ty)) else {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::NO_OPERATOR_IMPL,
+                    format!(
+                        "`{}` asks `{spelled}` of a `{}`, and no `impl` answers it",
+                        binary_symbol(op),
+                        base.ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        };
+        let mut typed =
+            self.call_trait_method(module, base, Some(other), &format!("{owner}.{unit}"), span)?;
+        if negate {
+            let flipped = self.builder.build_not(typed.int_value()?, "opnot").ok()?;
+            typed = Typed::int(flipped, DuxType::Bool);
+        }
+        Some(typed)
+    }
+
+    /// One argument and a receiver: the trait method an operator or a unary
+    /// operator runs, with the literal on the right poured into the `impl`'s
+    /// argument as the lattice pours it anywhere else.
+    fn call_trait_method(
+        &mut self,
+        module: &Module<'static>,
+        receiver: Typed,
+        argument: Option<Typed>,
+        unit: &str,
+        span: Span,
+    ) -> Option<Typed> {
+        let Some(function) = self.functions.get(unit).copied() else {
+            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            return None;
+        };
+        let Some(signature) = self.signatures.get(unit).cloned() else {
+            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            return None;
+        };
+        if signature.params.len() != argument.is_some() as usize {
+            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            return None;
+        }
+        let mut arguments = match receiver.basic() {
+            Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
+            None => {
+                self.unsupported(span, "passing this receiver");
+                return None;
+            }
+        };
+        if let Some(given) = argument {
+            let parameter = signature.params[0];
+            let given = if given.ty != parameter && given.ty.is_numeric() && parameter.is_numeric()
+            {
+                self.convert(given, parameter)?
+            } else {
+                self.coerce_implicit(module, given, parameter, span)?
+            };
+            match given.basic() {
+                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
+                None => {
+                    self.unsupported(span, "passing this value");
+                    return None;
+                }
+            }
+        }
+        if signature.hidden_context {
+            let context = self.context_value(span)?;
+            arguments.push(context.into());
+        }
+        self.invoke(function, arguments, signature.return_ty)
+    }
+
+    /// The method a unary operator reaches for a type of the program's own:
+    /// `-` asks `Neg`, `~` asks `Not`, and both answer in `Self`.
+    fn unary_operator(
+        &mut self,
+        module: &Module<'static>,
+        spelled: &'static str,
+        method: &'static str,
+        symbol: &str,
+        value: Typed,
+        span: Span,
+    ) -> Option<Typed> {
+        if !matches!(value.ty, DuxType::Struct(_) | DuxType::Enum(_)) {
+            return None;
+        }
+        let owner = if let Some(record) = self.record_of(value.ty) {
+            record.name
+        } else if let Some(shape) = self.enum_of(value.ty) {
+            shape.name
+        } else {
+            return None;
+        };
+        let Some(unit) = self.operator_unit(owner, spelled, method, None) else {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::NO_OPERATOR_IMPL,
+                    format!(
+                        "`{symbol}` asks `{spelled}` of a `{}`, and no `impl` answers it",
+                        value.ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        };
+        self.call_trait_method(module, value, None, &format!("{owner}.{unit}"), span)
     }
 
     /// The number an integer literal expression denotes: a literal, a
@@ -12925,6 +13161,55 @@ fn trait_name_of(named: &dux_ast::Ident, args: &[dux_ast::Type]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+/// The arguments a kept trait name carries: `Mul<f32, Vec3>` says `f32` and
+/// `Vec3`. A trait name without arguments says nothing.
+fn trait_arguments_of(named: &str) -> Option<Vec<String>> {
+    let arguments = named.split_once('<')?.1.split('>').next()?;
+    let parts: Vec<String> = arguments
+        .split(',')
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// The class a number's name says: numbers pour into numbers, and the
+/// checker has already said whether a call is ambiguous.
+fn numeric_names(name: &str) -> u8 {
+    match name {
+        "f32" | "f64" => 1,
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "int" | "rune"
+        | "isize" => 2,
+        _ => 0,
+    }
+}
+
+/// The operator as the program spelled it, for the message that says no
+/// `impl` answers it.
+fn binary_symbol(op: dux_ast::BinaryOp) -> &'static str {
+    use dux_ast::BinaryOp;
+    match op {
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Mod => "%",
+        BinaryOp::BitOr => "|",
+        BinaryOp::BitAnd => "&",
+        BinaryOp::BitXor => "^",
+        BinaryOp::Shl => "<<",
+        BinaryOp::Shr => ">>",
+        BinaryOp::Eq => "==",
+        BinaryOp::NotEq => "!=",
+        BinaryOp::Lt => "<",
+        BinaryOp::Gt => ">",
+        BinaryOp::Le => "<=",
+        BinaryOp::Ge => ">=",
+        BinaryOp::And => "&&",
+        BinaryOp::Or => "||",
+    }
 }
 
 fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String>) -> Decl {

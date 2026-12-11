@@ -39,6 +39,11 @@ pub mod code {
     pub const ORPHAN_IMPL: &str = "E0306";
     /// An `impl` says the wrong number of arguments to its trait.
     pub const TRAIT_ARGUMENTS: &str = "E0307";
+    /// An operator on a type that no `impl` of its trait answers.
+    pub const NO_OPERATOR_IMPL: &str = "E0401";
+    /// An untyped literal on the right of an overloaded operator fits more
+    /// than one `impl`, and nothing says which one the call means.
+    pub const AMBIGUOUS_OPERATOR: &str = "E0403";
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";
