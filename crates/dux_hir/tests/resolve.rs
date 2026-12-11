@@ -84,8 +84,29 @@ fn an_undeclared_name_is_e0110_and_every_use_is_reported() {
     assert_eq!(codes, vec!["E0110", "E0110"]);
     assert!(diagnostics
         .iter()
-        .all(|d| d.message.contains("`nope` is not declared")));
+        .all(|d| d.message.contains("cannot find `nope` in this scope")));
     assert!(diagnostics.iter().all(|d| d.span.is_some()));
+}
+
+#[test]
+fn a_misspelled_name_is_answered_with_the_name_it_reached_for() {
+    let diagnostics = diagnose(
+        "fn main() {
+    length := 1
+    println($\"{lenght}\")
+}
+",
+    );
+    let misspelling = diagnostics
+        .iter()
+        .find(|d| d.code == "E0110")
+        .expect("the misspelled name is reported");
+    assert_eq!(misspelling.message, "cannot find `lenght` in this scope");
+    assert_eq!(
+        misspelling.help.as_deref(),
+        Some("a name that looks like `lenght` is in scope: `length`"),
+        "{misspelling:?}"
+    );
 }
 
 #[test]

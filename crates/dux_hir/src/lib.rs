@@ -10,7 +10,7 @@
 //! diagnostic here, because `--emit=ast` and `check` run on the whole corpus.
 
 use dux_ast::{Block, Decl, Expr, FnDecl, ForKind, InterpolationPart, Program, Scoped, Stmt, Type};
-use dux_diag::{code, Diagnostic};
+use dux_diag::{code, similar_name, Diagnostic};
 use dux_source::Span;
 use std::collections::HashMap;
 
@@ -71,6 +71,12 @@ const PRIMITIVES: &[&str] = &[
 struct Resolver<'a> {
     program: &'a Program,
     top_level: HashMap<String, Item>,
+    /// Where each top-level name was first written, so a second definition can
+    /// be shown next to the one it steps on.
+    declared_at: HashMap<String, Span>,
+    /// The signature behind each callable name, so a call with the wrong
+    /// number of arguments can name the parameter it is missing.
+    signatures: HashMap<String, &'a FnDecl>,
     scopes: Vec<Vec<String>>,
     diagnostics: Vec<Diagnostic>,
     /// The module whose body is being read, written the way a use would write
@@ -84,6 +90,8 @@ impl<'a> Resolver<'a> {
         Resolver {
             program,
             top_level: HashMap::new(),
+            declared_at: HashMap::new(),
+            signatures: HashMap::new(),
             scopes: Vec::new(),
             diagnostics: Vec::new(),
             home: String::new(),
@@ -142,38 +150,55 @@ impl<'a> Resolver<'a> {
         }
         for import in &self.program.imports {
             if let Some(namespace) = import.path.rsplit('/').next() {
-                self.namespace(namespace);
+                self.namespace(namespace, import.span);
             }
         }
         for scoped in self.program.scoped() {
             let Scoped { home, decl } = &scoped;
             let named = |name: &str| format!("{home}{name}");
             match decl {
-                Decl::Fn(function) => self.declare(
-                    &named(&function.name.name),
-                    Item::Callable(Callable::Function {
-                        params: function.params.len(),
-                    }),
-                ),
+                Decl::Fn(function) => {
+                    self.signatures.insert(named(&function.name.name), function);
+                    self.declare(
+                        &named(&function.name.name),
+                        Item::Callable(Callable::Function {
+                            params: function.params.len(),
+                        }),
+                        function.name.span,
+                    )
+                }
                 Decl::Extern(block) => {
                     for function in &block.functions {
                         self.declare(
                             &named(&function.name.name),
                             Item::Callable(Callable::Opaque),
+                            function.name.span,
                         );
                     }
                 }
-                Decl::Struct(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
-                Decl::Enum(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
-                Decl::Trait(decl) => self.declare(&named(&decl.name.name), Item::Trait),
-                Decl::TypeAlias(decl) => self.declare(&named(&decl.name.name), Item::Namespace),
-                Decl::Module(decl) => self.namespace(&named(&decl.name.name)),
-                Decl::Const(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Callable(Callable::Opaque))
+                Decl::Struct(decl) => {
+                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
                 }
-                Decl::Global(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Callable(Callable::Opaque))
+                Decl::Enum(decl) => {
+                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
                 }
+                Decl::Trait(decl) => {
+                    self.declare(&named(&decl.name.name), Item::Trait, decl.name.span)
+                }
+                Decl::TypeAlias(decl) => {
+                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
+                }
+                Decl::Module(decl) => self.namespace(&named(&decl.name.name), decl.name.span),
+                Decl::Const(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Callable(Callable::Opaque),
+                    decl.name.span,
+                ),
+                Decl::Global(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Callable(Callable::Opaque),
+                    decl.name.span,
+                ),
                 Decl::Impl(_) | Decl::Error { .. } => {}
             }
         }
@@ -181,40 +206,63 @@ impl<'a> Resolver<'a> {
 
     /// A namespace is one thing however often it is named: the import that
     /// asked for it and the module that carries it are the same `mod`.
-    fn namespace(&mut self, name: &str) {
+    fn namespace(&mut self, name: &str, span: Span) {
         if matches!(self.top_level.get(name), Some(Item::Namespace)) {
             return;
         }
-        self.declare(name, Item::Namespace);
+        self.declare(name, Item::Namespace, span);
     }
 
-    fn declare(&mut self, name: &str, item: Item) {
+    fn declare(&mut self, name: &str, item: Item, span: Span) {
         if name == "_" {
             return;
         }
+        let written = name.rsplit('.').next().unwrap_or(name);
         if self.top_level.insert(name.to_string(), item).is_some()
             && !UNIVERSE.contains(&name)
             && !PRIMITIVES.contains(&name)
         {
-            self.diagnostics.push(Diagnostic::error(
+            let mut diagnostic = Diagnostic::error(
                 code::DUPLICATE_DEFINITION,
-                format!("`{name}` is defined more than once at the top level"),
-            ));
+                format!("the name `{written}` is defined more than once"),
+            )
+            .with_span(span)
+            .with_label(format!("`{written}` defined again here"));
+            if let Some(first) = self.declared_at.get(name) {
+                diagnostic =
+                    diagnostic.with_related(*first, format!("previous definition of `{written}` here"));
+            }
+            self.diagnostics.push(diagnostic);
         }
+        self.declared_at
+            .entry(name.to_string())
+            .or_insert(span);
     }
 
     fn check_main(&mut self) {
         let Some(main) = self.program.find_function("main") else {
             self.diagnostics.push(
-                Diagnostic::error(code::NO_MAIN, "no `fn main()` in this program")
-                    .with_note("the entry point is `fn main()` in the package named `main`"),
+                Diagnostic::error(
+                    code::NO_MAIN,
+                    "`main` not found in the package built as a program",
+                )
+                .with_note("the entry point is `fn main()`, in the file named on the command line")
+                .with_help("write `fn main() { .. }`"),
             );
             return;
         };
         if !main.params.is_empty() {
             self.diagnostics.push(
-                Diagnostic::error(code::BAD_MAIN_SIGNATURE, "`fn main()` takes no parameters")
-                    .with_span(main.name.span),
+                Diagnostic::error(
+                    code::BAD_MAIN_SIGNATURE,
+                    format!(
+                        "`fn main()` takes no parameters, but this one takes {}",
+                        main.params.len()
+                    ),
+                )
+                .with_span(main.name.span)
+                .with_label("`main` is called by the program start, which hands it nothing")
+                .with_help("remove the parameters, or read what the program was started with from the environment"),
             );
         }
         if let Some(return_ty) = &main.return_ty {
@@ -224,9 +272,14 @@ impl<'a> Resolver<'a> {
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::BAD_MAIN_SIGNATURE,
-                        "`fn main()` returns nothing or `i32`",
+                        format!(
+                            "`fn main()` returns nothing or `i32`, not `{}`",
+                            return_ty.spelled()
+                        ),
                     )
-                    .with_span(return_ty.span()),
+                    .with_span(return_ty.span())
+                    .with_label("an exit code is an `i32`")
+                    .with_help("write `-> i32`, or leave the return type off entirely"),
                 );
             }
         }
@@ -242,12 +295,24 @@ impl<'a> Resolver<'a> {
                 .iter()
                 .any(|earlier| earlier.name.name == parameter.name.name)
             {
+                let earlier = &function.params[..index]
+                    .iter()
+                    .find(|earlier| earlier.name.name == parameter.name.name)
+                    .expect("an earlier parameter carries this name");
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::DUPLICATE_DEFINITION,
-                        format!("parameter `{}` is declared twice", parameter.name.name),
+                        format!(
+                            "the parameter name `{}` is used more than once",
+                            parameter.name.name
+                        ),
                     )
-                    .with_span(parameter.name.span),
+                    .with_span(parameter.name.span)
+                    .with_label(format!("`{}` given a second time", parameter.name.name))
+                    .with_related(
+                        earlier.name.span,
+                        format!("previous use of `{}`", parameter.name.name),
+                    ),
                 );
             }
             self.bind(&parameter.name.name);
@@ -411,17 +476,12 @@ impl<'a> Resolver<'a> {
                 if let Callable::Function { params } = arity {
                     if params != args.len() && !args.iter().any(|a| matches!(a, Expr::Error { .. }))
                     {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                code::WRONG_ARITY,
-                                format!(
-                                    "`{}` expects {params} argument(s), the call supplies {}",
-                                    callee_name(callee.as_ref()),
-                                    args.len()
-                                ),
-                            )
-                            .with_span(expr.span()),
-                        );
+                        self.diagnostics.push(self.arity_mismatch(
+                            callee_name(callee.as_ref()),
+                            params,
+                            args,
+                            expr.span(),
+                        ));
                     }
                 }
             }
@@ -518,13 +578,105 @@ impl<'a> Resolver<'a> {
         if name == "_" || self.find(name).is_some() {
             return;
         }
-        self.diagnostics.push(
-            Diagnostic::error(
-                code::UNDECLARED,
-                format!("`{name}` is not declared in this scope"),
-            )
-            .with_span(span),
+        let mut diagnostic = Diagnostic::error(
+            code::UNDECLARED,
+            format!("cannot find `{name}` in this scope"),
+        )
+        .with_span(span)
+        .with_label("not found in this scope");
+        if let Some(meant) = similar_name(name, self.reachable_names()) {
+            diagnostic = diagnostic.with_help(format!(
+                "a name that looks like `{name}` is in scope: `{meant}`"
+            ));
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Every name the program could have meant here: what is bound around the
+    /// use, and everything the program declares.
+    fn reachable_names(&self) -> impl Iterator<Item = &str> {
+        let bound = self.scopes.iter().flatten().map(String::as_str);
+        let declared = self
+            .top_level
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !name.contains('.') && !name.contains('/'));
+        bound.chain(declared)
+    }
+
+    /// The signature a call reached, under the same name lookup the call used.
+    fn signature(&self, name: &str) -> Option<&'a FnDecl> {
+        for scope in self.scopes.iter().rev() {
+            if scope.iter().any(|bound| bound == name) {
+                return None;
+            }
+        }
+        let home = format!("{}{name}", self.home);
+        self.signatures
+            .get(if self.home.is_empty() { name } else { &home })
+            .or_else(|| self.signatures.get(name))
+            .copied()
+    }
+
+    /// A call that gives too many or too few arguments says which argument the
+    /// call site gets wrong, and names the parameter it stands or falls for.
+    fn arity_mismatch(
+        &self,
+        written: String,
+        params: usize,
+        args: &[Expr],
+        span: Span,
+    ) -> Diagnostic {
+        let given = args.len();
+        let said = format!(
+            "{given} argument{} {} supplied",
+            if given == 1 { "" } else { "s" },
+            if given == 1 { "was" } else { "were" }
         );
+        let mut diagnostic = Diagnostic::error(
+            code::WRONG_ARITY,
+            format!("`{written}` takes {params} argument(s), but {said}"),
+        )
+        .with_span(span);
+        let signature = self.signature(&written);
+        if given < params {
+            let asked: Vec<String> = signature
+                .map(|function| {
+                    function.params[given..]
+                        .iter()
+                        .map(|parameter| format!("{}: {}", parameter.name.name, parameter.ty.spelled()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let label = match (asked.first(), asked.len()) {
+                (Some(one), 1) => format!("argument #{} of type {} is missing", given + 1, one),
+                (Some(_), count) => format!("{count} arguments are missing"),
+                (None, count) => format!("{count} argument(s) are missing"),
+            };
+            diagnostic = diagnostic.with_label(label);
+            if !asked.is_empty() {
+                let word = if asked.len() == 1 { "argument" } else { "arguments" };
+                diagnostic = diagnostic.with_help(format!(
+                    "provide the {word} `{}`",
+                    asked.join("`, `")
+                ));
+            }
+        } else {
+            diagnostic = diagnostic
+                .with_span(args[params].span())
+                .with_label(format!("unexpected argument #{}", params + 1))
+                .with_help(format!(
+                    "`{written}` takes only {} argument(s); leave the rest out",
+                    params
+                ));
+        }
+        if let Some(function) = signature {
+            diagnostic = diagnostic.with_related(
+                function.name.span,
+                format!("`{written}` is defined here"),
+            );
+        }
+        diagnostic
     }
 
     fn find(&self, name: &str) -> Option<Item> {

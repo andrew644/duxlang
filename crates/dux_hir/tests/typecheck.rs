@@ -837,7 +837,9 @@ fn main() {{
         vec!["E0110"]
     );
     assert!(
-        found[0].message.contains("`Vec3` has no method `nope`"),
+        found[0]
+            .message
+            .contains("no method `nope` found for `Vec3`"),
         "{:?}",
         found[0]
     );
@@ -866,7 +868,9 @@ fn main() {
         "a call no `impl` declares is named, not answered with a hole"
     );
     assert!(
-        found[0].message.contains("`Option` has no method `nope`"),
+        found[0]
+            .message
+            .contains("no method `nope` found for `Option`"),
         "{:?}",
         found[0]
     );

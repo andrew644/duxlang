@@ -18,7 +18,7 @@ use dux_ast::{
 
 /// A variant's payload once an instantiation has filled it in.
 use dux_diag::code;
-use dux_diag::Diagnostic;
+use dux_diag::{similar_name, Diagnostic};
 use dux_source::Span;
 
 /// The C integer types, distinct from Dux's own (D18): `c_long` is not `i64`
@@ -502,12 +502,10 @@ impl Coverage {
                 span,
                 Diagnostic::error(
                     code::NON_EXHAUSTIVE,
-                    format!(
-                        "a `match` on a `{}` needs an arm for every value",
-                        subject.name()
-                    ),
+                    format!("non-exhaustive patterns: no arm of this `match` reaches a `{}`", subject.name()),
                 )
-                .with_note("add a `_ =>` arm for whatever the others leave"),
+                .with_label("no pattern covers a value here")
+                .with_help("add an arm that reaches everything the others leave: `_ => todo!()`"),
             );
             return;
         }
@@ -516,18 +514,29 @@ impl Coverage {
             .map(|variant| format!("`{variant}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let (word, verb) = if missing.len() == 1 {
-            ("variant", "is")
-        } else {
-            ("variants", "are")
-        };
+        let verb = if missing.len() == 1 { "is" } else { "are" };
         checker.report(
             span,
             Diagnostic::error(
                 code::NON_EXHAUSTIVE,
-                format!("`match` is not exhaustive: {word} {which} {verb} not handled"),
+                format!("non-exhaustive patterns: {which} {verb} not covered"),
             )
-            .with_note("handle what is left, or add a `_ =>` arm"),
+            .with_label(format!(
+                "pattern {} not covered",
+                missing
+                    .iter()
+                    .map(|variant| format!("`{variant}`"))
+                    .collect::<Vec<_>>()
+                    .join("`, `")
+            ))
+            .with_help(format!(
+                "ensure every value is handled: add {}",
+                missing
+                    .iter()
+                    .map(|variant| format!("`{variant} => todo!()`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            )),
         );
     }
 
@@ -1637,7 +1646,8 @@ impl<'a> Checker<'a> {
             Diagnostic::error(
                 code::TYPE_MISMATCH,
                 format!("expected `{}`, found `{}`", expected.name(), from.name()),
-            ),
+            )
+            .with_label(format!("expected `{}`", expected.name())),
         );
     }
 
@@ -1778,7 +1788,9 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::NOT_BOOLEAN,
                     format!("{context}: this results in nothing"),
-                ),
+                )
+                .with_label("expected `bool`, found `()`")
+                .with_help("a condition answers `true` or `false`; write the test that was meant"),
             );
             return;
         }
@@ -1787,9 +1799,15 @@ impl<'a> Checker<'a> {
             span,
             Diagnostic::error(
                 code::NOT_BOOLEAN,
-                format!("a condition must be a `bool`, found `{}`", ty.name()),
+                format!("expected `bool`, found `{}`", ty.name()),
             )
-            .with_note(context.to_string()),
+            .with_label("this is a condition, so it must answer `true` or `false`")
+            .with_note(context)
+            .with_help(if ty.is_integral() {
+                "compare it against what you mean: `value != 0` is a `bool`"
+            } else {
+                "write the test that decides the branch"
+            }),
         );
     }
 
@@ -1972,6 +1990,7 @@ impl<'a> Checker<'a> {
         }
         let owner = impl_key(base)?;
         let short = spelled;
+        let words = operator_words(symbol, &base.name(), other.map(Ty::name));
         let mut answered: Vec<(String, Ty)> = Vec::new();
         let mut candidates = 0;
         for imp in self.impls.iter() {
@@ -2013,47 +2032,42 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::AMBIGUOUS_OPERATOR,
                         format!(
-                            "`{symbol}` on a `{}` has more than one answer here: {options}",
+                            "this `{symbol}` on `{}` could mean {options}",
                             base.name()
                         ),
                     )
-                    .with_note(format!(
-                        "an untyped literal is not enough to say which `impl {short} for {owner}` is meant; write the argument's type out"
-                    )),
+                    .with_label("more than one `impl` answers for these types")
+                    .with_note(
+                        "an untyped literal is not enough to say which `impl` is meant",
+                    )
+                    .with_help("write the argument's type, or cast the literal to the type you mean"),
                 );
                 return Some(Ty::Opaque);
             }
         }
         let short = named.rsplit('.').next().unwrap_or(short);
         if candidates > 0 {
-            let right = other.map(Ty::name).unwrap_or_else(|| "nothing".to_string());
+            let right = other
+                .map(Ty::name)
+                .unwrap_or_else(|| "nothing".to_string());
             self.report(
                 span,
-                Diagnostic::error(
-                    code::NO_OPERATOR_IMPL,
-                    format!(
-                        "`{symbol}` asks `{short}` of a `{}` with `{right}` on the right, and its `impl`s answer other arguments",
-                        base.name()
-                    ),
-                )
-                .with_note(format!(
-                    "an `impl {short} for {owner}` answering `{right}` answers this `{symbol}`"
-                )),
+                Diagnostic::error(code::NO_OPERATOR_IMPL, words)
+                    .with_label(format!("`{short}` answers other arguments for `{owner}`"))
+                    .with_note(format!(
+                        "an `impl {short} for {owner}` answering `{right}` answers this `{symbol}`"
+                    )),
             );
         } else {
             self.report(
                 span,
-                Diagnostic::error(
-                    code::NO_OPERATOR_IMPL,
-                    format!(
-                        "`{symbol}` asks `{short}` of a `{}`, and no `impl` answers it",
-                        base.name()
-                    ),
-                )
-                .with_note(format!(
-                    "`{symbol}` on a value of this type means `{short}.{method}`; \
-                     an `impl {short} for {owner}` answers it"
-                )),
+                Diagnostic::error(code::NO_OPERATOR_IMPL, words)
+                    .with_note(format!(
+                        "an implementation of `{short}` might be missing for `{owner}`"
+                    ))
+                    .with_help(format!(
+                        "write `impl {short} for {owner}`, answering `{method}`"
+                    )),
             );
         }
         Some(Ty::Opaque)
@@ -2458,22 +2472,27 @@ impl<'a> Checker<'a> {
             return Ty::Opaque;
         };
         let Some((_, payload)) = shape.variant(variant).map(|(i, p)| (i, p.clone())) else {
-            self.report(
-                span,
-                Diagnostic::error(
-                    code::UNDECLARED,
-                    format!("`{owner}` has no variant `{variant}`"),
-                )
-                .with_note(format!(
+            let names: Vec<&str> = shape.variants.iter().map(|(name, _)| name.as_str()).collect();
+            let mut diagnostic = Diagnostic::error(
+                code::UNDECLARED,
+                format!("no variant `{variant}` found for `{owner}`"),
+            )
+            .with_label("not a variant of this enum");
+            if let Some(meant) = similar_name(variant, names.iter().copied()) {
+                diagnostic = diagnostic.with_help(format!(
+                    "a variant of `{owner}` that looks like `{variant}`: `{owner}::{meant}`"
+                ));
+            } else {
+                diagnostic = diagnostic.with_note(format!(
                     "the variants of `{owner}` are {}",
-                    shape
-                        .variants
+                    names
                         .iter()
-                        .map(|(name, _)| format!("{owner}::{name}"))
+                        .map(|name| format!("{owner}::{name}"))
                         .collect::<Vec<_>>()
                         .join(", ")
-                )),
-            );
+                ));
+            }
+            self.report(span, diagnostic);
             for argument in args {
                 let _ = self.infer(argument);
             }
@@ -2486,10 +2505,18 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::WRONG_ARITY,
                     format!(
-                        "`{owner}::{variant}` takes {written} payload(s), the call gives {}",
-                        args.len()
+                        "`{owner}::{variant}` takes {written} payload(s), but {} argument{} {} supplied",
+                        args.len(),
+                        if args.len() == 1 { "" } else { "s" },
+                        if args.len() == 1 { "was" } else { "were" }
                     ),
-                ),
+                )
+                .with_help(match (written, args.len()) {
+                    (0, _) => format!("`{owner}::{variant}` carries nothing: write it on its own"),
+                    (1, 0) => format!("give it the one payload it asks for"),
+                    (1, _) => format!("leave all but one payload out"),
+                    _ => format!("give it exactly {written} payload(s)"),
+                }),
             );
             for argument in args {
                 let _ = self.infer(argument);
@@ -2822,8 +2849,7 @@ impl<'a> Checker<'a> {
                         *span,
                     );
                     false
-                }
-                None => {
+                }                None => {
                     self.define(&name.name, subject.clone(), false);
                     true
                 }
@@ -3012,22 +3038,27 @@ impl<'a> Checker<'a> {
             return None;
         };
         let Some(payload) = shape.variant(variant).map(|(_, payload)| payload.clone()) else {
-            self.report(
-                span,
-                Diagnostic::error(
-                    code::UNDECLARED,
-                    format!("`{owner}` has no variant `{variant}`"),
-                )
-                .with_note(format!(
+            let names: Vec<&str> = shape.variants.iter().map(|(name, _)| name.as_str()).collect();
+            let mut diagnostic = Diagnostic::error(
+                code::UNDECLARED,
+                format!("no variant `{variant}` found for `{owner}`"),
+            )
+            .with_label("not a variant of this enum");
+            if let Some(meant) = similar_name(variant, names.iter().copied()) {
+                diagnostic = diagnostic.with_help(format!(
+                    "a variant of `{owner}` that looks like `{variant}`: `{owner}::{meant}`"
+                ));
+            } else {
+                diagnostic = diagnostic.with_note(format!(
                     "the variants of `{owner}` are {}",
-                    shape
-                        .variants
+                    names
                         .iter()
-                        .map(|(name, _)| format!("{owner}::{name}"))
+                        .map(|name| format!("{owner}::{name}"))
                         .collect::<Vec<_>>()
                         .join(", ")
-                )),
-            );
+                ));
+            }
+            self.report(span, diagnostic);
             return None;
         };
         if !matches!(subject, Ty::Opaque) {
@@ -3470,31 +3501,59 @@ impl<'a> Checker<'a> {
     }
 
     fn missing_field(&mut self, owner: &str, field: &str, span: Span) {
-        let mut known: Vec<&str> = self
-            .structs
-            .get(owner)
-            .map(|fields| fields.iter().map(|(known, _)| known.as_str()).collect())
-            .unwrap_or_else(|| {
-                self.generic_structs
-                    .get(owner)
-                    .map(|record| {
-                        record
-                            .fields
-                            .iter()
-                            .map(|(known, _)| known.as_str())
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            });
+        let mut known: Vec<&str> = match self.structs.get(owner) {
+            Some(fields) => fields.iter().map(|(known, _)| known.as_str()).collect(),
+            None => self
+                .generic_structs
+                .get(owner)
+                .map(|record| record.fields.iter().map(|(known, _)| known.as_str()).collect())
+                .unwrap_or_default(),
+        };
         known.sort_unstable();
-        self.report(
-            span,
-            Diagnostic::error(
-                code::TYPE_MISMATCH,
-                format!("`{owner}` has no field `{field}`"),
-            )
-            .with_note(format!("the fields of `{owner}` are {}", known.join(", "))),
-        );
+        let mut diagnostic = Diagnostic::error(
+            code::TYPE_MISMATCH,
+            format!("`{owner}` has no field `{field}`"),
+        )
+        .with_label("unknown field");
+        if let Some(meant) = similar_name(field, known.iter().copied()) {
+            diagnostic = diagnostic.with_help(format!(
+                "`{owner}` has a field that looks like `{field}`: `{meant}`"
+            ));
+        } else if !known.is_empty() {
+            diagnostic =
+                diagnostic.with_note(format!("the fields of `{owner}` are {}", known.join(", ")));
+        }
+        self.report(span, diagnostic);
+    }
+
+    /// A method call that reached a type with no such method. The names the
+    /// type does answer are close enough to show, because a misspelling is
+    /// what this usually is.
+    fn missing_method(&mut self, owner: &str, method: &str) -> Diagnostic {
+        let mut known: Vec<&str> = self
+            .methods
+            .keys()
+            .chain(self.generic_methods.keys())
+            .filter(|(held, _)| held == owner)
+            .map(|(_, held)| held.as_str())
+            .collect();
+        known.sort_unstable();
+        known.dedup();
+        let mut diagnostic = Diagnostic::error(
+            code::UNDECLARED,
+            format!("no method `{method}` found for `{owner}`"),
+        )
+        .with_label("this type has no method of that name");
+        if let Some(meant) = similar_name(method, known.iter().copied()) {
+            diagnostic = diagnostic.with_help(format!(
+                "`{owner}` has a method that looks like `{method}`: `{meant}`"
+            ));
+        } else {
+            diagnostic = diagnostic.with_note(format!(
+                "methods are declared in an `impl {owner}` block, or in a trait that `impl {owner}` answers"
+            ));
+        }
+        diagnostic
     }
 
     /// `new(T)` and `make(T, n)` name a type, not a value: the first argument
@@ -3840,17 +3899,8 @@ impl<'a> Checker<'a> {
                 for argument in args {
                     let _ = self.infer(argument);
                 }
-                self.report(
-                    name.span,
-                    Diagnostic::error(
-                        code::UNDECLARED,
-                        format!("`{owner}` has no method `{}`", name.name),
-                    )
-                    .with_note(format!(
-                        "methods are declared in an `impl {owner}` block, or in a trait that \
-                         `impl {owner}` answers"
-                    )),
-                );
+                let missing = self.missing_method(owner, &name.name);
+                self.report(name.span, missing);
                 return Ty::Opaque;
             }
             if let Some(owner) = base.record_owner() {
@@ -3864,21 +3914,35 @@ impl<'a> Checker<'a> {
                     .cloned()
                 {
                     if signature.check_arguments && signature.params.len() != args.len() {
-                        self.report(
-                            name.span,
-                            Diagnostic::error(
-                                code::WRONG_ARITY,
-                                format!(
-                                    "`{owner}.{}` takes {} arguments, given {}",
-                                    name.name,
-                                    signature.params.len(),
-                                    args.len()
-                                ),
-                            )
-                            .with_note(
-                                "a method's receiver is written before the dot, not inside it",
-                            ),
-                        );
+                    let mut arity = Diagnostic::error(
+                        code::WRONG_ARITY,
+                        format!(
+                            "`{owner}.{}` takes {} arguments, but {} {} supplied",
+                            name.name,
+                            signature.params.len(),
+                            args.len(),
+                            if args.len() == 1 {
+                                "argument was"
+                            } else {
+                                "arguments were"
+                            }
+                        ),
+                    )
+                    .with_label("a method's receiver is written before the dot, not inside it");
+                    if args.len() > signature.params.len() {
+                        arity = arity.with_help(format!(
+                            "leave the extra argument(s) out: `{}` takes {}",
+                            name.name,
+                            signature.params.len()
+                        ));
+                    } else {
+                        arity = arity.with_help(format!(
+                            "give `{}` the {} argument(s) it takes",
+                            name.name,
+                            signature.params.len()
+                        ));
+                    }
+                    self.report(name.span, arity);
                         for argument in args {
                             let _ = self.infer(argument);
                         }
@@ -3899,17 +3963,8 @@ impl<'a> Checker<'a> {
                 if let Some(outcome) = self.reached(&base, &name.name, args, name.span) {
                     return outcome;
                 }
-                self.report(
-                    name.span,
-                    Diagnostic::error(
-                        code::UNDECLARED,
-                        format!("`{owner}` has no method `{}`", name.name),
-                    )
-                    .with_note(format!(
-                        "methods are declared in an `impl {owner}` block, or in a trait that \
-                         `impl {owner}` answers"
-                    )),
-                );
+                let missing = self.missing_method(owner, &name.name);
+                self.report(name.span, missing);
                 return Ty::Opaque;
             }
             // A primitive is a type an `impl` may extend like any other:
@@ -4352,14 +4407,16 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::MISSING_TRAIT_METHOD,
                     format!(
-                        "`{}` does not answer `{}.{}`",
+                        "`{}` does not answer what `{}.{}` asks",
                         written.name.name, asked.named, asked.decl.name.name
                     ),
                 )
+                .with_label("this `impl` answers the method differently than the trait wrote it")
                 .with_note(format!(
                     "`{}.{}` asks for what its parameters were written to hold",
                     asked.named, asked.decl.name.name
-                )),
+                ))
+                .with_help("make the parameters and the return type say what the trait says"),
             );
         }
     }
@@ -4429,10 +4486,11 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::AMBIGUOUS_TRAIT_METHOD,
-                    format!("`{qualifier}.{method}` is not for any one type"),
+                    format!("`{qualifier}.{method}` needs the type it is called on"),
                 )
-                .with_note(format!(
-                    "a trait says what many types can do; write `Type.{method}(..)` to say which"
+                .with_label("a trait says what many types can do")
+                .with_help(format!(
+                    "write `Type.{method}(..)`, or call it through a value: `value.{method}()`"
                 )),
             );
             return Some(Ty::Opaque);
@@ -4463,11 +4521,11 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::AMBIGUOUS_TRAIT_METHOD,
                     format!(
-                        "`{qualifier}.{method}` reaches {} `impl`s of `{named}` for {}",
-                        matched.len(),
+                        "there is more than one `impl {named}` for {}",
                         stood.name()
                     ),
                 )
+                .with_label("the call cannot say which `impl` it means")
                 .with_note(
                     "two `impl`s answer one trait for one type through different arguments; \
                      the call cannot say which one it means",
@@ -4479,11 +4537,15 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::NO_TRAIT_IMPL,
-                    format!("no `impl {named} for {}`", stood.name()),
+                    format!("the trait bound `{}: {named}` is not satisfied", stood.name()),
                 )
+                .with_label("unsatisfied trait bound")
                 .with_note(format!(
-                    "`{qualifier}.{method}` is asked of a value of this type, and no `impl` \
-                     brings the trait to it"
+                    "`{qualifier}.{method}` is asked of a value of this type"
+                ))
+                .with_help(format!(
+                    "the trait `{named}` is not implemented for `{}`",
+                    stood.name()
                 )),
             );
             return Some(Ty::Opaque);
@@ -4500,7 +4562,7 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::MISSING_TRAIT_METHOD,
                     format!(
-                        "`impl {named} for {}` leaves `{method}` unwritten",
+                        "not all trait items implemented: `{method}` is missing from `impl {named} for {}`",
                         stood.name()
                     ),
                 )
@@ -4536,11 +4598,12 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::AMBIGUOUS_TRAIT_METHOD,
                         format!(
-                            "`{name}` is brought to `{}` by {} `impl`s of `{first}`",
-                            base.name(),
-                            reached.len()
+                            "`{name}` answers to {} `impl`s of `{first}` for {}",
+                            reached.len(),
+                            base.name()
                         ),
                     )
+                    .with_label("the call cannot say which `impl` it means")
                     .with_note(
                         "one type may answer one trait through several arguments; \
                          a dot-call cannot say which one it means",
@@ -4556,9 +4619,13 @@ impl<'a> Checker<'a> {
                     span,
                     Diagnostic::error(
                         code::AMBIGUOUS_TRAIT_METHOD,
-                        format!("`{name}` is brought to `{}` by {named}", base.name()),
+                        format!(
+                            "`{name}` is brought to `{}` by more than one trait: {named}",
+                            base.name()
+                        ),
                     )
-                    .with_note(format!(
+                    .with_label("the call cannot say which trait it means")
+                    .with_help(format!(
                         "spell the call out: `Trait.{name}({})` says which one is meant",
                         base.name()
                     )),
@@ -4595,11 +4662,11 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::NOT_A_TRAIT_METHOD,
-                    format!("`{}` has no method `{name}`", stood.name()),
+                    format!("no method `{name}` found for `{}`", stood.name()),
                 )
-                .with_note(format!(
-                    "a bounded parameter has the methods its bounds name; name `{name}` in a \
-                     trait, and put that trait on `{}`",
+                .with_label("a bounded parameter has only the methods its bounds name")
+                .with_help(format!(
+                    "name `{name}` in a trait, and put that trait on `{}`",
                     stood.name()
                 )),
             );
@@ -4615,10 +4682,11 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::AMBIGUOUS_TRAIT_METHOD,
-                    format!("`{name}` is named by {named}"),
+                    format!("`{name}` is named by more than one bound: {named}"),
                 )
-                .with_note(format!(
-                    "which trait is meant is not said; write `Trait::{name}({})` to say it",
+                .with_label("the call cannot say which bound it means")
+                .with_help(format!(
+                    "write `Trait::{name}({})` to say which trait is meant",
                     stood.name()
                 )),
             );
@@ -4739,16 +4807,27 @@ impl<'a> Checker<'a> {
         }
         if let Ty::Param { bounds, .. } = given {
             if !bounds.iter().any(|bound| same_name(bound, named)) {
+                let carried = bounds
+                    .iter()
+                    .map(|bound| format!("`{bound}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 self.report(
                     span,
                     Diagnostic::error(
                         code::BOUND_NOT_SATISFIED,
-                        format!("`{}` does not stand behind `{named}`", given.name()),
+                        format!("the trait bound `{}: {named}` is not satisfied", given.name()),
                     )
-                    .with_note(format!(
-                        "`{param}` was written to require `{named}`; `{}` does not carry that \
-                         bound",
-                        given.name()
+                    .with_label("unsatisfied trait bound")
+                    .with_note(format!("`{param}` was written to require `{named}`"))
+                    .with_help(format!(
+                        "`{}` carries {}",
+                        given.name(),
+                        if carried.is_empty() {
+                            "no bounds at all"
+                        } else {
+                            &carried
+                        },
                     )),
                 );
             }
@@ -4761,11 +4840,13 @@ impl<'a> Checker<'a> {
             span,
             Diagnostic::error(
                 code::NO_TRAIT_IMPL,
-                format!("no `impl {named} for {}`", given.name()),
+                format!("the trait bound `{}: {named}` is not satisfied", given.name()),
             )
-            .with_note(format!(
-                "`{param}` was written to require `{named}`, and this is the type the call gives \
-                 it"
+            .with_label("unsatisfied trait bound")
+            .with_note(format!("`{param}` was written to require `{named}`"))
+            .with_help(format!(
+                "the trait `{named}` is not implemented for `{}`",
+                given.name()
             )),
         );
     }
@@ -5563,6 +5644,30 @@ fn place_root(expr: &Expr) -> Option<String> {
 
 fn symbol(op: BinaryOp) -> &'static str {
     op.symbol()
+}
+
+/// What an operator does, said the way a person would say it: `cannot subtract
+/// `Time` from `Time`` rather than a wall of trait names. The trait still gets
+/// its say, in the note that follows.
+fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
+    let said = match right.as_deref() {
+        Some(right) => match symbol {
+            "+" => format!("cannot add `{right}` to `{left}`"),
+            "-" => format!("cannot subtract `{right}` from `{left}`"),
+            "*" => format!("cannot multiply `{left}` by `{right}`"),
+            "/" => format!("cannot divide `{left}` by `{right}`"),
+            "%" => format!("cannot take the remainder of `{left}` by `{right}`"),
+            "<" | "<=" | ">" | ">=" => format!("cannot compare `{left}` with `{right}`"),
+            "==" | "!=" => format!("cannot say whether `{left}` equals `{right}`"),
+            "&" => format!("cannot join the bits of `{left}` and `{right}`"),
+            "|" => format!("cannot join the bits of `{left}` and `{right}`"),
+            "^" => format!("cannot join the bits of `{left}` and `{right}`"),
+            "<<" | ">>" => format!("cannot step `{left}` by `{right}` with `{symbol}`"),
+            _ => format!("there is no `{symbol}` between `{left}` and `{right}`"),
+        },
+        None => format!("there is no `{symbol}` on `{left}` values"),
+    };
+    said
 }
 
 /// Check one program whose names have already resolved. Silence is the

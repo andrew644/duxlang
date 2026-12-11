@@ -75,6 +75,9 @@ pub struct Diagnostic {
     pub note: Option<String>,
     /// What the programmer should do next.
     pub help: Option<String>,
+    /// Another place the message points at: where a name was first declared,
+    /// where a bound was written, what a call reached.
+    pub related: Vec<(Span, String)>,
 }
 
 impl Diagnostic {
@@ -87,6 +90,7 @@ impl Diagnostic {
             label: None,
             note: None,
             help: None,
+            related: Vec::new(),
         }
     }
 
@@ -99,6 +103,7 @@ impl Diagnostic {
             label: None,
             note: None,
             help: None,
+            related: Vec::new(),
         }
     }
 
@@ -121,6 +126,43 @@ impl Diagnostic {
         self.help = Some(help.into());
         self
     }
+
+    pub fn with_related(mut self, span: Span, message: impl Into<String>) -> Self {
+        self.related.push((span, message.into()));
+        self
+    }
+}
+
+/// One line of source, with carets under the span and what the span was found
+/// to be written beside them. Every snippet of one diagnostic shares a gutter
+/// width, so the bars line up down the page.
+fn snippet(sources: &SourceMap, span: Span, label: &str, gutter: usize) -> String {
+    let text = sources.line_at(span.file, span.start);
+    let (line, col) = sources.line_col(span.file, span.start);
+    let blank = " ".repeat(gutter + 1);
+    let caret_start = col.saturating_sub(1);
+    let room = text.chars().count();
+    // A span that runs past the line is drawn to the end of the line and says
+    // so, rather than raining carets over the next one.
+    let caret_len = (span.len.max(1) as usize)
+        .max(1)
+        .min(room.saturating_sub(caret_start).max(1));
+    let clipped = caret_start + caret_len >= room && span.len as usize > caret_len;
+    let mut out = format!("\n{blank} |\n{line:>gutter$} | {text}\n{blank} | ");
+    for _ in 0..caret_start {
+        out.push(' ');
+    }
+    for _ in 0..caret_len {
+        out.push('^');
+    }
+    if clipped {
+        out.push_str(" ...");
+    }
+    if !label.is_empty() {
+        out.push(' ');
+        out.push_str(label);
+    }
+    out
 }
 
 pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
@@ -145,48 +187,39 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
         ),
     };
 
+    let gutter = std::iter::once(diagnostic.span)
+        .flatten()
+        .chain(diagnostic.related.iter().map(|(span, _)| *span))
+        .map(|span| sources.line_col(span.file, span.start).0)
+        .fold(1usize, |wide, line| {
+            wide.max(line.to_string().len())
+        });
+
     if let Some(span) = diagnostic.span {
-        let text = sources.line_at(span.file, span.start);
-        let (line, col) = sources.line_col(span.file, span.start);
-        let gutter = line.to_string();
-        let blank = " ".repeat(gutter.len());
-        let caret_start = col.saturating_sub(1);
-        let width = text.chars().count();
-        // A span that runs past the line is drawn to the end of the line and
-        // says so, rather than raining carets over the next one.
-        let caret_len = (span.len.max(1) as usize)
-            .max(1)
-            .min(width.saturating_sub(caret_start).max(1));
-        let clipped = caret_start + caret_len >= width && span.len as usize > caret_len;
-        out.push_str("\n  |\n ");
-        out.push_str(&gutter);
-        out.push_str(" | ");
-        out.push_str(text);
-        out.push_str("\n  ");
-        out.push_str(&blank);
-        out.push_str(" | ");
-        for _ in 0..caret_start {
-            out.push(' ');
-        }
-        for _ in 0..caret_len {
-            out.push('^');
-        }
-        if clipped {
-            out.push_str(" ...");
-        }
-        if let Some(label) = &diagnostic.label {
-            out.push(' ');
-            out.push_str(label);
-        }
+        out.push_str(&snippet(
+            sources,
+            span,
+            diagnostic.label.as_deref().unwrap_or(""),
+            gutter,
+        ));
     }
 
+    for (span, message) in &diagnostic.related {
+        let (line, col) = sources.line_col(span.file, span.start);
+        out.push_str(&format!(
+            "\n{}--> {}:{line}:{col}",
+            " ".repeat(gutter),
+            sources.name_of(span.file)
+        ));
+        out.push_str(&snippet(sources, *span, message, gutter));
+    }
+
+    let blank = " ".repeat(gutter + 1);
     if let Some(note) = &diagnostic.note {
-        out.push_str("\n  = note: ");
-        out.push_str(note);
+        out.push_str(&format!("\n{blank}= note: {note}"));
     }
     if let Some(help) = &diagnostic.help {
-        out.push_str("\n  = help: ");
-        out.push_str(help);
+        out.push_str(&format!("\n{blank}= help: {help}"));
     }
 
     out
@@ -194,7 +227,10 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
 
 /// The candidate that a misspelling of `written` most likely meant, the way a
 /// compiler names the one it thinks the programmer reached for.
-pub fn similar_name<'a>(written: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+pub fn similar_name<'a>(
+    written: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
     let budget = written.chars().count().max(3) / 3;
     let mut best: Option<(usize, &'a str)> = None;
     for candidate in candidates {
@@ -299,6 +335,22 @@ mod tests {
         assert_eq!(
             rendered,
             "error[E0100]: no main function\n  = note: expected `fn main()`\n  = help: write `fn main() {}` in the package `main`"
+        );
+    }
+
+    #[test]
+    fn a_second_span_is_shown_where_it_lives() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux", "fn f() {}\n\nfn f() {}");
+        let diagnostic = Diagnostic::error("E0111", "the name `f` is defined more than once")
+            .with_span(Span::new(file, 10, 7))
+            .with_label("`f` defined again here")
+            .with_related(Span::new(file, 0, 7), "previous definition of `f` here");
+        let rendered = render(&sources, &diagnostic);
+        assert!(rendered.contains("--> app.dux:1:1"), "{rendered}");
+        assert!(
+            rendered.contains("previous definition of `f` here"),
+            "{rendered}"
         );
     }
 

@@ -140,8 +140,16 @@ fn main() {
     assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
     let message = &found[0].message;
     assert!(
-        message.contains("not exhaustive") && message.contains("`Shape::Rect`"),
+        message.contains("non-exhaustive patterns") && message.contains("`Shape::Rect`"),
         "{message}"
+    );
+    assert!(
+        found[0]
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("`Shape::Rect => todo!()`")),
+        "the help says which arm to write: {:?}",
+        found[0]
     );
     let at = found[0].span.expect("the fault carries a span").start as usize;
     assert_eq!(
@@ -150,7 +158,7 @@ fn main() {
         "the `match` is where the fault lies"
     );
     assert!(
-        found[0].note.is_some(),
+        found[0].help.is_some(),
         "the fault should say what to write instead"
     );
 }

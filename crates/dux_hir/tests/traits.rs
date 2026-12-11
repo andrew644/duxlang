@@ -62,7 +62,7 @@ fn an_impl_missing_a_required_method_is_refused() {
     let found = diagnose(&source);
     assert!(
         found.iter().any(|d| d.code == "E0301"
-            && d.message.contains("missing the method `show`")
+            && d.message.contains("`show` is missing from `impl Show for Point`")
             && d.message.contains("impl Show for Point")),
         "{found:?}"
     );
@@ -132,7 +132,7 @@ fn a_bound_naming_no_trait_is_refused() {
     assert!(
         found
             .iter()
-            .any(|d| d.code == "E0110" && d.message == "`Shown` is not a trait"),
+            .any(|d| d.code == "E0110" && d.message == "cannot find trait `Shown` in this scope"),
         "{found:?}"
     );
 }
@@ -144,7 +144,7 @@ fn an_impl_of_no_trait_any_is_refused() {
     assert!(
         found
             .iter()
-            .any(|d| d.code == "E0110" && d.message == "`Shown` is not a trait"),
+            .any(|d| d.code == "E0110" && d.message == "cannot find trait `Shown` in this scope"),
         "{found:?}"
     );
 }

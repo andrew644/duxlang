@@ -8,7 +8,7 @@
 //! unanswered are nobody's until every module is on the table.
 
 use dux_ast::{Decl, FnDecl, ImplDecl, Program, Type, TypeParam};
-use dux_diag::{code, Diagnostic};
+use dux_diag::{code, similar_name, Diagnostic};
 use dux_source::Span;
 use std::collections::HashMap;
 
@@ -108,9 +108,11 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                     diagnostics.push(
                         Diagnostic::error(
                             code::DUPLICATE_DEFINITION,
-                            format!("`{named}` is defined more than once at the top level"),
+                            format!("the name `{}` is defined more than once", definition.name.name),
                         )
-                        .with_span(definition.name.span),
+                        .with_span(definition.name.span)
+                        .with_label(format!("`{}` defined again here", definition.name.name))
+                        .with_note("a trait is declared once for the whole program"),
                     );
                     continue;
                 }
@@ -120,9 +122,10 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                         diagnostics.push(
                             Diagnostic::error(
                                 code::DUPLICATE_DEFINITION,
-                                format!("`{named}` names `{again}` twice"),
+                                format!("the method `{again}` is named twice by `{named}`"),
                             )
-                            .with_note("a trait says each method once")
+                            .with_label("named again here")
+                            .with_help("a trait says each method once")
                             .with_span(method.name.span),
                         );
                         continue;
@@ -216,9 +219,10 @@ fn bounds_reach_traits(
         diagnostics.push(
             Diagnostic::error(
                 code::UNDECLARED,
-                format!("`{}` is not a trait", bound.name),
+                format!("cannot find trait `{}` in this scope", bound.name),
             )
-            .with_note(format!(
+            .with_label("not found in this scope")
+            .with_help(format!(
                 "a bound names a trait: declare `trait {} {{ }}`, or name one the program already has",
                 bound.name
             ))
@@ -242,9 +246,10 @@ fn impl_block(
         diagnostics.push(
             Diagnostic::error(
                 code::UNDECLARED,
-                format!("`{}` is not a trait", trait_name.name),
+                format!("cannot find trait `{}` in this scope", trait_name.name),
             )
-            .with_note(format!(
+            .with_label("not found in this scope")
+            .with_help(format!(
                 "an `impl` implements a trait: declare `trait {} {{ }}` first",
                 trait_name.name
             ))
@@ -323,18 +328,19 @@ fn impl_block(
     match pairs.entry((named.clone(), shape, arguments)) {
         std::collections::hash_map::Entry::Occupied(first) => {
             let at = *first.get();
-            diagnostics.push(
-                Diagnostic::error(
-                    code::DUPLICATE_TRAIT_IMPL,
-                    format!(
-                        "`impl {written} for {}` is written twice",
-                        block.type_name.name
-                    ),
-                )
-                .with_note("one `impl` of a trait for a type: the program picks one implementation")
-                .with_span(block.span),
-            );
-            let _ = at;
+            let mut diagnostic = Diagnostic::error(
+                code::DUPLICATE_TRAIT_IMPL,
+                format!(
+                    "`impl {written} for {}` is written twice",
+                    block.type_name.name
+                ),
+            )
+            .with_label("this `impl` was already written")
+            .with_help("one `impl` of a trait for a type: the program picks one implementation");
+            if at != block.span {
+                diagnostic = diagnostic.with_related(at, "previous `impl` here");
+            }
+            diagnostics.push(diagnostic);
             return;
         }
         std::collections::hash_map::Entry::Vacant(slot) => {
@@ -375,19 +381,30 @@ fn impl_block(
                         block.type_name.name, method.name.name
                     ),
                 )
+                .with_label("written again here")
+                .with_help("one method of a trait answers for the whole `impl`")
                 .with_span(method.name.span),
             );
         }
         match definition.method(&method.name.name) {
             None => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        code::NOT_A_TRAIT_METHOD,
-                        format!("`{}` is not a method of `{named}`", method.name.name),
-                    )
-                    .with_note(methods_of(&definition.methods))
-                    .with_span(method.name.span),
-                );
+                let mut diagnostic = Diagnostic::error(
+                    code::NOT_A_TRAIT_METHOD,
+                    format!("`{}` is not a method of `{named}`", method.name.name),
+                )
+                .with_label("the trait does not ask for this");
+                if let Some(meant) = similar_name(
+                    &method.name.name,
+                    definition.methods.iter().map(|(name, _)| name.as_str()),
+                ) {
+                    diagnostic = diagnostic.with_help(format!(
+                        "`{named}` has a method that looks like `{}`: `{meant}`",
+                        method.name.name
+                    ));
+                } else {
+                    diagnostic = diagnostic.with_note(methods_of(&definition.methods));
+                }
+                diagnostics.push(diagnostic.with_span(method.name.span));
                 continue;
             }
             Some(_) => {
@@ -401,13 +418,12 @@ fn impl_block(
                 Diagnostic::error(
                     code::MISSING_TRAIT_METHOD,
                     format!(
-                        "`impl {named} for {}` is missing the method `{required}` the trait asks for",
+                        "not all trait items implemented: `{required}` is missing from `impl {named} for {}`",
                         block.type_name.name
                     ),
                 )
-                .with_note(format!(
-                    "`{named}` answers nothing for `{required}`: write `fn {required}` in the impl"
-                ))
+                .with_label(format!("missing `{required}` in this `impl`"))
+                .with_help(format!("write `fn {required}` in the `impl`"))
                 .with_span(block.span),
             );
         }
@@ -455,6 +471,7 @@ fn agrees_with_the_trait(
                     method.name.name, block.type_name.name
                 ),
             )
+            .with_label("the `impl` must answer the trait exactly as it was written")
             .with_note(format!(
                 "`{named}` says what `{}` means for every type that stands behind it",
                 method.name.name

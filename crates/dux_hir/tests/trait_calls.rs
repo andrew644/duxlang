@@ -103,13 +103,13 @@ fn main() {{
     assert_eq!(found, ["E0305"], "{found:?}");
     let report = diagnose(&source).remove(0);
     assert!(
-        report.message.contains("`T` has no method `greater`"),
+        report.message.contains("no method `greater` found for `T`"),
         "{}",
         report.message
     );
     assert!(
-        report.note.unwrap().contains("put that trait on `T`"),
-        "the note says how to fix it"
+        report.help.unwrap().contains("put that trait on `T`"),
+        "the help says how to fix it"
     );
 }
 
@@ -162,7 +162,9 @@ fn main() {{
     let found = codes(&source);
     assert_eq!(found, ["E0300"], "{found:?}");
     assert!(
-        reports[0].message.contains("no `impl Ord for Pair`"),
+        reports[0]
+            .message
+            .contains("the trait bound `Pair: Ord` is not satisfied"),
         "{}",
         reports[0].message
     );
@@ -310,7 +312,9 @@ fn main() {
     let reports = diagnose(source);
     assert_eq!(codes(source), ["E0300"], "{reports:?}");
     assert!(
-        reports[0].message.contains("no `impl Show for Point`"),
+        reports[0]
+            .message
+            .contains("the trait bound `Point: Show` is not satisfied"),
         "{}",
         reports[0].message
     );
@@ -342,7 +346,7 @@ fn main() {
     assert!(
         reports
             .iter()
-            .any(|d| d.message.contains("`tell` does not answer `Show.tell`")),
+            .any(|d| d.message.contains("`tell` does not answer what `Show.tell` asks")),
         "{:?}",
         reports.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
@@ -503,7 +507,9 @@ fn main() {
     let reports = diagnose(source);
     assert_eq!(codes(source), ["E0300"], "{reports:?}");
     assert!(
-        reports[0].message.contains("no `impl Ord for Loose`"),
+        reports[0]
+            .message
+            .contains("the trait bound `Loose: Ord` is not satisfied"),
         "{}",
         reports[0].message
     );
