@@ -3,7 +3,7 @@ use dux_ast::{
     Pattern, Program, Stmt, Type,
 };
 use dux_codegen::{CompiledModule, OptLevel, Options};
-use dux_diag::{code, render, Diagnostic, Severity};
+use dux_diag::{code, render, similar_name, Diagnostic, Severity};
 use dux_parser::parse;
 pub mod manifest;
 
@@ -88,14 +88,51 @@ pub fn report(sources: &SourceMap, diagnostics: &[Diagnostic], stderr: &mut impl
 }
 
 pub fn analyze(path: &std::path::Path) -> Result<Analyzed, Failure> {
-    let path = &entry_file(path);
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        Failure::bare(vec![Diagnostic::error(
+    let entry = entry_file(path);
+    let text = std::fs::read_to_string(&entry)
+        .map_err(|error| Failure::bare(vec![cannot_read(path, &entry, error)]))?;
+    analyze_text(&entry, text)
+}
+
+/// A file the command named is not there. The directory it was looked for in
+/// is worth showing, because a program is usually one rename away.
+fn cannot_read(named: &Path, entry: &Path, error: std::io::Error) -> Diagnostic {
+    let mut diagnostic = if named.is_dir() {
+        Diagnostic::error(
             code::SOURCE_IO,
-            format!("cannot read {}: {e}", path.display()),
-        )])
-    })?;
-    analyze_text(path, text)
+            format!("`{}` holds no `main.dux` to build", named.display()),
+        )
+    } else {
+        Diagnostic::error(
+            code::SOURCE_IO,
+            format!("cannot read {}: {error}", entry.display()),
+        )
+    };
+    let dir = entry
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut beside: Vec<String> = std::fs::read_dir(dir)
+        .map(|reading| {
+            reading
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".dux"))
+                .collect()
+        })
+        .unwrap_or_default();
+    beside.sort();
+    if named.is_dir() {
+        diagnostic = diagnostic.with_help("name the file to build, or write `main.dux` there");
+    } else if let Some(name) = entry.file_name().and_then(|name| name.to_str()) {
+        if let Some(meant) = similar_name(name, beside.iter().map(String::as_str)) {
+            diagnostic = diagnostic.with_help(format!("`{meant}` is written where it looked"));
+        }
+    }
+    if !beside.is_empty() && beside.len() <= 8 {
+        diagnostic = diagnostic.with_note(format!("the directory holds {}", beside.join(", ")));
+    }
+    diagnostic
 }
 
 /// Analyze a program whose entry text is already in hand — the editor's
@@ -273,10 +310,7 @@ fn quiet_the_shadowed_prelude(diagnostics: &mut Vec<Diagnostic>, prelude: FileId
 /// shown with it.
 fn written_in(diagnostic: &Diagnostic, file: FileId) -> bool {
     diagnostic.span.is_some_and(|span| span.file == file)
-        || diagnostic
-            .related
-            .iter()
-            .any(|(span, _)| span.file == file)
+        || diagnostic.related.iter().any(|(span, _)| span.file == file)
 }
 
 /// Where `import "a/b"` looks on disk: every directory above the file that was
