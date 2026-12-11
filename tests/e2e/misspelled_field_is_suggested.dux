@@ -1,0 +1,13 @@
+//@expect-error E0201
+//@stderr `Vec3` has a field that looks like `z`: `x`
+package main
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+}
+
+fn main() {
+    v := Vec3 { x: 1.0, y: 2.0 }
+    println($"{v.z}")
+}

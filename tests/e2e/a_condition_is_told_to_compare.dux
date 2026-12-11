@@ -1,0 +1,10 @@
+//@expect-error E0202
+//@stderr compare it against what you mean: `value != 0` is a `bool`
+package main
+
+fn main() {
+    count := 1
+    if count {
+        println("positive")
+    }
+}

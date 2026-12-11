@@ -1,0 +1,18 @@
+//@expect-error E0110
+//@stderr `Vec3` has a method that looks like `lenght`: `length`
+package main
+
+struct Vec3 {
+    x: f32,
+}
+
+impl Vec3 {
+    fn length(self) -> f32 {
+        return self.x
+    }
+}
+
+fn main() {
+    v := Vec3 { x: 1.0 }
+    println($"{v.lenght()}")
+}

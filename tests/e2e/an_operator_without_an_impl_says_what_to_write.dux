@@ -1,0 +1,14 @@
+//@expect-error E0401
+//@stderr write `impl Sub for Time`, answering `sub`
+package main
+
+struct Time {
+    secs: i32,
+}
+
+fn main() {
+    a := Time { secs: 1 }
+    b := Time { secs: 2 }
+    c := a - b
+    println($"{c.secs}")
+}

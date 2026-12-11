@@ -1,0 +1,26 @@
+//@expect-error E0300
+//@stderr the trait `Name` is not implemented for `Cat`
+package main
+
+trait Name {
+    fn name(self) -> string
+}
+
+struct Dog {}
+
+impl Name for Dog {
+    fn name(self) -> string {
+        return "dog"
+    }
+}
+
+fn shout<T: Name>(v: T) -> string {
+    return v.name()
+}
+
+struct Cat {}
+
+fn main() {
+    c := Cat {}
+    println($"{shout(c)}")
+}

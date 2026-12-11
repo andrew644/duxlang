@@ -1,0 +1,11 @@
+//@expect-error E0112
+//@stderr provide the argument `b: i32`
+package main
+
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+fn main() {
+    println($"{add(1)}")
+}

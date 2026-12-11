@@ -1,0 +1,8 @@
+//@expect-error E0005
+//@stderr the block starts here
+package main
+
+fn main() {
+    if true {
+        println("hi")
+}

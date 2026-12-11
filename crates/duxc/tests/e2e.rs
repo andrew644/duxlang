@@ -229,6 +229,14 @@ fn evaluate(spec: &Spec) -> Result<(), String> {
                     spec.name, run.stderr
                 ));
             }
+            if let Some(needle) = &spec.expected_stderr {
+                if !run.stderr.contains(needle) {
+                    return Err(format!(
+                        "{}: stderr does not contain {needle:?}, got:\n{}",
+                        spec.name, run.stderr
+                    ));
+                }
+            }
             Ok(())
         }
         None => {

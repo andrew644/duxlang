@@ -1,0 +1,9 @@
+//@expect-error E0110
+//@stderr a name that looks like `lenght` is in scope: `length`
+package main
+
+fn main() {
+    length := 2
+    twice := lenght * 2
+    println($"{twice}")
+}

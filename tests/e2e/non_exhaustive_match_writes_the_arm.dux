@@ -1,0 +1,13 @@
+//@expect-error E0133
+//@stderr ensure every value is handled: add `Option::None => todo!()`
+package main
+
+fn depth(o: Option<i32>) -> i32 {
+    return match o {
+        Some(x) => x,
+    }
+}
+
+fn main() {
+    println($"{depth(None)}")
+}

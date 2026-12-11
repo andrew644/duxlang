@@ -1,0 +1,11 @@
+//@expect-error E0110
+//@stderr `f` is a function: write `f()` to call it
+package main
+
+fn f() -> i32 {
+    return 1
+}
+
+fn main() {
+    println($"{f}")
+}

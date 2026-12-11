@@ -1,0 +1,8 @@
+//@expect-error E0110
+//@stderr cannot find `nope` in this scope
+package main
+
+fn main() {
+    total := nope + 1
+    println($"{total}")
+}
