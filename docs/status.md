@@ -181,13 +181,18 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   `dux.max.f64` — and not at all for a generic no call asked for. A parameter
   the call cannot say is said at the call, since nothing vaguer can be
   emitted in its place.
-- **A method's own parameters are not there yet.** `impl Pair<A, B> { … }` and
-  `impl Option<T> { … }` parse — a sum type is a type an `impl` extends too,
-  and the predeclared enums are ordinary enums, so their methods are ordinary
-  code — and each receiver that calls for a method gets that method emitted in
-  its own types (`dux.Cell.i32.shown`, `dux.Option.string.shown`). A method
-  written over parameters of its own, beyond the `impl`'s, reports E0007, and
-  so does `impl<T> Option<T>`, which states the parameters twice.
+- **A method says its own parameters, and the call answers them.**
+  `impl Pair<A, B> { … }` and `impl Option<T> { … }` parse — a sum type is a
+  type an `impl` extends too, and the predeclared enums are ordinary enums, so
+  their methods are ordinary code — and each receiver that calls for a method
+  gets that method emitted in its own types (`dux.Cell.i32.shown`,
+  `dux.Option.string.shown`). A method may also say parameters of its own,
+  beyond the `impl`'s: the receiver answers the `impl`'s and the arguments
+  answer the method's — `Pair<i32, string>.beside.f64` is one function and
+  `Tally.named<i32>` is another (`method_type_parameters.dux` and the generics
+  example pin both). A parameter no argument can speak for is refused at the
+  call. `impl<T> Option<T>` remains refused — it states the parameters twice,
+  and Dux says them once, in the name of the type.
 - **Ranges are loop-only.** `0..3` exists as a `for .. in` iterable, not as a
   value.
 - **An interpolated hole holds no quotes.** `{f("x")}` does not lex; `{x}` and

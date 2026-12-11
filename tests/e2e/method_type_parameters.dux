@@ -1,0 +1,52 @@
+package main
+
+// A method may say parameters of its own, beyond whatever its `impl` says.
+// A generic `fn` is code, not a function, until a call says its arguments;
+// a method that says parameters of its own waits for the same answer, and
+// the call's arguments give it — one instantiation per distinct list, the
+// receiver's types and the method's types each spelled where they belong.
+
+struct Box<T> {
+    value: T,
+}
+
+impl Box<T> {
+    fn held(self) -> T {
+        return self.value
+    }
+
+    fn beside<U>(self, other: U) -> U {
+        return other
+    }
+
+    fn pair<A, B>(self, a: A, b: B) {
+        println($"{} {} {}", self.value, a, b)
+    }
+}
+
+struct Tally {
+    n: i32,
+}
+
+impl Tally {
+    fn echoed<T>(self, other: T) -> T {
+        return other
+    }
+
+    fn named<E>(note: E) -> i32 {
+        println($"named {}", note)
+        return 1
+    }
+}
+
+fn main() {
+    b: Box<i32> = Box<i32> { value: 7 }
+    println($"{} {}", b.held(), b.beside("second"))
+    b.pair(4.5, "three")
+    b2: Box<string> = Box<string> { value: "text" }
+    println($"{} {}", b2.held(), b2.beside(1))
+    t := Tally { n: 2 }
+    println($"{} {}", t.n, t.echoed(3.25))
+    println($"{}", Tally.named("written on the type"))
+    println($"{}", t.named(9))
+}

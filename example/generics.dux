@@ -20,6 +20,15 @@ enum Either<L, R> {
     Right(R),
 }
 
+impl Pair<A, B> {
+    // A method may say parameters of its own beyond the `impl`'s. The
+    // receiver answers `A` and `B`; the arguments answer `T`, one
+    // instantiation per list a call says.
+    fn beside<T>(self, other: T) -> T {
+        return other
+    }
+}
+
 // `const` parameters are compile-time values, which is how a generic gets to
 // name an array size. There is no comptime interpreter beyond this.
 fn zeros<const N: usize>() -> [f32; N] {
@@ -42,7 +51,7 @@ fn main() {
     p := Pair<i32, string> { first: 1, second: "one" }
     e: Either<string, i32> = Either::Right(42)
     grid := zeros<4>()                        // [f32; 4], N is a const parameter
-    println($"pair={p.first} {p.second} grid0={grid[0]}")
+    println($"pair={p.first} {p.second} grid0={grid[0]} p3={p.beside(3)}")
 
     match e {
         Either::Left(s)  => println($"left {s}"),

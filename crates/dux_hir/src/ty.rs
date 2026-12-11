@@ -697,6 +697,9 @@ struct GenericRecord {
 #[derive(Clone)]
 struct GenericMethod {
     params: Vec<String>,
+    /// The method's own parameters, which the call must answer even once the
+    /// `impl` has answered all of its own.
+    method_params: Vec<String>,
     /// What each parameter must stand behind, by the name it is known by.
     bounds: Vec<(String, Vec<String>)>,
     /// How the receiver was written, when there was one.
@@ -4033,6 +4036,15 @@ impl<'a> Checker<'a> {
                         || self.generic_structs.contains_key(&owner);
                     if known {
                         let key = (owner.clone(), name.name.clone());
+                        if let Some(generic) = self.generic_methods.get(&key).cloned() {
+                            let stood = if generic.params.is_empty() {
+                                Ty::Struct(owner.clone())
+                            } else {
+                                Ty::Opaque
+                            };
+                            return self
+                                .generic_method(&stood, &key, &generic, args, span);
+                        }
                         if let Some(signature) = self.methods.get(&key).cloned() {
                             return self.call_signature(&signature, args, span);
                         }
@@ -4216,13 +4228,68 @@ impl<'a> Checker<'a> {
             .zip(given)
             .map(|(param, given)| (param.clone(), given.clone()))
             .collect();
+        // A method that says parameters of its own asks the call's arguments
+        // to answer them, the way a generic `fn` does.
+        if !generic.method_params.is_empty() {
+            let mut answered_by = Vec::new();
+            for (param, argument) in generic.declared.iter().zip(args) {
+                let seen = self.infer(argument);
+                self.fill(
+                    &generic.method_params,
+                    &param.ty,
+                    &seen,
+                    &mut answered_by,
+                );
+            }
+            let missing: Vec<String> = generic
+                .method_params
+                .iter()
+                .filter(|name| {
+                    !answered_by.iter().any(|(known, _)| known == *name)
+                })
+                .cloned()
+                .collect();
+            if !missing.is_empty() {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "this call cannot say what {} stands for",
+                            missing
+                                .iter()
+                                .map(|name| format!("`{name}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    )
+                    .with_note("write an argument the method can read the parameter from"),
+                );
+            }
+            self.instantiation.extend(answered_by);
+        }
         let answered = self.bounds_answered(&generic.bounds, span);
-        let arguments = given
-            .iter()
-            .map(|ty| ty.name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let asked = format!("{}<{arguments}>.{}", key.0, key.1);
+        // The instantiation spelled out: the receiver's types with the type's
+        // name and the method's own types with the method's, which is how the
+        // function the call asks for is named.
+        let mut asked = key.0.clone();
+        if !generic.params.is_empty() {
+            let said = self.instantiation[..generic.params.len()]
+                .iter()
+                .map(|(_, ty)| ty.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            asked = format!("{asked}<{said}>");
+        }
+        asked = format!("{asked}.{}", key.1);
+        if !generic.method_params.is_empty() {
+            let said = self.instantiation[generic.params.len()..]
+                .iter()
+                .map(|(_, ty)| ty.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            asked = format!("{asked}<{said}>");
+        }
         let mut params = Vec::new();
         for param in &generic.declared {
             params.push(self.resolve_type(&param.ty));
@@ -5151,6 +5218,21 @@ impl<'a> Checker<'a> {
             }
         };
         for method in &block.methods {
+            // A method's own parameters stand in the body just as the `impl`'s
+            // do: symbolic, bounded, and answered again at every call.
+            if !method.type_params.is_empty() {
+                let base = self.instantiation.clone();
+                for param in &method.type_params {
+                    if param.is_const {
+                        continue;
+                    }
+                    self.instantiation
+                        .push((param.name.name.clone(), self.parameter(param)));
+                }
+                self.function(method, Some(&owner), &receiver);
+                self.instantiation = base;
+                continue;
+            }
             self.function(method, Some(&owner), &receiver);
         }
         self.instantiation = saved;
@@ -5706,7 +5788,10 @@ impl<'a> Checker<'a> {
                     } else {
                         None
                     };
-                    if !block.type_params.is_empty() {
+                    if !block.type_params.is_empty() || !method.type_params.is_empty() {
+                        let mut written_params: Vec<dux_ast::TypeParam> =
+                            block.type_params.clone();
+                        written_params.extend(method.type_params.iter().cloned());
                         self.generic_methods.insert(
                             (owner.clone(), method.name.name.clone()),
                             GenericMethod {
@@ -5715,7 +5800,13 @@ impl<'a> Checker<'a> {
                                     .iter()
                                     .map(|param| param.name.name.clone())
                                     .collect(),
-                                bounds: self.stand_behind(&block.type_params),
+                                method_params: method
+                                    .type_params
+                                    .iter()
+                                    .filter(|param| !param.is_const)
+                                    .map(|param| param.name.name.clone())
+                                    .collect(),
+                                bounds: self.stand_behind(&written_params),
                                 receiver,
                                 declared: written,
                                 result: method.return_ty.clone(),

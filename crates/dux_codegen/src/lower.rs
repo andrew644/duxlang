@@ -1225,16 +1225,15 @@ impl Emitter {
         }
         for decl in &program.decls {
             if let Decl::Impl(block) = decl {
-                if block.type_params.is_empty() {
-                    continue;
+                if !block.type_params.is_empty() {
+                    let params = block
+                        .type_params
+                        .iter()
+                        .map(|param| param.name.name.clone())
+                        .collect();
+                    self.impl_params
+                        .insert(block.type_name.name.clone(), params);
                 }
-                let params = block
-                    .type_params
-                    .iter()
-                    .map(|param| param.name.name.clone())
-                    .collect();
-                self.impl_params
-                    .insert(block.type_name.name.clone(), params);
                 // The methods an `impl` of a trait brings answer to the type
                 // and the trait together; only an `impl` the type owns names a
                 // method by the method alone.
@@ -1243,6 +1242,12 @@ impl Emitter {
                     None => String::new(),
                 };
                 for method in &block.methods {
+                    // A method is code, not a function, when either side says
+                    // parameters: the `impl` its receiver must answer, the
+                    // method its arguments must.
+                    if block.type_params.is_empty() && method.type_params.is_empty() {
+                        continue;
+                    }
                     self.generic_methods.insert(
                         format!("{}.{through}{}", block.type_name.name, method.name.name,),
                         Box::leak(Box::new(method.clone())),
@@ -3255,11 +3260,13 @@ impl Emitter {
         param: &dux_ast::Param,
         first: bool,
     ) -> Option<DuxType> {
-        if first {
+        if first && param.name.name == "self" {
             if let Some(receiver) = unit.receiver {
                 // A method of a generic `impl` reads its receiver as whatever
                 // stood there and said the types: `self` with no type written
-                // is that, and a `self: *T` borrows it.
+                // is that, and a `self: *T` borrows it. A parameter that is
+                // not named `self` is never the receiver, whatever the
+                // instantiation carries beside it.
                 return Some(match &param.ty {
                     Type::Pointer { .. } => self.pointer_to(receiver),
                     _ => receiver,
@@ -9999,16 +10006,28 @@ impl Emitter {
                     let spelled = if self.functions.contains_key(&named)
                         || self.generic_fns.contains_key(&named)
                     {
-                        Some(named)
+                        Some(named.clone())
                     } else if self.functions.contains_key(&at_home)
                         || self.generic_fns.contains_key(&at_home)
                     {
-                        Some(at_home)
+                        Some(at_home.clone())
                     } else {
                         None
                     };
                     if let Some(named) = spelled {
                         return self.call_named(module, &named, args, callee, span, expected);
+                    }
+                    // `Cell.picked(4.5)`: the type's own method says para-
+                    // meters of its own, and the call answers them. No
+                    // receiver walks off the dot.
+                    if self.generic_methods.contains_key(&named) {
+                        return self
+                            .static_generic_method(module, place, &[], &name.name, args, span);
+                    }
+                    if self.generic_methods.contains_key(&at_home) {
+                        let owner = format!("{}{place}", self.home);
+                        return self
+                            .static_generic_method(module, &owner, &[], &name.name, args, span);
                     }
                 }
                 // `mem.Arena.new(4096)`: a module, a type it holds, and a
@@ -10027,6 +10046,24 @@ impl Emitter {
                             qualified
                         } else if self.functions.contains_key(&plain) {
                             plain
+                        } else if self.generic_methods.contains_key(&qualified) {
+                            return self.static_generic_method(
+                                module,
+                                &format!("{place}.{}", type_name.name),
+                                &[],
+                                &name.name,
+                                args,
+                                span,
+                            );
+                        } else if self.generic_methods.contains_key(&plain) {
+                            return self.static_generic_method(
+                                module,
+                                &type_name.name,
+                                &[],
+                                &name.name,
+                                args,
+                                span,
+                            );
                         } else {
                             return self.call_method(module, base, name, args, span, None);
                         };
@@ -10517,6 +10554,25 @@ impl Emitter {
             None => name.name.clone(),
         };
         let key = format!("{}.{}", owner.name, method);
+        // A method that says parameters of its own asks the call's arguments
+        // to answer them before it can become a function at all.
+        if self
+            .generic_methods
+            .get(&key)
+            .is_some_and(|decl| !decl.type_params.is_empty())
+        {
+            return self.generic_method_on_receiver(
+                module,
+                &owner,
+                base_ty,
+                base_at,
+                &key,
+                &method,
+                name,
+                args,
+                span,
+            );
+        }
         // A method of a generic `impl` is code that means something once a
         // receiver says what its parameters are. The call has that, so this is
         // where the method becomes a function.
@@ -10559,8 +10615,6 @@ impl Emitter {
         let params = signature.params.clone();
         let return_ty = signature.return_ty;
         let hidden_context = signature.hidden_context;
-        let want = signature.receiver.unwrap_or(owner.as_ty);
-        let receiver = self.receiver(module, base_ty, base_at, want, name, base.span())?;
         if args.len() != params.len() {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -10577,12 +10631,21 @@ impl Emitter {
             );
             return None;
         }
-        let mut arguments = match receiver.basic() {
-            Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
-            None => {
-                self.unsupported(base.span(), "passing this receiver");
-                return None;
+        // A method written without `self` takes no receiver: what stands
+        // before the dot says only which type's method this is.
+        let mut arguments = match signature.receiver {
+            Some(want) => {
+                let receiver =
+                    self.receiver(module, base_ty, base_at, want, name, base.span())?;
+                match receiver.basic() {
+                    Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
+                    None => {
+                        self.unsupported(base.span(), "passing this receiver");
+                        return None;
+                    }
+                }
             }
+            None => Vec::new(),
         };
         for (parameter, arg) in params.iter().zip(args) {
             let value = self.expr(module, arg, Some(*parameter))?;
@@ -12755,13 +12818,7 @@ impl Emitter {
     ) -> Option<Typed> {
         let plain = format!("{owner}.{method}");
         let decl = self.generic_methods.get(&plain).copied()?;
-        let Some(params) = self.impl_params.get(owner).cloned() else {
-            self.unsupported(
-                span,
-                &format!("`{plain}` written on a type that is not generic"),
-            );
-            return None;
-        };
+        let params = self.impl_params.get(owner).cloned().unwrap_or_default();
         if params.len() != written.len() {
             self.unsupported(
                 span,
@@ -12780,7 +12837,20 @@ impl Emitter {
         for arg in args {
             lowered.push(self.expr(module, arg, None)?);
         }
-        let spelled = format!("{owner}<{}>.{method}", parts.join(", "));
+        let mut key = if parts.is_empty() {
+            format!("{owner}.{method}")
+        } else {
+            format!("{owner}<{}>.{method}", parts.join(", "))
+        };
+        // A method that says parameters of its own asks the call's arguments
+        // to answer them, the way a generic `fn` does.
+        if !decl.type_params.is_empty() {
+            let Some(answered) = self.instantiation_of(decl, &[], &lowered, span) else {
+                return Some(Typed::error());
+            };
+            key = spelled(&key, &answered);
+            bound.extend(answered);
+        }
         let saved = std::mem::take(&mut self.substituting);
         self.substituting = bound.clone();
         let instance = self.declare_instance(
@@ -12791,7 +12861,7 @@ impl Emitter {
                 receiver: None,
             },
             &plain,
-            spelled,
+            key,
             bound,
         );
         self.substituting = saved;
@@ -12887,7 +12957,13 @@ impl Emitter {
                 bound.push((param.name.name.clone(), Stood::Ty(ty)));
             }
         } else {
-            for (param, value) in decl.params.iter().zip(lowered) {
+            // A method's receiver walks off the dot, not into the arguments,
+            // so it gets no say in what the parameters stand for.
+            let params: &[dux_ast::Param] = match decl.params.first() {
+                Some(first) if first.name.name == "self" => &decl.params[1..],
+                _ => &decl.params[..],
+            };
+            for (param, value) in params.iter().zip(lowered) {
                 self.bind_parameters(&decl.type_params, &param.ty, value.ty, &mut bound);
             }
         }
@@ -13025,6 +13101,122 @@ impl Emitter {
 
     /// A method of a generic `impl`, at the instantiation the receiver says.
     /// `Pair<i32, string>.first` is a function; `Pair.first` is only code.
+    /// A method that says parameters of its own, at the receiver that called
+    /// for it: the receiver answers the `impl`'s parameters and the arguments
+    /// answer the method's, and together they say which function this is.
+    fn generic_method_on_receiver(
+        &mut self,
+        module: &Module<'static>,
+        owner: &Owner,
+        base_ty: DuxType,
+        base_at: Option<PointerValue<'static>>,
+        plain: &str,
+        method: &str,
+        name: &dux_ast::Ident,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Typed> {
+        let decl = self.generic_methods.get(plain).copied()?;
+        let params = self.impl_params.get(owner.name).cloned().unwrap_or_default();
+        if params.len() != owner.args.len() {
+            self.unsupported(
+                span,
+                &format!("`{plain}`: its `impl` and the type it extends do not agree on the number of parameters"),
+            );
+            return None;
+        }
+        let mut lowered = Vec::new();
+        for arg in args {
+            lowered.push(self.expr(module, arg, None)?);
+        }
+        let saved = std::mem::take(&mut self.substituting);
+        let stood = self.stood_self;
+        self.stood_self = Some(owner.as_ty);
+        let instance = match self.instantiation_of(decl, &[], &lowered, span) {
+            None => None,
+            Some(answered) => {
+                let mut bound: Vec<(String, Stood)> = params
+                    .iter()
+                    .zip(owner.args.iter())
+                    .map(|(param, given)| (param.clone(), Stood::Ty(*given)))
+                    .collect();
+                let key = spelled(&format!("{}.{method}", owner.spelled), &answered);
+                bound.extend(answered);
+                self.substituting = bound;
+                self.declare_instance(
+                    module,
+                    Asking {
+                        decl,
+                        owner: Some(owner.name),
+                        receiver: Some(owner.as_ty),
+                    },
+                    plain,
+                    key,
+                    self.substituting.clone(),
+                )
+            }
+        };
+        self.substituting = saved;
+        self.stood_self = stood;
+        let Some(instance) = instance else {
+            return Some(Typed::error());
+        };
+        let Some(function) = self.functions.get(&instance.key).copied() else {
+            return Some(Typed::error());
+        };
+        let (params, return_ty, hidden_context, wanted) = {
+            let signature = self
+                .signatures
+                .get(&instance.key)
+                .expect("an instantiated method has a recorded signature");
+            (
+                signature.params.clone(),
+                signature.return_ty,
+                signature.hidden_context,
+                signature.receiver,
+            )
+        };
+        if lowered.len() != params.len() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::WRONG_ARITY,
+                    format!(
+                        "`{plain}` takes {} arguments, given {}",
+                        params.len(),
+                        lowered.len()
+                    ),
+                )
+                .with_span(span),
+            );
+            return None;
+        }
+        let mut arguments = match wanted {
+            Some(want) => {
+                let receiver = self.receiver(module, base_ty, base_at, want, name, span)?;
+                match receiver.basic() {
+                    Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
+                    None => {
+                        self.unsupported(span, "passing this receiver");
+                        return None;
+                    }
+                }
+            }
+            None => Vec::new(),
+        };
+        for (given, (arg, value)) in params.iter().zip(args.iter().zip(lowered)) {
+            let value = self.coerce_implicit(module, value, *given, arg.span())?;
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
+        }
+        if hidden_context {
+            let context = self.context_value(span)?;
+            arguments.push(context.into());
+        }
+        self.invoke(function, arguments, return_ty)
+    }
+
     fn instantiate_method(
         &mut self,
         module: &Module<'static>,

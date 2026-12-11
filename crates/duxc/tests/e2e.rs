@@ -516,7 +516,7 @@ fn the_generics_example_is_the_m5_proof_that_runs() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "7\n2.5\n9\npair=1 one grid0=0\nright 42\nsum=6 hp=30 mp=10 keys=2\n"
+        "7\n2.5\n9\npair=1 one grid0=0 p3=3\nright 42\nsum=6 hp=30 mp=10 keys=2\n"
     );
 }
 
