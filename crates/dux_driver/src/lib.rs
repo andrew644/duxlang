@@ -920,8 +920,10 @@ pub fn run_tests(
     if tests.is_empty() {
         return Err(Failure::bare(vec![Diagnostic::error(
             code::NO_MAIN,
-            format!("{} has no #[test] functions to run", source.display()),
-        )]));
+            format!("{} writes no `#[test]` function", source.display()),
+        )
+        .with_note("a test is `#[test] fn name()`, and the harness calls each one alone")
+        .with_help("write `#[test] fn it_works() { .. }`")]));
     }
     let request = BuildRequest {
         source,

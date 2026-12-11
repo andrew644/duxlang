@@ -117,7 +117,20 @@ fn test(files: &[PathBuf], out_dir: &Path, verbose: bool, err: &mut impl Write) 
         }
     }
     if seen == 0 {
-        let _ = writeln!(err, "error: no test files to run");
+        let where_ = files
+            .iter()
+            .map(|path| format!("`{}`", path.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(err, "error[E0100]: no test file is written in {where_}");
+        let _ = writeln!(
+            err,
+            "  = note: a test file is named `_test.dux`, and a directory lends its own at any depth"
+        );
+        let _ = writeln!(
+            err,
+            "  = help: write one, or name the file to run: `duxc test path/to/one_test.dux`"
+        );
         return ExitCode::FAILURE;
     }
     let _ = writeln!(std::io::stdout(), "{passed} passed, {failed} failed");
