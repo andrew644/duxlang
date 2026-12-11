@@ -207,6 +207,7 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
         tell_the_stolen_name(&mut diagnostics, &program, prelude);
     }
     dux_diag::dedup(&mut diagnostics);
+    dux_diag::order(&mut diagnostics);
     Ok(Analyzed {
         sources,
         file,
@@ -338,6 +339,27 @@ fn tell_the_stolen_name(
         .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ");
+    for scoped in program.scoped() {
+        let bare = scoped.home.is_empty() && scoped.decl.span().file != prelude;
+        let taken = scoped
+            .decl
+            .name()
+            .is_some_and(|name| stolen.iter().any(|stolen| stolen == &name.name));
+        if !bare || !taken {
+            continue;
+        }
+        let name = scoped.decl.name().expect("checked just above").name.clone();
+        diagnostics.push(
+            Diagnostic::warning(
+                code::DUPLICATE_DEFINITION,
+                format!("`{name}` is a name every program starts with"),
+            )
+            .with_span(scoped.decl.span())
+            .with_label("the program declares this name too")
+            .with_note("a call written without a namespace now reaches the program's own name")
+            .with_help("write yours under another name"),
+        );
+    }
     for diagnostic in diagnostics.iter_mut() {
         if diagnostic.span.is_some_and(|span| span.file == prelude) {
             diagnostic.help = Some(format!(

@@ -2580,12 +2580,15 @@ impl<'a> Checker<'a> {
                 "this payload is not the whole of it"
             });
             diagnostic = match (written, args.len()) {
-                (0, _) => diagnostic
-                    .with_help(format!("`{owner}::{variant}` carries nothing: write it on its own")),
-                (1, 0) => diagnostic
-                    .with_help(format!("give it the one payload it asks for: `{variant}(..)`")),
-                (1, _) => diagnostic
-                    .with_help(format!("leave all but one payload out: `{variant}(..)`")),
+                (0, _) => diagnostic.with_help(format!(
+                    "`{owner}::{variant}` carries nothing: write it on its own"
+                )),
+                (1, 0) => diagnostic.with_help(format!(
+                    "give it the one payload it asks for: `{variant}(..)`"
+                )),
+                (1, _) => {
+                    diagnostic.with_help(format!("leave all but one payload out: `{variant}(..)`"))
+                }
                 _ => diagnostic.with_help(format!(
                     "give it exactly {}, one for each type it carries",
                     dux_diag::counted(written, "payload")
@@ -2984,8 +2987,7 @@ impl<'a> Checker<'a> {
                     .with_span(*span)
                     .with_label("this pattern does not match what the variant carries");
                     if !named.is_empty() {
-                        diagnostic = diagnostic
-                            .with_note(format!("`{name}` carries `{named}`"));
+                        diagnostic = diagnostic.with_note(format!("`{name}` carries `{named}`"));
                     }
                     let letters = ["a", "b", "c", "d", "e", "f"];
                     let bound = (0..want.len())

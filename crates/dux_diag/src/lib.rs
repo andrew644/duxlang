@@ -246,6 +246,47 @@ pub fn dedup(diagnostics: &mut Vec<Diagnostic>) {
     });
 }
 
+/// Everything a diagnostic has to say, in the order a person reads it, for a
+/// place that shows one block of text rather than the source under it: an
+/// editor's hover, a problem panel, a test failure.
+pub fn describe(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
+    let mut text = diagnostic.message.clone();
+    if let Some(label) = &diagnostic.label {
+        text.push('\n');
+        text.push_str(label);
+    }
+    for (span, label) in &diagnostic.related {
+        let (line, column) = sources.line_col(span.file, span.start);
+        text.push_str(&format!(
+            "\n  --> {}:{}:{}: {label}",
+            sources.name_of(span.file),
+            line,
+            column
+        ));
+    }
+    if let Some(note) = &diagnostic.note {
+        text.push_str(&format!("\n  = note: {note}"));
+    }
+    if let Some(help) = &diagnostic.help {
+        text.push_str(&format!("\n  = help: {help}"));
+    }
+    text
+}
+
+/// Put the complaints in the order a person reads the program: first the file
+/// that was named on the command line, then the ones it read, and in each the
+/// earlier line first. A complaint that names no place goes last.
+pub fn order(diagnostics: &mut [Diagnostic]) {
+    diagnostics.sort_by_key(|diagnostic| {
+        (
+            diagnostic.span.is_none(),
+            diagnostic.span.map_or((usize::MAX, usize::MAX), |span| {
+                (span.file.0 as usize, span.start as usize)
+            }),
+        )
+    });
+}
+
 /// A count and the noun that agrees with it: `1 argument`, `2 arguments`.
 pub fn counted(count: usize, noun: &str) -> String {
     if count == 1 {

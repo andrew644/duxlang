@@ -597,7 +597,7 @@ pub fn diagnostics_for(
                 },
                 "code": diagnostic.code,
                 "source": "dux",
-                "message": diagnostic.message,
+                "message": dux_diag::describe(sources, diagnostic),
             })
         })
         .collect()
