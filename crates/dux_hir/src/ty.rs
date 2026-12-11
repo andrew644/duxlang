@@ -2559,24 +2559,43 @@ impl<'a> Checker<'a> {
         };
         let written = payload_arity(&payload);
         if written != args.len() {
-            self.report(
-                span,
-                Diagnostic::error(
-                    code::WRONG_ARITY,
-                    format!(
-                        "`{owner}::{variant}` takes {written} payload(s), but {} argument{} {} supplied",
-                        args.len(),
-                        if args.len() == 1 { "" } else { "s" },
-                        if args.len() == 1 { "was" } else { "were" }
-                    ),
-                )
-                .with_help(match (written, args.len()) {
-                    (0, _) => format!("`{owner}::{variant}` carries nothing: write it on its own"),
-                    (1, 0) => format!("give it the one payload it asks for"),
-                    (1, _) => format!("leave all but one payload out"),
-                    _ => format!("give it exactly {written} payload(s)"),
-                }),
-            );
+            let carried = self.payload_of(&shape, &Vec::new(), &payload);
+            let named = carried
+                .iter()
+                .map(|ty| ty.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut diagnostic = Diagnostic::error(
+                code::WRONG_ARITY,
+                format!(
+                    "`{owner}::{variant}` takes {}, but {} {} supplied",
+                    dux_diag::counted(written, "payload"),
+                    dux_diag::counted(args.len(), "argument"),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
+            )
+            .with_label(if args.len() > written {
+                "this payload is more than the variant carries"
+            } else {
+                "this payload is not the whole of it"
+            });
+            diagnostic = match (written, args.len()) {
+                (0, _) => diagnostic
+                    .with_help(format!("`{owner}::{variant}` carries nothing: write it on its own")),
+                (1, 0) => diagnostic
+                    .with_help(format!("give it the one payload it asks for: `{variant}(..)`")),
+                (1, _) => diagnostic
+                    .with_help(format!("leave all but one payload out: `{variant}(..)`")),
+                _ => diagnostic.with_help(format!(
+                    "give it exactly {}, one for each type it carries",
+                    dux_diag::counted(written, "payload")
+                )),
+            };
+            if !named.is_empty() {
+                diagnostic =
+                    diagnostic.with_note(format!("`{owner}::{variant}` carries `{named}`"));
+            }
+            self.report(span, diagnostic);
             for argument in args {
                 let _ = self.infer(argument);
             }
@@ -2949,15 +2968,34 @@ impl<'a> Checker<'a> {
                     None => elements.iter().map(|_| Ty::Opaque).collect(),
                 };
                 if resolved.is_some() && want.len() != elements.len() {
-                    self.error(
+                    let named = want
+                        .iter()
+                        .map(|ty| ty.name())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let mut diagnostic = Diagnostic::error(
                         code::WRONG_ARITY,
                         format!(
-                            "`{name}` carries {} payload(s), the pattern gives {}",
-                            want.len(),
+                            "`{name}` carries {}, the pattern gives {}",
+                            dux_diag::counted(want.len(), "value"),
                             elements.len()
                         ),
-                        *span,
-                    );
+                    )
+                    .with_span(*span)
+                    .with_label("this pattern does not match what the variant carries");
+                    if !named.is_empty() {
+                        diagnostic = diagnostic
+                            .with_note(format!("`{name}` carries `{named}`"));
+                    }
+                    let letters = ["a", "b", "c", "d", "e", "f"];
+                    let bound = (0..want.len())
+                        .map(|slot| letters[slot.min(letters.len() - 1)])
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    diagnostic = diagnostic.with_help(format!(
+                        "name one binding for each value: `{name}({bound})`"
+                    ));
+                    self.report(*span, diagnostic);
                 }
                 for (element, want) in elements.iter().zip(want) {
                     let _ = self.pattern(element, &want);
@@ -4065,29 +4103,25 @@ impl<'a> Checker<'a> {
                         let mut arity = Diagnostic::error(
                             code::WRONG_ARITY,
                             format!(
-                                "`{owner}.{}` takes {} arguments, but {} {} supplied",
+                                "`{owner}.{}` takes {}, but {} {} supplied",
                                 name.name,
-                                signature.params.len(),
-                                args.len(),
-                                if args.len() == 1 {
-                                    "argument was"
-                                } else {
-                                    "arguments were"
-                                }
+                                dux_diag::counted(signature.params.len(), "argument"),
+                                dux_diag::counted(args.len(), "argument"),
+                                if args.len() == 1 { "was" } else { "were" }
                             ),
                         )
                         .with_label("a method's receiver is written before the dot, not inside it");
                         if args.len() > signature.params.len() {
                             arity = arity.with_help(format!(
-                                "leave the extra argument(s) out: `{}` takes {}",
+                                "leave the extra arguments out: `{}` takes {}",
                                 name.name,
-                                signature.params.len()
+                                dux_diag::counted(signature.params.len(), "argument")
                             ));
                         } else {
                             arity = arity.with_help(format!(
-                                "give `{}` the {} argument(s) it takes",
+                                "give `{}` the {} it takes",
                                 name.name,
-                                signature.params.len()
+                                dux_diag::counted(signature.params.len(), "argument")
                             ));
                         }
                         self.report(name.span, arity);

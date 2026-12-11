@@ -1,5 +1,5 @@
 //@expect-error E0112
-//@stderr `Circle` carries 1 payload(s), the pattern gives 2
+//@stderr `Circle` carries 1 value, the pattern gives 2
 package main
 
 enum Shape {

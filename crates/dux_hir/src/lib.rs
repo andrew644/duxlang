@@ -645,7 +645,10 @@ impl<'a> Resolver<'a> {
         );
         let mut diagnostic = Diagnostic::error(
             code::WRONG_ARITY,
-            format!("`{written}` takes {params} argument(s), but {said}"),
+            format!(
+                "`{written}` takes {}, but {said}",
+                dux_diag::counted(params, "argument")
+            ),
         )
         .with_span(span);
         let signature = self.signature(&written);
@@ -662,8 +665,16 @@ impl<'a> Resolver<'a> {
                 .unwrap_or_default();
             let label = match (asked.first(), asked.len()) {
                 (Some(one), 1) => format!("argument #{} of type {} is missing", given + 1, one),
-                (Some(_), count) => format!("{count} arguments are missing"),
-                (None, count) => format!("{count} argument(s) are missing"),
+                (Some(_), count) => format!(
+                    "{} {} missing",
+                    dux_diag::counted(count, "argument"),
+                    if count == 1 { "is" } else { "are" }
+                ),
+                (None, count) => format!(
+                    "{} {} missing",
+                    dux_diag::counted(count, "argument"),
+                    if count == 1 { "is" } else { "are" }
+                ),
             };
             diagnostic = diagnostic.with_label(label);
             if !asked.is_empty() {
@@ -680,8 +691,8 @@ impl<'a> Resolver<'a> {
                 .with_span(args[params].span())
                 .with_label(format!("unexpected argument #{}", params + 1))
                 .with_help(format!(
-                    "`{written}` takes only {} argument(s); leave the rest out",
-                    params
+                    "`{written}` takes only {}; leave the rest out",
+                    dux_diag::counted(params, "argument")
                 ));
         }
         if let Some(function) = signature {

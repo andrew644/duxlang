@@ -246,6 +246,15 @@ pub fn dedup(diagnostics: &mut Vec<Diagnostic>) {
     });
 }
 
+/// A count and the noun that agrees with it: `1 argument`, `2 arguments`.
+pub fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("{count} {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
 pub fn similar_name<'a>(
     written: &str,
     candidates: impl IntoIterator<Item = &'a str>,
