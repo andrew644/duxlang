@@ -70,7 +70,11 @@ pub struct Diagnostic {
     pub code: &'static str,
     pub message: String,
     pub span: Option<Span>,
+    /// What sits after the carets, saying what the span was found to be.
+    pub label: Option<String>,
     pub note: Option<String>,
+    /// What the programmer should do next.
+    pub help: Option<String>,
 }
 
 impl Diagnostic {
@@ -80,7 +84,9 @@ impl Diagnostic {
             code,
             message: message.into(),
             span: None,
+            label: None,
             note: None,
+            help: None,
         }
     }
 
@@ -90,7 +96,9 @@ impl Diagnostic {
             code,
             message: message.into(),
             span: None,
+            label: None,
             note: None,
+            help: None,
         }
     }
 
@@ -99,8 +107,18 @@ impl Diagnostic {
         self
     }
 
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(note.into());
+        self
+    }
+
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
         self
     }
 }
@@ -129,26 +147,96 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
 
     if let Some(span) = diagnostic.span {
         let text = sources.line_at(span.file, span.start);
-        let (_, col) = sources.line_col(span.file, span.start);
+        let (line, col) = sources.line_col(span.file, span.start);
+        let gutter = line.to_string();
+        let blank = " ".repeat(gutter.len());
         let caret_start = col.saturating_sub(1);
-        let caret_len = (span.len.max(1) as usize).max(1);
-        out.push_str("\n  | ");
+        let width = text.chars().count();
+        // A span that runs past the line is drawn to the end of the line and
+        // says so, rather than raining carets over the next one.
+        let caret_len = (span.len.max(1) as usize)
+            .max(1)
+            .min(width.saturating_sub(caret_start).max(1));
+        let clipped = caret_start + caret_len >= width && span.len as usize > caret_len;
+        out.push_str("\n  |\n ");
+        out.push_str(&gutter);
+        out.push_str(" | ");
         out.push_str(text);
-        out.push_str("\n  | ");
+        out.push_str("\n  ");
+        out.push_str(&blank);
+        out.push_str(" | ");
         for _ in 0..caret_start {
             out.push(' ');
         }
         for _ in 0..caret_len {
             out.push('^');
         }
+        if clipped {
+            out.push_str(" ...");
+        }
+        if let Some(label) = &diagnostic.label {
+            out.push(' ');
+            out.push_str(label);
+        }
     }
 
     if let Some(note) = &diagnostic.note {
-        out.push_str("\n  = ");
+        out.push_str("\n  = note: ");
         out.push_str(note);
+    }
+    if let Some(help) = &diagnostic.help {
+        out.push_str("\n  = help: ");
+        out.push_str(help);
     }
 
     out
+}
+
+/// The candidate that a misspelling of `written` most likely meant, the way a
+/// compiler names the one it thinks the programmer reached for.
+pub fn similar_name<'a>(written: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let budget = written.chars().count().max(3) / 3;
+    let mut best: Option<(usize, &'a str)> = None;
+    for candidate in candidates {
+        let distance = distance(written, candidate);
+        let spelled_alike = is_abbreviation(written, candidate);
+        if distance > budget && !spelled_alike {
+            continue;
+        }
+        let rank = if spelled_alike { distance } else { distance + 100 };
+        if best.is_none_or(|(known, _)| rank < known) {
+            best = Some((rank, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
+/// Names one edit of each other, or one a prefix of the other: `len` is what
+/// someone writing `length` meant, and `x` is what someone writing `z` reached for.
+fn is_abbreviation(a: &str, b: &str) -> bool {
+    let (short, long) = if a.chars().count() <= b.chars().count() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    short.chars().count() >= 2 && long.starts_with(short)
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let left: Vec<char> = a.chars().collect();
+    let right: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (i, x) in left.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, y) in right.iter().enumerate() {
+            let north_west = previous;
+            previous = row[j + 1];
+            let cost = usize::from(x != y);
+            row[j + 1] = (row[j + 1] + 1).min(row[j] + 1).min(north_west + cost);
+        }
+    }
+    row[right.len()]
 }
 
 pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
@@ -176,15 +264,52 @@ mod tests {
     }
 
     #[test]
-    fn renders_spanless_diagnostic() {
+    fn renders_a_label_beside_the_carets() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux", "fn main() { nope }");
+        let diagnostic = Diagnostic::error("E0110", "cannot find value `nope` in this scope")
+            .with_span(Span::new(file, 12, 4))
+            .with_label("not found in this scope");
+        let rendered = render(&sources, &diagnostic);
+        assert!(
+            rendered.contains("^^^^ not found in this scope"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_span_past_the_line_end_is_clipped() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux", "match o {\n    Some(x) => x,\n}");
+        let diagnostic = Diagnostic::error("E0133", "non-exhaustive")
+            .with_span(Span::new(file, 0, 24))
+            .with_label("pattern `None` not covered");
+        let rendered = render(&sources, &diagnostic);
+        assert!(rendered.contains("^^^^^^^^^ ..."), "{rendered}");
+        assert!(!rendered.contains("^^^^^^^^^^^^^^^^^^^^^^^^"), "{rendered}");
+    }
+
+    #[test]
+    fn renders_note_and_help_in_their_own_words() {
         let sources = SourceMap::new();
-        let diagnostic =
-            Diagnostic::error("E0100", "no main function").with_note("expected `fn main()`");
+        let diagnostic = Diagnostic::error("E0100", "no main function")
+            .with_note("expected `fn main()`")
+            .with_help("write `fn main() {}` in the package `main`");
         let rendered = render(&sources, &diagnostic);
         assert_eq!(
             rendered,
-            "error[E0100]: no main function\n  = expected `fn main()`"
+            "error[E0100]: no main function\n  = note: expected `fn main()`\n  = help: write `fn main() {}` in the package `main`"
         );
+    }
+
+    #[test]
+    fn a_misspelling_is_answered_with_the_name_it_reached_for() {
+        assert_eq!(similar_name("x", ["y", "width"]), Some("y"));
+        assert_eq!(similar_name("lenght", ["len", "width"]), Some("len"));
+        assert_eq!(similar_name("length", ["len", "width"]), Some("len"));
+        assert_eq!(similar_name("show", ["sow", "draw"]), Some("sow"));
+        assert_eq!(similar_name("totally_different", ["x", "y"]), None);
+        assert_eq!(similar_name("name", std::iter::empty::<&str>()), None);
     }
 
     #[test]
