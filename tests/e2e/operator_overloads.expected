@@ -7,3 +7,5 @@ lt true false
 le true false
 ge true false
 suit true false true
+bits or 7 and 1 not 4294967290 shl 20
+join 7

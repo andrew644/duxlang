@@ -5163,7 +5163,13 @@ impl<'a> Checker<'a> {
             return;
         }
         if op.is_bitwise() {
-            if !target.is_integral() {
+            if target.is_integral() {
+                return;
+            }
+            if !matches!(
+                target,
+                Ty::Struct(_) | Ty::Instance { .. } | Ty::Enum { .. }
+            ) {
                 self.error(
                     code::TYPE_MISMATCH,
                     format!(
@@ -5173,8 +5179,10 @@ impl<'a> Checker<'a> {
                     ),
                     span,
                 );
+                return;
             }
-            return;
+            // A record that answers `|` answers `|=`; the dispatch below says
+            // so, and refuses the type that answers neither.
         }
         if target.is_numeric() || target.is_pointer() || *target == Ty::Str {
             return;

@@ -59,6 +59,34 @@ impl Eq for Suit {
     }
 }
 
+struct Bits {
+    word: u32,
+}
+
+impl BitOr<Bits, Bits> for Bits {
+    fn bit_or(self, rhs: Bits) -> Bits {
+        return Bits { word: self.word | rhs.word }
+    }
+}
+
+impl BitAnd<Bits, Bits> for Bits {
+    fn bit_and(self, rhs: Bits) -> Bits {
+        return Bits { word: self.word & rhs.word }
+    }
+}
+
+impl Not for Bits {
+    fn not(self) -> Bits {
+        return Bits { word: ~self.word }
+    }
+}
+
+impl Shl<i32, Bits> for Bits {
+    fn shl(self, far: i32) -> Bits {
+        return Bits { word: self.word << far as u32 }
+    }
+}
+
 fn main() {
     a := Vec2 { x: 1.0, y: 2.0 }
     b := Vec2 { x: 3.0, y: 4.0 }
@@ -76,4 +104,11 @@ fn main() {
     club := Suit::Club
     heart := Suit::Heart
     println($"suit {club == club} {club == heart} {club != heart}")
+    left := Bits { word: 5 }
+    right := Bits { word: 3 }
+    joined := Bits { word: 0 }
+    joined |= left
+    joined |= right
+    println($"bits or {(left | right).word} and {(left & right).word} not {(~left).word} shl {(left << 2).word}")
+    println($"join {joined.word}")
 }
