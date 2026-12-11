@@ -1,0 +1,19 @@
+//@expect-error E0201
+//@stderr a `string` does not fit the place `point.tag` writes
+package main
+
+enum Tag {
+    Round,
+    Square,
+}
+
+struct Shape {
+    tag: Tag,
+    r: f32,
+}
+
+fn main() {
+    point := Shape { tag: Tag::Round, r: 1.0 }
+    point.tag = "round"
+    println($"{point.r}")
+}

@@ -817,6 +817,9 @@ pub(crate) struct Checker<'a> {
     scopes: Vec<Vec<Context>>,
     result: Ty,
     in_main: bool,
+    /// The place an assignment is being read, so a value that does not fit it
+    /// is said as `a string does not fit the place point.tag writes`.
+    slot: Option<String>,
 }
 
 impl<'a> Checker<'a> {
@@ -847,6 +850,7 @@ impl<'a> Checker<'a> {
             scopes: Vec::new(),
             result: Ty::Unit,
             in_main: false,
+            slot: None,
         };
         checker.collect_types();
         checker.collect_traits();
@@ -1691,14 +1695,25 @@ impl<'a> Checker<'a> {
 
     fn mismatch(&mut self, span: Span, expected: &Ty, got: &Ty) {
         let from = got.defaulted();
-        self.report(
-            span,
-            Diagnostic::error(
+        let written = self.slot.take();
+        let diagnostic = match &written {
+            Some(place) => Diagnostic::error(
+                code::TYPE_MISMATCH,
+                format!(
+                    "a `{}` does not fit the place `{}` writes",
+                    from.name(),
+                    place
+                ),
+            )
+            .with_label(format!("this place holds a `{}`", expected.name()))
+            .with_help(format!("write a `{}` where the value is", expected.name())),
+            None => Diagnostic::error(
                 code::TYPE_MISMATCH,
                 format!("expected `{}`, found `{}`", expected.name(), from.name()),
             )
             .with_label(format!("expected `{}`", expected.name())),
-        );
+        };
+        self.report(span, diagnostic);
     }
 
     /// Two arms of an `if` expression must agree on one type.
@@ -5391,7 +5406,7 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 Some((to, false)) => {
-                    self.assigned_value(op, value, &to);
+                    self.assigned_into(target, op, value, &to);
                     if op != AssignOp::Set {
                         self.compound(op, &to, span);
                     }
@@ -5416,7 +5431,7 @@ impl<'a> Checker<'a> {
             let base = self.infer(base);
             let field = self.field_type(&base, &name.name, name.span);
             if field != Ty::Opaque {
-                self.assigned_value(op, value, &field);
+                self.assigned_into(target, op, value, &field);
                 if op != AssignOp::Set {
                     self.compound(op, &field, span);
                 }
@@ -5435,10 +5450,10 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 let pointer = self.infer(operand);
-                if let Some(target) = pointer.target().cloned() {
-                    self.assigned_value(op, value, &target);
+                if let Some(written) = pointer.target().cloned() {
+                    self.assigned_into(target, op, value, &written);
                     if op != AssignOp::Set {
-                        self.compound(op, &target, span);
+                        self.compound(op, &written, span);
                     }
                     return;
                 }
@@ -5455,6 +5470,15 @@ impl<'a> Checker<'a> {
     /// place it lands in, except where the operator reads it differently. A
     /// pointer steps by a whole number of targets, and a shift counts with any
     /// whole number.
+    /// Check an assigned value against the place it lands in, remembering the
+    /// place so a type that does not fit is said as `a string does not fit the
+    /// place point.tag writes`.
+    fn assigned_into(&mut self, target: &Expr, op: AssignOp, value: &Expr, place: &Ty) {
+        self.slot = place_said(target);
+        self.assigned_value(op, value, place);
+        self.slot = None;
+    }
+
     fn assigned_value(&mut self, op: AssignOp, value: &Expr, place: &Ty) {
         if place.is_pointer() && matches!(op, AssignOp::Add | AssignOp::Sub) {
             self.expect(value, &Ty::I64);
@@ -5859,6 +5883,24 @@ fn range_bounds(index: &Expr) -> Vec<&Expr> {
             .map(|bound| &**bound)
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// How a place is written, so a diagnostic can name it: `point.tag`,
+/// `rows[..]`, `*p`. An index is not repeated: the checker has no source to
+/// read it from.
+fn place_said(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Ident { name, .. } => Some(name.clone()),
+        Expr::Paren { inner, .. } => place_said(inner),
+        Expr::Field { base, name, .. } => Some(format!("{}.{}", place_said(base)?, name.name)),
+        Expr::Index { base, .. } => Some(format!("{}[..]", place_said(base)?)),
+        Expr::Unary {
+            op: UnaryOp::Load,
+            operand,
+            ..
+        } => Some(format!("*{}", place_said(operand)?)),
+        _ => None,
     }
 }
 
