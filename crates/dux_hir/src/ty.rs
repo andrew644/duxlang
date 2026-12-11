@@ -2036,7 +2036,11 @@ impl<'a> Checker<'a> {
         }
         let owner = impl_key(base)?;
         let short = spelled;
-        let words = operator_words(symbol, &base.name(), other.map(Ty::name));
+        let words = operator_words(
+            symbol,
+            &base.defaulted().name(),
+            other.map(|ty| ty.defaulted().name()),
+        );
         let mut answered: Vec<(String, Ty)> = Vec::new();
         let mut candidates = 0;
         for imp in self.impls.iter() {
@@ -2187,7 +2191,7 @@ impl<'a> Checker<'a> {
             );
             return Ty::Opaque;
         }
-        self.error(
+        let mut diagnostic = Diagnostic::error(
             code::TYPE_MISMATCH,
             format!(
                 "there is no `{}` between `{}` and `{}`",
@@ -2195,8 +2199,14 @@ impl<'a> Checker<'a> {
                 left.name(),
                 right.name()
             ),
-            span,
-        );
+        )
+        .with_label("these two values do not meet at this operator");
+        if op == BinaryOp::Add {
+            diagnostic = diagnostic.with_help(
+                "text is written with `$\"..\"`, and a number walks into it on its own",
+            );
+        }
+        self.report(span, diagnostic);
         Ty::Opaque
     }
 
