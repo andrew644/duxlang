@@ -1,0 +1,11 @@
+//@expect-error E0201
+//@stderr expected `bool`, found the number 1
+package main
+
+fn take(t: bool) -> i32 {
+    return 1
+}
+
+fn main() {
+    println($"{take(1)}")
+}

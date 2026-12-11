@@ -317,6 +317,29 @@ impl Ty {
 
     /// Does this literal value fit a target of `self`? Mirrors the signed
     /// limits exactly, so `-128: i8` is fine and `128: i8` is not.
+    /// The first and last number a whole-number type holds, so a literal that
+    /// walks past its type can be shown the door it walked past.
+    fn bounds(&self) -> Option<(i128, i128)> {
+        match self {
+            Ty::C(kind) => match kind.signed() {
+                true => {
+                    let limit = 1i128 << (kind.width() - 1);
+                    Some((-limit, limit - 1))
+                }
+                false => Some((0, (1i128 << kind.width()) - 1)),
+            },
+            Ty::I8 => Some((-128, 127)),
+            Ty::I16 => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
+            Ty::I32 => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+            Ty::I64 => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+            Ty::U8 => Some((0, 255)),
+            Ty::U16 => Some((0, i128::from(u16::MAX))),
+            Ty::U32 => Some((0, i128::from(u32::MAX))),
+            Ty::U64 => Some((0, i128::from(u64::MAX))),
+            _ => None,
+        }
+    }
+
     fn fits(&self, value: i128) -> bool {
         match self {
             Ty::C(kind) => match kind.signed() {
@@ -1530,15 +1553,32 @@ impl<'a> Checker<'a> {
             return expected.clone();
         }
         match (&value, expected) {
-            (Ty::IntConst(literal), to) if to.is_integral() || *to == Ty::Bool => {
+            (Ty::IntConst(literal), to) if *to == Ty::Bool => {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!("expected `bool`, found the number {literal}"),
+                    )
+                    .with_label("this place answers `true` or `false`")
+                    .with_help("write `true` or `false`, or compare against what you mean: `value != 0`"),
+                );
+                to.clone()
+            }
+            (Ty::IntConst(literal), to) if to.is_integral() => {
                 if to.fits(*literal) {
                     to.clone()
                 } else {
-                    self.error(
+                    let mut diagnostic = Diagnostic::error(
                         code::LITERAL_OUT_OF_RANGE,
                         format!("the literal {literal} does not fit a `{}`", to.name()),
-                        span,
-                    );
+                    )
+                    .with_label("this number is too big for the type it is asked for");
+                    if let Some((first, last)) = to.bounds() {
+                        diagnostic =
+                            diagnostic.with_note(format!("a `{}` holds {first} through {last}", to.name()));
+                    }
+                    self.report(span, diagnostic);
                     to.clone()
                 }
             }
@@ -3129,9 +3169,7 @@ impl<'a> Checker<'a> {
             Expr::Int { value, .. } => {
                 let value = *value as i128;
                 match expected {
-                    Some(to) if (to.is_integral() || *to == Ty::Bool) && to.fits(value) => {
-                        to.clone()
-                    }
+                    Some(to) if to.is_integral() && to.fits(value) => to.clone(),
                     Some(Ty::Opaque) => Ty::Opaque,
                     _ => Ty::IntConst(value),
                 }

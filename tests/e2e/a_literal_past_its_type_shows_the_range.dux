@@ -1,0 +1,8 @@
+//@expect-error E0204
+//@stderr a `i8` holds -128 through 127
+package main
+
+fn main() {
+    small: i8 = 300
+    println($"{small}")
+}

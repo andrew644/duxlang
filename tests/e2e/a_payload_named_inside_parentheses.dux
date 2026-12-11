@@ -1,0 +1,12 @@
+//@expect-error E0005
+//@stderr a payload written in `()` holds types, not names
+package main
+
+enum Shape {
+    Circle(r: f32),
+}
+
+fn main() {
+    s := Shape::Circle(1.0)
+    println($"shape")
+}

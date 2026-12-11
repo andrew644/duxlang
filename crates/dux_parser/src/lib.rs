@@ -653,8 +653,35 @@ impl<'a> Parser<'a> {
         (fields, end)
     }
 
-    fn enum_decl(&mut self, attributes: Vec<Attribute>) -> EnumDecl {
-        let start = self.peek().span;
+    /// A payload written `Circle(r: f32)`: names belong in braces, while the
+    /// list inside parentheses holds types alone.
+    fn refuse_named_payload(&mut self, variant: &str) -> bool {
+        let Some(name) = self.peek_at(1) else {
+            return false;
+        };
+        if self.peek().kind != TokenKind::Ident || !name.is_punct(Punct::Colon) {
+            return false;
+        }
+        let token = self.peek().clone();
+        let written = token.text(self.sources).to_string();
+        self.diagnostics.push(
+            Diagnostic::error(
+                CODE_UNEXPECTED_TOKEN,
+                "a payload written in `()` holds types, not names".to_string(),
+            )
+            .with_span(token.span)
+            .with_label("this is a field name")
+            .with_help(format!(
+                "a variant with named fields is written `{variant} {{ {written}: Type }}`"
+            )),
+        );
+        while !self.at_punct(Punct::RParen) && !self.at_end() {
+            self.bump();
+        }
+        true
+    }
+
+    fn enum_decl(&mut self, attributes: Vec<Attribute>) -> EnumDecl {        let start = self.peek().span;
         self.bump();
         let name = self.expect_ident("enum name");
         let type_params = self.type_params();
@@ -668,6 +695,9 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let mut payload = Vec::new();
                 while !self.at_punct(Punct::RParen) && !self.at_end() {
+                    if self.refuse_named_payload(&variant.name) {
+                        break;
+                    }
                     payload.push(self.ty());
                     if self.at_punct(Punct::Comma) {
                         self.bump();
