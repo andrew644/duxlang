@@ -98,6 +98,7 @@ fn every_clean_e2e_fixture_survives_a_format_round_trip() {
         vec![
             "bodiless_function.dux".to_string(),
             "trait_object_is_reserved.dux".to_string(),
+            "unclosed_block_shows_where_it_opened.dux".to_string(),
             "unterminated_string.dux".to_string(),
             "while_is_not_a_loop.dux".to_string(),
         ],

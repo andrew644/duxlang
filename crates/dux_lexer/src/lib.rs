@@ -503,10 +503,11 @@ impl<'a> Lexer<'a> {
         loop {
             match self.peek() {
                 None => {
-                    self.diagnostic(
+                    self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
-                        "unterminated string literal",
+                        "a string literal is missing its closing `\"`",
                         start,
+                        "the quotes close around the text: `\"hello\"`",
                     );
                     break;
                 }
@@ -515,10 +516,11 @@ impl<'a> Lexer<'a> {
                     break;
                 }
                 Some(b'\n') if !raw => {
-                    self.diagnostic(
+                    self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
-                        "string literal is not closed before end of line",
+                        "a string literal is not closed before the end of the line",
                         start,
+                        "a `\"` closes the text; to write several lines, use raw quotes: r\"...\"",
                     );
                     break;
                 }
@@ -537,17 +539,19 @@ impl<'a> Lexer<'a> {
                         Some(b'$') => value.push('$'),
                         Some(other) => {
                             value.push(other as char);
-                            self.diagnostic(
+                            self.diagnostic_with(
                                 CODE_BAD_ESCAPE,
-                                format!("unknown escape `\\{}`", other as char),
+                                format!("`\\{}` is not an escape dux knows", other as char),
                                 start,
+                                "the escapes are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\\"`, `\\'` and `\\$`",
                             );
                         }
                         None => {
-                            self.diagnostic(
+                            self.diagnostic_with(
                                 CODE_UNTERMINATED_STRING,
-                                "unterminated string literal",
+                                "a string literal is missing its closing `\"`",
                                 start,
+                                "the quotes close around the text: `\"hello\"`",
                             );
                             break;
                         }
@@ -564,10 +568,11 @@ impl<'a> Lexer<'a> {
         loop {
             match self.peek() {
                 None => {
-                    self.diagnostic(
+                    self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
-                        "unterminated interpolated string",
+                        "an interpolated string is missing its closing `\"`",
                         start,
+                        "the quotes close around the text: `$\"value {x}\"`",
                     );
                     break;
                 }
@@ -576,10 +581,11 @@ impl<'a> Lexer<'a> {
                     break;
                 }
                 Some(b'\n') => {
-                    self.diagnostic(
+                    self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
-                        "interpolated string is not closed before end of line",
+                        "an interpolated string is not closed before the end of the line",
                         start,
+                        "a `\"` closes the text, and `\\{` writes a brace",
                     );
                     break;
                 }
@@ -645,13 +651,32 @@ impl<'a> Lexer<'a> {
         }
         if self.peek() == Some(b'\'') {
             self.cursor += 1;
-        } else {
-            self.diagnostic(
-                CODE_UNTERMINATED_STRING,
-                "unterminated character literal",
-                start,
-            );
+            self.push(TokenKind::Char, start, Some(Literal::Char(value)));
+            return;
         }
+        if matches!(self.peek(), Some(byte) if byte != b'\n' && byte != b'\r') {
+            while matches!(self.peek(), Some(byte) if byte != b'\'' && byte != b'\n') {
+                self.cursor += 1;
+            }
+            if self.peek() == Some(b'\'') {
+                self.cursor += 1;
+            }
+            let written = self.text[start..self.cursor].to_string();
+            self.push(TokenKind::Char, start, Some(Literal::Char(value)));
+            self.diagnostic_with(
+                CODE_UNTERMINATED_STRING,
+                format!("`{written}` is not one character"),
+                start,
+                "a character is written with one mark at each end: `'a'`; a word is written in double quotes: \"ab\"",
+            );
+            return;
+        }
+        self.diagnostic_with(
+            CODE_UNTERMINATED_STRING,
+            "a character literal is missing its closing `'`",
+            start,
+            "the marks close around one character: `'a'`",
+        );
         self.push(TokenKind::Char, start, Some(Literal::Char(value)));
     }
 
@@ -662,6 +687,46 @@ impl<'a> Lexer<'a> {
             let digits_start = self.cursor;
             self.eat_digits(|c| c.is_ascii_hexdigit());
             let digits = Self::undigits(&self.text[digits_start..self.cursor]);
+            if digits.is_empty() {
+                if matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic()) {
+                    self.cursor += 1;
+                    while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric()) {
+                        self.cursor += 1;
+                    }
+                    self.diagnostic_with(
+                        CODE_NUMBER_OUT_OF_RANGE,
+                        format!(
+                            "`{}` holds no hexadecimal digit",
+                            &self.text[start..self.cursor]
+                        ),
+                        start,
+                        "the digits of a hexadecimal literal are `0-9` and `a-f`: `0xff`",
+                    );
+                } else {
+                    let written = self.text[start..self.cursor].to_string();
+                    self.diagnostic_with(
+                        CODE_NUMBER_OUT_OF_RANGE,
+                        format!("`{written}` holds no digits"),
+                        start,
+                        "a hexadecimal literal names its base and its digits: `0xff`",
+                    );
+                }
+                return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
+            }
+            if matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
+                let stop = self.cursor;
+                while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
+                    self.cursor += 1;
+                }
+                let tail = self.text[stop..self.cursor].to_string();
+                self.diagnostic_with(
+                    CODE_NUMBER_OUT_OF_RANGE,
+                    format!("`{}` is not a hexadecimal number", &self.text[start..self.cursor]),
+                    start,
+                    format!("the digits of a hexadecimal literal are `0-9` and `a-f`; `{tail}` follows the number"),
+                );
+                return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
+            }
             return match u128::from_str_radix(&digits, 16) {
                 Ok(value) => self.push(TokenKind::Int, start, Some(Literal::Int(value))),
                 Err(_) => self.overflow(start, 16),
@@ -698,6 +763,27 @@ impl<'a> Lexer<'a> {
             self.eat_digits(|c| c.is_ascii_digit());
         }
 
+        if matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic() || byte == b'_') {
+            let written = self.text[start..self.cursor].to_string();
+            let stop = self.cursor;
+            while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
+                self.cursor += 1;
+            }
+            let tail = self.text[stop..self.cursor].to_string();
+            self.diagnostic_with(
+                CODE_NUMBER_OUT_OF_RANGE,
+                format!("`{}` is not a number", &self.text[start..self.cursor]),
+                start,
+                format!(
+                    "`{written}` is a number and `{tail}` is a name; a number ends where its digits end"
+                ),
+            );
+            return if is_float {
+                self.push(TokenKind::Float, start, Some(Literal::Float(0.0)))
+            } else {
+                self.push(TokenKind::Int, start, Some(Literal::Int(0)))
+            };
+        }
         let digits = Self::undigits(&self.text[start..self.cursor]);
         if is_float {
             match digits.parse::<f64>() {
@@ -831,6 +917,21 @@ impl<'a> Lexer<'a> {
             '#' => Some((Punct::Hash, 1)),
             _ => None,
         }
+    }
+
+    fn diagnostic_with(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        start: usize,
+        help: impl Into<String>,
+    ) {
+        let span = Span::new(self.file, self.base + start as u32, (self.cursor - start) as u32);
+        self.diagnostics.push(
+            Diagnostic::error(code, message)
+                .with_span(span)
+                .with_help(help),
+        );
     }
 
     fn diagnostic(&mut self, code: &'static str, message: impl Into<String>, start: usize) {
