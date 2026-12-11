@@ -1,6 +1,7 @@
-# Overloading for Dux — a proposal (D40 candidate)
+# Overloading for Dux — a proposal (D40 decided for O1)
 
-Status: **O1 (operator overloading) is decided in — see §3.0 for the
+Status: **O1 (operator overloading) is decided in and logged as DESIGN
+D40 — see §3.0 for the
 owner's four rulings.** The prerequisite — traits that carry type
 arguments (`Add<Rhs, Out>`), with coherence keyed on the arguments — is
 **implemented**: the checker binds a trait's parameters to an `impl`'s
@@ -472,7 +473,13 @@ traded and the answer turned for `>`/`<=`/`>=`), unary `-`/`~` reach
 Fixtures: `operator_overloads` (a `Vec2` multiplied two ways, a `Suit`
 that says what equal means), `operator_compound_assign`, and the
 refusals `operator_without_impl`, `operator_literal_ambiguous`,
-`operator_wrong_arguments`, `unary_without_impl`.
+`operator_wrong_arguments`, `unary_without_impl`. The decision is logged
+as D40 in DESIGN, §3.2 carries the surface row, §4.7 says what it always
+meant now that operators have a second door, `example/overloads.dux` is
+the review sample pinned in both builds, and `docs/stdlib.md` R10 says
+where the words and where the symbols live. There is no `str_eq` in
+`std/` to retire; the two bodies of `sort` are D35's two deliberate
+shapes and stay.
 
 One commit per step, tests per step, each independently shippable.
 Sizes: S ≤ ~300 lines of compiler+tests, M ≈ 300–800, L > 800. Depends on

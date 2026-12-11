@@ -111,9 +111,11 @@ make the two impossible to test apart. Where the prelude and a module offer the 
 ability (`List::reverse` and `algo.reverse`), the prelude's copy is written out.
 
 **R10 — words, not symbols.** `less` not `<`, `push_all` not `+=`, `keep_if` not `filter`
-where a name would collide with a keyword, `first`/`last` not `[0]`/`[^1]`. No operator
-overloading is promised. Names follow the existing library's voice: `starts_with`,
-`split_lines`, `parse_int`, `read_bytes`.
+where a name would collide with a keyword, `first`/`last` not `[0]`/`[^1]`. Operators are
+the traits a type answers (D40), not names a module exports — a module that must name a
+relation names it in words, and a caller who wants the symbol writes the `impl`. Names
+follow the existing library's voice: `starts_with`, `split_lines`, `parse_int`,
+`read_bytes`.
 
 ---
 
