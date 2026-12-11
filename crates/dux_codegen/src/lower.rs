@@ -892,6 +892,7 @@ enum Deferred {
         name: String,
         slots: Vec<(DuxType, PointerValue<'static>)>,
         hidden_context: bool,
+        span: Span,
     },
     /// `defer free(p)` and `defer del(s)`: the memory is handed back at the
     /// end of the function, through the context of the `defer`.
@@ -3138,7 +3139,7 @@ impl Emitter {
                 receiver = Some(ty);
                 continue;
             }
-            if ty.array_info().is_some() {
+            if ty.array_info().is_some() && external {
                 self.refuse_parameter(&key, param, external);
                 return;
             }
@@ -3341,15 +3342,24 @@ impl Emitter {
                 continue;
             };
             let slot = self.alloca(ty, &param.name.name);
-            let core = match argument {
-                BasicValueEnum::IntValue(value) => Core::Int(value),
-                BasicValueEnum::FloatValue(value) => Core::Float(value),
-                BasicValueEnum::PointerValue(value) => Core::Ptr(value),
-                BasicValueEnum::StructValue(value) => Core::Aggregate(value),
-                _ => continue,
-            };
-            if let Some(basic) = (Typed { core, ty }).basic() {
-                let _ = self.builder.build_store(slot, basic);
+            match argument {
+                // A fixed array crosses the boundary whole and then lives at
+                // an address again, exactly like a local array does.
+                BasicValueEnum::ArrayValue(whole) => {
+                    let _ = self.builder.build_store(slot, whole);
+                }
+                other => {
+                    let core = match other {
+                        BasicValueEnum::IntValue(value) => Core::Int(value),
+                        BasicValueEnum::FloatValue(value) => Core::Float(value),
+                        BasicValueEnum::PointerValue(value) => Core::Ptr(value),
+                        BasicValueEnum::StructValue(value) => Core::Aggregate(value),
+                        _ => continue,
+                    };
+                    if let Some(basic) = (Typed { core, ty }).basic() {
+                        let _ = self.builder.build_store(slot, basic);
+                    }
+                }
             }
             self.note_slot(&param.name.name, ty, slot);
             if let Some(scope) = self.scopes.last_mut() {
@@ -5196,6 +5206,7 @@ impl Emitter {
             name: name.to_string(),
             slots,
             hidden_context,
+            span,
         });
     }
 
@@ -5340,6 +5351,7 @@ impl Emitter {
             name: key,
             slots,
             hidden_context: signature.hidden_context,
+            span,
         });
     }
 
@@ -5459,6 +5471,7 @@ impl Emitter {
                 name: String,
                 slots: Vec<(DuxType, PointerValue<'static>)>,
                 hidden_context: bool,
+                span: Span,
             },
             Release {
                 slot: (DuxType, PointerValue<'static>),
@@ -5482,10 +5495,12 @@ impl Emitter {
                     name,
                     slots,
                     hidden_context,
+                    span,
                 } => Owned::Call {
                     name: name.clone(),
                     slots: slots.clone(),
                     hidden_context: *hidden_context,
+                    span: *span,
                 },
                 Deferred::Release { slot, span } => Owned::Release {
                     slot: *slot,
@@ -5512,6 +5527,7 @@ impl Emitter {
                     name,
                     slots,
                     hidden_context,
+                    span,
                 } => {
                     let Some(function) = self.functions.get(name.as_str()).copied() else {
                         continue;
@@ -5519,7 +5535,10 @@ impl Emitter {
                     let mut arguments = Vec::new();
                     let mut ready = true;
                     for (ty, slot) in &slots {
-                        match self.load(*ty, *slot).and_then(|value| value.basic()) {
+                        match self
+                            .load(*ty, *slot)
+                            .and_then(|value| self.passing(value, span))
+                        {
                             Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
                             None => {
                                 ready = false;
@@ -10162,13 +10181,10 @@ impl Emitter {
                 return None;
             }
             let value = self.coerce_implicit(module, value, *parameter, arg.span())?;
-            match value.basic() {
-                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
-                None => {
-                    self.unsupported(arg.span(), "passing this value");
-                    return None;
-                }
-            }
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
         }
         let llvm_params: Vec<BasicMetadataTypeEnum<'static>> = info
             .params
@@ -10328,13 +10344,10 @@ impl Emitter {
                 }
                 value
             };
-            match value.basic() {
-                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
-                None => {
-                    self.unsupported(arg.span(), "passing this value");
-                    return None;
-                }
-            }
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
         }
         if hidden_context {
             let context = self.context_value(span)?;
@@ -10577,13 +10590,10 @@ impl Emitter {
                 return None;
             }
             let value = self.coerce_implicit(module, value, *parameter, arg.span())?;
-            match value.basic() {
-                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
-                None => {
-                    self.unsupported(arg.span(), "passing this value");
-                    return None;
-                }
-            }
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
         }
         if hidden_context {
             let context = self.context_value(span)?;
@@ -11277,6 +11287,31 @@ impl Emitter {
                 .ok();
         }
         value.basic()
+    }
+
+    /// What a call carries to a parameter. A fixed array lives at an address
+    /// but crosses the boundary whole, so it is read out of wherever it was
+    /// standing — the same rule `return` keeps on the way out.
+    fn passing(
+        &mut self,
+        value: Typed,
+        span: Span,
+    ) -> Option<BasicValueEnum<'static>> {
+        if let Some(info) = value.ty.array_info() {
+            let Core::Ptr(at) = value.core else {
+                self.unsupported(span, "passing this array value");
+                return None;
+            };
+            let llvm = info.elem.llvm(self.context).array_type(info.len as u32);
+            return self.builder.build_load(llvm, at, "passarr").ok();
+        }
+        match value.basic() {
+            Some(basic) => Some(basic),
+            None => {
+                self.unsupported(span, "passing this value");
+                None
+            }
+        }
     }
 
     fn load(&mut self, ty: DuxType, slot: PointerValue<'static>) -> Option<Typed> {
@@ -12694,13 +12729,10 @@ impl Emitter {
         let mut arguments = Vec::new();
         for (given, (arg, value)) in params.iter().zip(args.iter().zip(lowered)) {
             let value = self.coerce_implicit(module, value, *given, arg.span())?;
-            match value.basic() {
-                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
-                None => {
-                    self.unsupported(arg.span(), "passing this value");
-                    return None;
-                }
-            }
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
         }
         if hidden_context {
             let context = self.context_value(span)?;
@@ -12797,13 +12829,10 @@ impl Emitter {
         let mut arguments = Vec::new();
         for (given, (arg, value)) in params.iter().zip(args.iter().zip(lowered)) {
             let value = self.coerce_implicit(module, value, *given, arg.span())?;
-            match value.basic() {
-                Some(basic) => arguments.push(BasicMetadataValueEnum::from(basic)),
-                None => {
-                    self.unsupported(arg.span(), "passing this value");
-                    return None;
-                }
-            }
+            let Some(basic) = self.passing(value, arg.span()) else {
+                return None;
+            };
+            arguments.push(BasicMetadataValueEnum::from(basic));
         }
         if hidden_context {
             let context = self.context_value(span)?;

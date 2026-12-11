@@ -154,11 +154,13 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   `continue` leaving a loop body fires that body's defers before it goes. A
   `return` replays the whole chain along its own path and leaves the stack
   standing for the paths that did not return.
-- **A fixed array is not a parameter.** A result crosses the boundary whole:
-  the callee reads the array out of wherever it was standing, the caller
-  builds it standing in a slot of its own, so `zeros<4>() -> [f32; N]` answers
-  and `p[0]` goes on reading it in place. An array written as a *parameter*
-  still reports E0007; pass `&xs`, which is a view.
+- **A fixed array crosses the boundary whole.** A result and a parameter are
+  the same story: the callee reads the array out of wherever it was standing
+  and keeps a copy of its own in a slot, the caller builds it standing in a
+  slot of its own, so `zeros<4>() -> [f32; N]` answers, `total(xs: [i32; 3])`
+  copies, and mutating a parameter leaves the caller's array alone. `&xs` is
+  still how one goes by address, and a C declaration that would take one by
+  value is refused, because C has no such thing.
 - **The context answers with its own functions.** An allocation or a free reads
   the allocator and the deallocator out of the two slots of whatever context is
   current, never a function the compiler picked at the call site — that is what
