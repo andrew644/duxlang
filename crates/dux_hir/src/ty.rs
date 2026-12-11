@@ -1464,7 +1464,7 @@ impl<'a> Checker<'a> {
                                 ),
                             )
                             .with_span(span)
-                            .with_note(format!(
+                            .with_help(format!(
                                 "`impl From<{}, {}>` with a `from` teaches `?` the step",
                                 error.name(),
                                 wants.name()
@@ -1558,7 +1558,8 @@ impl<'a> Checker<'a> {
                         code::TYPE_MISMATCH,
                         format!("a float literal does not fit a `{}`", to.name()),
                     )
-                    .with_note("write `as` to state the conversion you mean"),
+                    .with_label("this is a float, and the type wants a whole number")
+                    .with_help(format!("write `as {}` to state the conversion", to.name())),
                 );
                 to.clone()
             }
@@ -1600,12 +1601,16 @@ impl<'a> Checker<'a> {
                         Diagnostic::error(
                             code::LOSSY_CONVERSION,
                             format!(
-                                "a `{}` does not fit a `{}` for free; write `as {}` for the explicit conversion",
+                                "`{}` does not fit `{}` for free",
                                 from.name(),
-                                to.name(),
                                 to.name()
                             ),
                         )
+                        .with_label("this conversion loses something")
+                        .with_help(format!(
+                            "state the conversion you mean: `value as {}`",
+                            to.name()
+                        ))
                         .with_note("D25: implicit conversion is allowed only when the destination is lossless"),
                     );
                     to.clone()
@@ -1739,11 +1744,12 @@ impl<'a> Checker<'a> {
             Diagnostic::error(
                 code::TYPE_MISMATCH,
                 format!(
-                    "the arms of {what} must agree: `{}` vs `{}`",
+                    "the arms of {what} must agree: expected `{}`, found `{}`",
                     a.name(),
                     b.name()
                 ),
-            ),
+            )
+            .with_label(format!("expected `{}`", a.name())),
         );
         Ty::Opaque
     }
@@ -1828,7 +1834,7 @@ impl<'a> Checker<'a> {
                         symbol(op)
                     ),
                 )
-                .with_note(format!(
+                .with_help(format!(
                     "a trait names the operations it gives; call what `{named}`'s bound names — \
                      `{named}.method({})` — or write the operator into a trait of your own",
                     named
@@ -2628,14 +2634,16 @@ impl<'a> Checker<'a> {
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
                     format!(
-                        "`{written}` needs {}",
+                        "missing {}: `{written}` also wants {}",
+                        if left.len() == 1 { "field" } else { "fields" },
                         left.iter()
                             .map(|field| format!("`{field}`"))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
                 )
-                .with_note("a sum-type value writes every field of its payload"),
+                .with_label("the payload is only partly written")
+                .with_help("a sum-type value writes every field of its payload"),
             );
         }
         self.enum_value(&shape, expected)
@@ -2980,7 +2988,12 @@ impl<'a> Checker<'a> {
                             Diagnostic::error(
                                 code::TYPE_MISMATCH,
                                 format!(
-                                    "the pattern for `{name}` leaves out {}",
+                                    "missing {}: `{name}` also wants {}",
+                                    if missing.len() == 1 {
+                                        "field"
+                                    } else {
+                                        "fields"
+                                    },
                                     missing
                                         .iter()
                                         .map(|field| format!("`{field}`"))
@@ -2988,7 +3001,8 @@ impl<'a> Checker<'a> {
                                         .join(", ")
                                 ),
                             )
-                            .with_note("write every field, or `..` to leave the rest alone"),
+                            .with_label("the pattern is only partly written")
+                            .with_help("write every field, or `..` to leave the rest alone"),
                         );
                     }
                 }
@@ -4115,7 +4129,7 @@ impl<'a> Checker<'a> {
                     code::EMPTY_BODY,
                     format!("the body of `{}` is blank", function.name.name),
                 )
-                .with_note(
+                .with_help(
                     "a body says what to do, and doing nothing says `return`; a function that \
                      lives outside Dux is declared in an `extern \"C\" { }` block",
                 ),
@@ -5155,9 +5169,10 @@ impl<'a> Checker<'a> {
                         *name_span,
                         Diagnostic::error(
                             code::ASSIGN_TO_CONST,
-                            format!("`{name}` is a `const`; it cannot be assigned"),
+                            format!("cannot assign to `{name}`: it is a `const`"),
                         )
-                        .with_note("a `const` is a value, not a place; a variable that changes is a binding"),
+                        .with_label("a `const` is a value, not a place")
+                        .with_help("a value that changes is a binding: `name := value`"),
                     );
                     return;
                 }

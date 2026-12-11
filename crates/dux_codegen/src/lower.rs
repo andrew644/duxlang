@@ -4744,9 +4744,9 @@ impl Emitter {
                 }
                 None => {
                     let message = if self.consts.contains_key(name.as_str()) {
-                        format!("`{name}` is a `const`; it cannot be assigned")
+                        format!("cannot assign to `{name}`: it is a `const`")
                     } else {
-                        format!("`{name}` is not declared in this scope")
+                        format!("cannot find `{name}` in this scope")
                     };
                     self.diagnostics.push(
                         Diagnostic::error(
@@ -5138,9 +5138,10 @@ impl Emitter {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNDECLARED,
-                    format!("`{name}` is not declared in this scope"),
+                    format!("cannot find `{name}` in this scope"),
                 )
-                .with_span(callee.span()),
+                .with_span(callee.span())
+                .with_label("not found in this scope"),
             );
             return;
         };
@@ -8361,15 +8362,27 @@ impl Emitter {
                         return self.variant_value(module, &owner, name, &[], &[], *span, expected);
                     }
                 }
+                if self.functions.contains_key(name.as_str()) || self.signatures.contains_key(name) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            code::UNDECLARED,
+                            format!("cannot find value `{name}` in this scope"),
+                        )
+                        .with_span(*span)
+                        .with_label("this place wants a value")
+                        .with_help(format!(
+                            "`{name}` is a function: write `{name}()` to call it"
+                        )),
+                    );
+                    return None;
+                }
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::UNDECLARED,
-                        format!("`{name}` is not declared in this scope"),
+                        format!("cannot find `{name}` in this scope"),
                     )
                     .with_span(*span)
-                    .with_note(
-                        "the resolver lands at M2; until then an unknown name is reported here",
-                    ),
+                    .with_label("not found in this scope"),
                 );
                 None
             }
@@ -10209,9 +10222,10 @@ impl Emitter {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNDECLARED,
-                    format!("`{name}` is not declared in this scope"),
+                    format!("cannot find `{name}` in this scope"),
                 )
                 .with_span(callee.span())
+                .with_label("not found in this scope")
                 .with_note("methods and prelude functions land at M3"),
             );
             return None;

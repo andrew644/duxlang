@@ -585,7 +585,7 @@ fn constants_fold_adopt_the_annotated_type_and_refuse_to_be_assigned() {
     let errors = build("package main\nconst K: i32 = 1\nfn main() { K = 2 }").unwrap_err();
     assert_eq!(errors[0].code, dux_diag::code::ASSIGN_TO_CONST);
     assert!(
-        errors[0].message.contains("cannot be assigned"),
+        errors[0].message.contains("cannot assign to `K`"),
         "{errors:?}"
     );
 

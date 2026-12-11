@@ -69,7 +69,14 @@ fn an_implicit_lossy_conversion_is_e0200_and_names_as() {
 ",
     );
     assert_eq!(codes_of(&diagnostics), vec!["E0200"]);
-    assert!(diagnostics[0].message.contains("write `as i8`"));
+    assert!(
+        diagnostics[0]
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("as i8")),
+        "{:?}",
+        diagnostics[0]
+    );
     assert!(diagnostics[0].message.contains("for free"));
 }
 
@@ -290,7 +297,13 @@ fn main() {
 ",
     );
     assert_eq!(codes_of(&diagnostics), vec!["E0203"]);
-    assert!(diagnostics[0].message.contains("`MAX` is a `const`"));
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("cannot assign to `MAX`: it is a `const`"),
+        "{:?}",
+        diagnostics[0]
+    );
 }
 
 #[test]
