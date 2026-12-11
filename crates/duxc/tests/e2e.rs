@@ -465,6 +465,29 @@ fn duxc_check(path: &Path) -> Run {
 }
 
 #[test]
+fn the_overloads_example_answers_operators_by_trait_in_both_builds() {
+    let path = Path::new(EXAMPLE_DIR).join("overloads.dux");
+    let scratch = Path::new(SCRATCH_DIR).join("overloads-example");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let expected = "sum 5 7 9\nscaled 2 4 6\ndot 32\nneg -1 -2 -3\neq true false true\nlt true false\nle true false\nge true false\nor 3 and 1 not 4294967294 shl 16\nusage 3\nlattice 7 overloaded\n";
+    for release in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_duxc"));
+        command.arg("run").arg(&path).arg("--out-dir").arg(&scratch);
+        if release {
+            command.arg("--release");
+        }
+        let output = command.output().expect("duxc is runnable");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    }
+}
+
+#[test]
 fn the_generics_example_is_the_m5_proof_that_runs() {
     let path = Path::new(EXAMPLE_DIR).join("generics.dux");
     let scratch = Path::new(SCRATCH_DIR).join("generics-example");

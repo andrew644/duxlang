@@ -1,0 +1,135 @@
+package main
+
+// Operator overloading (docs/overloading.md, D40). The lattice answers
+// first — every number, string and pointer here keeps the operators it
+// always had — and a type of the program's own answers an operator by
+// implementing its trait. The `impl` is chosen by what stands on the
+// right, so one `*` scales a vector by a number and measures two vectors
+// against each other; nothing at the call site says which.
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+impl Add<Vec3, Vec3> for Vec3 {
+    fn add(self, rhs: Vec3) -> Vec3 {
+        return Vec3 {
+            x: self.x + rhs.x,
+            y: self.y + rhs.y,
+            z: self.z + rhs.z,
+        }
+    }
+}
+
+// Scale: the number on the right gives back another vector.
+impl Mul<f32, Vec3> for Vec3 {
+    fn mul(self, k: f32) -> Vec3 {
+        return Vec3 {
+            x: self.x * k,
+            y: self.y * k,
+            z: self.z * k,
+        }
+    }
+}
+
+// Measure: a second vector on the right gives back its length along this
+// one. Same `*`, different `impl`, chosen by the right-hand type.
+impl Mul<Vec3, f32> for Vec3 {
+    fn mul(self, rhs: Vec3) -> f32 {
+        return self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
+    }
+}
+
+impl Neg for Vec3 {
+    fn neg(self) -> Vec3 {
+        return Vec3 {
+            x: 0.0 - self.x,
+            y: 0.0 - self.y,
+            z: 0.0 - self.z,
+        }
+    }
+}
+
+// `==` belongs to `Eq`: an `impl Eq` is how a type says what equal
+// means, and there is no structural comparison to fall back on.
+impl Eq for Vec3 {
+    fn same(self, other: Vec3) -> bool {
+        return self.x == other.x && self.y == other.y && self.z == other.z
+    }
+}
+
+// The ordering ladder rides on `Ord.less`; `>` , `<=` and `>=` trade the
+// operands and turn the answer over, so one method answers the whole run.
+impl Ord for Vec3 {
+    fn less(self, other: Vec3) -> bool {
+        me := self.x * self.x + self.y * self.y + self.z * self.z
+        them := other.x * other.x + other.y * other.y + other.z * other.z
+        return me < them
+    }
+}
+
+// A flag set of its own, answering the bitwise operators the same way a
+// `u32` does — and `|=` is just `|` written against the place it lands.
+struct Flags {
+    bits: u32,
+}
+
+impl BitOr<Flags, Flags> for Flags {
+    fn bit_or(self, rhs: Flags) -> Flags {
+        return Flags { bits: self.bits | rhs.bits }
+    }
+}
+
+impl BitAnd<Flags, Flags> for Flags {
+    fn bit_and(self, rhs: Flags) -> Flags {
+        return Flags { bits: self.bits & rhs.bits }
+    }
+}
+
+impl Not for Flags {
+    fn not(self) -> Flags {
+        return Flags { bits: ~self.bits }
+    }
+}
+
+impl Shl<i32, Flags> for Flags {
+    fn shl(self, far: i32) -> Flags {
+        return Flags { bits: self.bits << far as u32 }
+    }
+}
+
+fn main() {
+    a := Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+    b := Vec3 { x: 4.0, y: 5.0, z: 6.0 }
+
+    sum := a + b
+    println($"sum {sum.x} {sum.y} {sum.z}")
+    scaled := a * 2.0
+    println($"scaled {scaled.x} {scaled.y} {scaled.z}")
+    println($"dot {a * b}")
+    back := -a
+    println($"neg {back.x} {back.y} {back.z}")
+
+    println($"eq {a == a} {a == b} {a != b}")
+    println($"lt {a < b} {b < a}")
+    println($"le {a <= a} {b <= a}")
+    println($"ge {b >= a} {a >= b}")
+
+    src := Flags { bits: 1 }
+    dst := Flags { bits: 2 }
+    both := src | dst
+    println($"or {both.bits} and {(both & src).bits} not {(~src).bits} shl {(src << 4).bits}")
+
+    usage := Flags { bits: 0 }
+    usage |= src
+    usage |= dst
+    println($"usage {usage.bits}")
+
+    // The lattice still answers first: these are the number operators
+    // they always were, untouched by any trait.
+    n := 3 + 4
+    t := "over" + "loaded"
+    println($"lattice {n} {t}")
+}
