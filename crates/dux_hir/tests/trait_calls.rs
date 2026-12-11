@@ -344,9 +344,9 @@ fn main() {
     let found = codes(source);
     assert!(found.contains(&"E0301"), "{found:?}");
     assert!(
-        reports
-            .iter()
-            .any(|d| d.message.contains("`tell` does not answer what `Show.tell` asks")),
+        reports.iter().any(|d| d
+            .message
+            .contains("`tell` does not answer what `Show.tell` asks")),
         "{:?}",
         reports.iter().map(|d| &d.message).collect::<Vec<_>>()
     );

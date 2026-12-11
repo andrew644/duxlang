@@ -229,14 +229,12 @@ impl<'a> Resolver<'a> {
             .with_span(span)
             .with_label(format!("`{written}` defined again here"));
             if let Some(first) = self.declared_at.get(name) {
-                diagnostic =
-                    diagnostic.with_related(*first, format!("previous definition of `{written}` here"));
+                diagnostic = diagnostic
+                    .with_related(*first, format!("previous definition of `{written}` here"));
             }
             self.diagnostics.push(diagnostic);
         }
-        self.declared_at
-            .entry(name.to_string())
-            .or_insert(span);
+        self.declared_at.entry(name.to_string()).or_insert(span);
     }
 
     fn check_main(&mut self) {
@@ -653,7 +651,9 @@ impl<'a> Resolver<'a> {
                 .map(|function| {
                     function.params[given..]
                         .iter()
-                        .map(|parameter| format!("{}: {}", parameter.name.name, parameter.ty.spelled()))
+                        .map(|parameter| {
+                            format!("{}: {}", parameter.name.name, parameter.ty.spelled())
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -664,11 +664,13 @@ impl<'a> Resolver<'a> {
             };
             diagnostic = diagnostic.with_label(label);
             if !asked.is_empty() {
-                let word = if asked.len() == 1 { "argument" } else { "arguments" };
-                diagnostic = diagnostic.with_help(format!(
-                    "provide the {word} `{}`",
-                    asked.join("`, `")
-                ));
+                let word = if asked.len() == 1 {
+                    "argument"
+                } else {
+                    "arguments"
+                };
+                diagnostic =
+                    diagnostic.with_help(format!("provide the {word} `{}`", asked.join("`, `")));
             }
         } else {
             diagnostic = diagnostic
@@ -680,10 +682,8 @@ impl<'a> Resolver<'a> {
                 ));
         }
         if let Some(function) = signature {
-            diagnostic = diagnostic.with_related(
-                function.name.span,
-                format!("`{written}` is defined here"),
-            );
+            diagnostic =
+                diagnostic.with_related(function.name.span, format!("`{written}` is defined here"));
         }
         diagnostic
     }

@@ -715,7 +715,8 @@ impl<'a> Lexer<'a> {
             }
             if matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
                 let stop = self.cursor;
-                while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
+                while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_')
+                {
                     self.cursor += 1;
                 }
                 let tail = self.text[stop..self.cursor].to_string();
@@ -766,7 +767,8 @@ impl<'a> Lexer<'a> {
         if matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic() || byte == b'_') {
             let written = self.text[start..self.cursor].to_string();
             let stop = self.cursor;
-            while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
+            while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_')
+            {
                 self.cursor += 1;
             }
             let tail = self.text[stop..self.cursor].to_string();
@@ -926,7 +928,11 @@ impl<'a> Lexer<'a> {
         start: usize,
         help: impl Into<String>,
     ) {
-        let span = Span::new(self.file, self.base + start as u32, (self.cursor - start) as u32);
+        let span = Span::new(
+            self.file,
+            self.base + start as u32,
+            (self.cursor - start) as u32,
+        );
         self.diagnostics.push(
             Diagnostic::error(code, message)
                 .with_span(span)

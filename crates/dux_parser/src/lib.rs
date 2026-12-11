@@ -681,7 +681,8 @@ impl<'a> Parser<'a> {
         true
     }
 
-    fn enum_decl(&mut self, attributes: Vec<Attribute>) -> EnumDecl {        let start = self.peek().span;
+    fn enum_decl(&mut self, attributes: Vec<Attribute>) -> EnumDecl {
+        let start = self.peek().span;
         self.bump();
         let name = self.expect_ident("enum name");
         let type_params = self.type_params();
@@ -726,7 +727,12 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_close(Punct::RBrace, "expected `}` to close the enum", open, "the variants start here");
+        let end = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the enum",
+            open,
+            "the variants start here",
+        );
         EnumDecl {
             attributes,
             public: false,
@@ -999,7 +1005,12 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        let end = self.expect_close(Punct::RBrace, "expected `}` to close the trait", open, "the methods start here");
+        let end = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the trait",
+            open,
+            "the methods start here",
+        );
         TraitDecl {
             attributes,
             public: false,
@@ -1408,7 +1419,12 @@ impl<'a> Parser<'a> {
                 self.recover_to_next_line();
             }
         }
-        let end = self.expect_close(Punct::RBrace, "expected `}` to close the block", open, "the block starts here");
+        let end = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the block",
+            open,
+            "the block starts here",
+        );
         Block {
             stmts,
             span: start.merge(end),
@@ -1506,13 +1522,10 @@ impl<'a> Parser<'a> {
         }
         let word = token.text(self.sources).to_string();
         self.diagnostics.push(
-            Diagnostic::error(
-                CODE_UNEXPECTED_TOKEN,
-                format!("there is no `{word}` here"),
-            )
-            .with_span(token.span)
-            .with_label("this is a name, not a keyword")
-            .with_help(advice),
+            Diagnostic::error(CODE_UNEXPECTED_TOKEN, format!("there is no `{word}` here"))
+                .with_span(token.span)
+                .with_label("this is a name, not a keyword")
+                .with_help(advice),
         );
         self.bump();
         self.recover_to_next_line();
@@ -2593,13 +2606,12 @@ impl<'a> Parser<'a> {
     fn struct_literal(&mut self, name: String, start: Span) -> Expr {
         let open = self.expect_punct(Punct::LBrace, "expected `{` to open the struct value");
         let fields = self.within_brackets(|parser| parser.struct_fields());
-        let end =
-            self.expect_close(
-                Punct::RBrace,
-                "expected `}` to close the struct value",
-                open,
-                "the value starts here",
-            );
+        let end = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the struct value",
+            open,
+            "the value starts here",
+        );
         Expr::StructLiteral {
             name,
             args: Vec::new(),
@@ -2688,13 +2700,12 @@ impl<'a> Parser<'a> {
             }
             arms.push(arm);
         }
-        let close =
-            self.expect_close(
-                Punct::RBrace,
-                "expected `}` to close the `match` arms",
-                open,
-                "the arms start here",
-            );
+        let close = self.expect_close(
+            Punct::RBrace,
+            "expected `}` to close the `match` arms",
+            open,
+            "the arms start here",
+        );
         (arms, open.merge(close))
     }
 
@@ -3275,13 +3286,10 @@ impl<'a> Parser<'a> {
             token.kind.describe()
         };
         self.diagnostics.push(
-            Diagnostic::error(
-                CODE_UNEXPECTED_TOKEN,
-                format!("{message}, found {found}"),
-            )
-            .with_label(suggestion(message, &found))
-            .with_span(token.span)
-            .with_related(opened, where_.to_string()),
+            Diagnostic::error(CODE_UNEXPECTED_TOKEN, format!("{message}, found {found}"))
+                .with_label(suggestion(message, &found))
+                .with_span(token.span)
+                .with_related(opened, where_.to_string()),
         );
         token.span
     }

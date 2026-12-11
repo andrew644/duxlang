@@ -108,7 +108,10 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                     diagnostics.push(
                         Diagnostic::error(
                             code::DUPLICATE_DEFINITION,
-                            format!("the name `{}` is defined more than once", definition.name.name),
+                            format!(
+                                "the name `{}` is defined more than once",
+                                definition.name.name
+                            ),
                         )
                         .with_span(definition.name.span)
                         .with_label(format!("`{}` defined again here", definition.name.name))

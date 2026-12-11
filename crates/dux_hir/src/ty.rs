@@ -525,7 +525,10 @@ impl Coverage {
                 span,
                 Diagnostic::error(
                     code::NON_EXHAUSTIVE,
-                    format!("non-exhaustive patterns: no arm of this `match` reaches a `{}`", subject.name()),
+                    format!(
+                        "non-exhaustive patterns: no arm of this `match` reaches a `{}`",
+                        subject.name()
+                    ),
                 )
                 .with_label("no pattern covers a value here")
                 .with_help("add an arm that reaches everything the others leave: `_ => todo!()`"),
@@ -1561,7 +1564,9 @@ impl<'a> Checker<'a> {
                         format!("expected `bool`, found the number {literal}"),
                     )
                     .with_label("this place answers `true` or `false`")
-                    .with_help("write `true` or `false`, or compare against what you mean: `value != 0`"),
+                    .with_help(
+                        "write `true` or `false`, or compare against what you mean: `value != 0`",
+                    ),
                 );
                 to.clone()
             }
@@ -1575,8 +1580,8 @@ impl<'a> Checker<'a> {
                     )
                     .with_label("this number is too big for the type it is asked for");
                     if let Some((first, last)) = to.bounds() {
-                        diagnostic =
-                            diagnostic.with_note(format!("a `{}` holds {first} through {last}", to.name()));
+                        diagnostic = diagnostic
+                            .with_note(format!("a `{}` holds {first} through {last}", to.name()));
                     }
                     self.report(span, diagnostic);
                     to.clone()
@@ -2081,25 +2086,20 @@ impl<'a> Checker<'a> {
                     span,
                     Diagnostic::error(
                         code::AMBIGUOUS_OPERATOR,
-                        format!(
-                            "this `{symbol}` on `{}` could mean {options}",
-                            base.name()
-                        ),
+                        format!("this `{symbol}` on `{}` could mean {options}", base.name()),
                     )
                     .with_label("more than one `impl` answers for these types")
-                    .with_note(
-                        "an untyped literal is not enough to say which `impl` is meant",
-                    )
-                    .with_help("write the argument's type, or cast the literal to the type you mean"),
+                    .with_note("an untyped literal is not enough to say which `impl` is meant")
+                    .with_help(
+                        "write the argument's type, or cast the literal to the type you mean",
+                    ),
                 );
                 return Some(Ty::Opaque);
             }
         }
         let short = named.rsplit('.').next().unwrap_or(short);
         if candidates > 0 {
-            let right = other
-                .map(Ty::name)
-                .unwrap_or_else(|| "nothing".to_string());
+            let right = other.map(Ty::name).unwrap_or_else(|| "nothing".to_string());
             self.report(
                 span,
                 Diagnostic::error(code::NO_OPERATOR_IMPL, words)
@@ -2202,9 +2202,8 @@ impl<'a> Checker<'a> {
         )
         .with_label("these two values do not meet at this operator");
         if op == BinaryOp::Add {
-            diagnostic = diagnostic.with_help(
-                "text is written with `$\"..\"`, and a number walks into it on its own",
-            );
+            diagnostic = diagnostic
+                .with_help("text is written with `$\"..\"`, and a number walks into it on its own");
         }
         self.report(span, diagnostic);
         Ty::Opaque
@@ -2528,7 +2527,11 @@ impl<'a> Checker<'a> {
             return Ty::Opaque;
         };
         let Some((_, payload)) = shape.variant(variant).map(|(i, p)| (i, p.clone())) else {
-            let names: Vec<&str> = shape.variants.iter().map(|(name, _)| name.as_str()).collect();
+            let names: Vec<&str> = shape
+                .variants
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
             let mut diagnostic = Diagnostic::error(
                 code::UNDECLARED,
                 format!("no variant `{variant}` found for `{owner}`"),
@@ -2907,7 +2910,8 @@ impl<'a> Checker<'a> {
                         *span,
                     );
                     false
-                }                None => {
+                }
+                None => {
                     self.define(&name.name, subject.clone(), false);
                     true
                 }
@@ -3102,7 +3106,11 @@ impl<'a> Checker<'a> {
             return None;
         };
         let Some(payload) = shape.variant(variant).map(|(_, payload)| payload.clone()) else {
-            let names: Vec<&str> = shape.variants.iter().map(|(name, _)| name.as_str()).collect();
+            let names: Vec<&str> = shape
+                .variants
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
             let mut diagnostic = Diagnostic::error(
                 code::UNDECLARED,
                 format!("no variant `{variant}` found for `{owner}`"),
@@ -3307,9 +3315,8 @@ impl<'a> Checker<'a> {
                         None => {
                             let count = elements.len();
                             let name = Ty::Tuple(elements).name();
-                            let members: Vec<String> = (0..count)
-                                .map(|at| format!("`.{at}`"))
-                                .collect();
+                            let members: Vec<String> =
+                                (0..count).map(|at| format!("`.{at}`")).collect();
                             let members = if members.is_empty() {
                                 "nothing".to_string()
                             } else {
@@ -3583,7 +3590,13 @@ impl<'a> Checker<'a> {
             None => self
                 .generic_structs
                 .get(owner)
-                .map(|record| record.fields.iter().map(|(known, _)| known.as_str()).collect())
+                .map(|record| {
+                    record
+                        .fields
+                        .iter()
+                        .map(|(known, _)| known.as_str())
+                        .collect()
+                })
                 .unwrap_or_default(),
         };
         known.sort_unstable();
@@ -4001,35 +4014,35 @@ impl<'a> Checker<'a> {
                     .cloned()
                 {
                     if signature.check_arguments && signature.params.len() != args.len() {
-                    let mut arity = Diagnostic::error(
-                        code::WRONG_ARITY,
-                        format!(
-                            "`{owner}.{}` takes {} arguments, but {} {} supplied",
-                            name.name,
-                            signature.params.len(),
-                            args.len(),
-                            if args.len() == 1 {
-                                "argument was"
-                            } else {
-                                "arguments were"
-                            }
-                        ),
-                    )
-                    .with_label("a method's receiver is written before the dot, not inside it");
-                    if args.len() > signature.params.len() {
-                        arity = arity.with_help(format!(
-                            "leave the extra argument(s) out: `{}` takes {}",
-                            name.name,
-                            signature.params.len()
-                        ));
-                    } else {
-                        arity = arity.with_help(format!(
-                            "give `{}` the {} argument(s) it takes",
-                            name.name,
-                            signature.params.len()
-                        ));
-                    }
-                    self.report(name.span, arity);
+                        let mut arity = Diagnostic::error(
+                            code::WRONG_ARITY,
+                            format!(
+                                "`{owner}.{}` takes {} arguments, but {} {} supplied",
+                                name.name,
+                                signature.params.len(),
+                                args.len(),
+                                if args.len() == 1 {
+                                    "argument was"
+                                } else {
+                                    "arguments were"
+                                }
+                            ),
+                        )
+                        .with_label("a method's receiver is written before the dot, not inside it");
+                        if args.len() > signature.params.len() {
+                            arity = arity.with_help(format!(
+                                "leave the extra argument(s) out: `{}` takes {}",
+                                name.name,
+                                signature.params.len()
+                            ));
+                        } else {
+                            arity = arity.with_help(format!(
+                                "give `{}` the {} argument(s) it takes",
+                                name.name,
+                                signature.params.len()
+                            ));
+                        }
+                        self.report(name.span, arity);
                         for argument in args {
                             let _ = self.infer(argument);
                         }
@@ -4645,10 +4658,7 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::AMBIGUOUS_TRAIT_METHOD,
-                    format!(
-                        "there is more than one `impl {named}` for {}",
-                        stood.name()
-                    ),
+                    format!("there is more than one `impl {named}` for {}", stood.name()),
                 )
                 .with_label("the call cannot say which `impl` it means")
                 .with_note(
@@ -4662,7 +4672,10 @@ impl<'a> Checker<'a> {
                 span,
                 Diagnostic::error(
                     code::NO_TRAIT_IMPL,
-                    format!("the trait bound `{}: {named}` is not satisfied", stood.name()),
+                    format!(
+                        "the trait bound `{}: {named}` is not satisfied",
+                        stood.name()
+                    ),
                 )
                 .with_label("unsatisfied trait bound")
                 .with_note(format!(
@@ -4941,7 +4954,10 @@ impl<'a> Checker<'a> {
                     span,
                     Diagnostic::error(
                         code::BOUND_NOT_SATISFIED,
-                        format!("the trait bound `{}: {named}` is not satisfied", given.name()),
+                        format!(
+                            "the trait bound `{}: {named}` is not satisfied",
+                            given.name()
+                        ),
                     )
                     .with_label("unsatisfied trait bound")
                     .with_note(format!("`{param}` was written to require `{named}`"))
@@ -4965,7 +4981,10 @@ impl<'a> Checker<'a> {
             span,
             Diagnostic::error(
                 code::NO_TRAIT_IMPL,
-                format!("the trait bound `{}: {named}` is not satisfied", given.name()),
+                format!(
+                    "the trait bound `{}: {named}` is not satisfied",
+                    given.name()
+                ),
             )
             .with_label("unsatisfied trait bound")
             .with_note(format!("`{param}` was written to require `{named}`"))

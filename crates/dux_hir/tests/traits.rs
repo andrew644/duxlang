@@ -62,7 +62,8 @@ fn an_impl_missing_a_required_method_is_refused() {
     let found = diagnose(&source);
     assert!(
         found.iter().any(|d| d.code == "E0301"
-            && d.message.contains("`show` is missing from `impl Show for Point`")
+            && d.message
+                .contains("`show` is missing from `impl Show for Point`")
             && d.message.contains("impl Show for Point")),
         "{found:?}"
     );

@@ -3,6 +3,24 @@ use std::path::PathBuf;
 
 use dux_driver::BoundsCheck;
 
+/// What duxc answers to in the first argument after the program name.
+const COMMANDS: [&str; 9] = [
+    "version", "help", "check", "build", "run", "test", "fmt", "cimports", "lsp",
+];
+
+/// What duxc answers to in an option, without the leading marks.
+const OPTIONS: [&str; 9] = [
+    "version",
+    "help",
+    "out-dir",
+    "release",
+    "bounds-check",
+    "emit",
+    "target",
+    "check",
+    "json",
+];
+
 pub const USAGE: &str = "\
 dux — a small systems language for games
 
@@ -100,7 +118,12 @@ impl UsageError {
     pub fn message(&self) -> String {
         match self {
             UsageError::NoCommand => "expected a command".to_string(),
-            UsageError::UnknownCommand(name) => format!("unknown command `{name}`"),
+            UsageError::UnknownCommand(name) => match dux_diag::similar_name(name, COMMANDS) {
+                Some(meant) => {
+                    format!("unknown command `{name}`: a command close to it is `{meant}`")
+                }
+                None => format!("unknown command `{name}`"),
+            },
             UsageError::MissingFile(command) => {
                 format!("`{command}` expects a .dux file")
             }
@@ -111,7 +134,16 @@ impl UsageError {
                 format!("`-bounds-check={value}` is not one of auto, on, off")
             }
             UsageError::MissingValue(option) => format!("`{option}` expects a value"),
-            UsageError::ExpectedOption(text) => format!("unexpected argument `{text}`"),
+            UsageError::ExpectedOption(text) => {
+                match dux_diag::similar_name(text.trim_start_matches('-'), OPTIONS) {
+                    Some(meant) => {
+                        format!(
+                            "unexpected argument `{text}`: an option close to it is `--{meant}`"
+                        )
+                    }
+                    None => format!("unexpected argument `{text}`"),
+                }
+            }
         }
     }
 }
@@ -319,6 +351,22 @@ mod tests {
 
     fn argv(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_command_and_an_option_spelled_nearly_right_are_named() {
+        assert_eq!(
+            UsageError::UnknownCommand("bulid".to_string()).message(),
+            "unknown command `bulid`: a command close to it is `build`"
+        );
+        assert_eq!(
+            UsageError::ExpectedOption("--relase".to_string()).message(),
+            "unexpected argument `--relase`: an option close to it is `--release`"
+        );
+        assert_eq!(
+            UsageError::UnknownCommand("ship".to_string()).message(),
+            "unknown command `ship`"
+        );
     }
 
     #[test]

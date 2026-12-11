@@ -191,9 +191,7 @@ pub fn render(sources: &SourceMap, diagnostic: &Diagnostic) -> String {
         .flatten()
         .chain(diagnostic.related.iter().map(|(span, _)| *span))
         .map(|span| sources.line_col(span.file, span.start).0)
-        .fold(1usize, |wide, line| {
-            wide.max(line.to_string().len())
-        });
+        .fold(1usize, |wide, line| wide.max(line.to_string().len()));
 
     if let Some(span) = diagnostic.span {
         out.push_str(&snippet(
@@ -259,7 +257,11 @@ pub fn similar_name<'a>(
         if distance > budget && !spelled_alike {
             continue;
         }
-        let rank = if spelled_alike { distance } else { distance + 100 };
+        let rank = if spelled_alike {
+            distance
+        } else {
+            distance + 100
+        };
         if best.is_none_or(|(known, _)| rank < known) {
             best = Some((rank, candidate));
         }

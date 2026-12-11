@@ -125,8 +125,12 @@ fn cannot_read(named: &Path, entry: &Path, error: std::io::Error) -> Diagnostic 
     if named.is_dir() {
         diagnostic = diagnostic.with_help("name the file to build, or write `main.dux` there");
     } else if let Some(name) = entry.file_name().and_then(|name| name.to_str()) {
-        if let Some(meant) = similar_name(name, beside.iter().map(String::as_str)) {
-            diagnostic = diagnostic.with_help(format!("`{meant}` is written where it looked"));
+        // A short name is one key away from everything else in the directory,
+        // so a near thing is only worth saying when there is enough of it.
+        if name.trim_end_matches(".dux").len() >= 4 {
+            if let Some(meant) = similar_name(name, beside.iter().map(String::as_str)) {
+                diagnostic = diagnostic.with_help(format!("`{meant}` is written where it looked"));
+            }
         }
     }
     if !beside.is_empty() && beside.len() <= 8 {

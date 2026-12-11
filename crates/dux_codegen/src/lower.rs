@@ -8374,7 +8374,8 @@ impl Emitter {
                         return self.variant_value(module, &owner, name, &[], &[], *span, expected);
                     }
                 }
-                if self.functions.contains_key(name.as_str()) || self.signatures.contains_key(name) {
+                if self.functions.contains_key(name.as_str()) || self.signatures.contains_key(name)
+                {
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::UNDECLARED,
