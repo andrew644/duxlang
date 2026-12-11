@@ -199,10 +199,26 @@ impl<'a> Parser<'a> {
                                 );
                                 self.recover_to_top_level();
                             } else {
-                                self.error(
-                                    &token,
-                                    "expected `fn`, `const`, `global`, `struct`, `enum`, `trait` or `impl` at top level",
-                                );
+                                match match token.kind {
+                                    TokenKind::Ident => borrowed_word(token.text(self.sources)),
+                                    _ => None,
+                                } {
+                                    Some(advice) => {
+                                        let word = token.text(self.sources).to_string();
+                                        self.diagnostics.push(
+                                            Diagnostic::error(
+                                                CODE_UNEXPECTED_TOKEN,
+                                                format!("there is no `{word}` at top level"),
+                                            )
+                                            .with_span(token.span)
+                                            .with_help(advice),
+                                        );
+                                    }
+                                    None => self.error(
+                                        &token,
+                                        "expected `fn`, `const`, `global`, `struct`, `enum`, `trait` or `impl` at top level",
+                                    ),
+                                }
                                 self.recover_to_top_level();
                             }
                         }
@@ -1430,9 +1446,47 @@ impl<'a> Parser<'a> {
                 let span = block.span;
                 Stmt::Block { block, span }
             }
-            TokenKind::Ident => self.binding_or_effect(),
+            TokenKind::Ident => {
+                if self.refuse_borrowed_word() {
+                    return Stmt::Error { span: token.span };
+                }
+                self.binding_or_effect()
+            }
             _ => self.binding_or_effect(),
         }
+    }
+
+    /// A word a program brought from another language, written where only a
+    /// name can stand: `let x = 1` says what its writer meant, and dux answers
+    /// with the spelling it wants. The word is swallowed so the rest of the
+    /// statement reads whole.
+    fn refuse_borrowed_word(&mut self) -> bool {
+        let token = self.peek().clone();
+        if token.kind != TokenKind::Ident {
+            return false;
+        }
+        let Some(advice) = borrowed_word(token.text(self.sources)) else {
+            return false;
+        };
+        let Some(next) = self.peek_at(1) else {
+            return false;
+        };
+        if next.kind != TokenKind::Ident || next.newline_before {
+            return false;
+        }
+        let word = token.text(self.sources).to_string();
+        self.diagnostics.push(
+            Diagnostic::error(
+                CODE_UNEXPECTED_TOKEN,
+                format!("there is no `{word}` here"),
+            )
+            .with_span(token.span)
+            .with_label("this is a name, not a keyword")
+            .with_help(advice),
+        );
+        self.bump();
+        self.recover_to_next_line();
+        true
     }
 
     fn binding_or_effect(&mut self) -> Stmt {
@@ -3246,6 +3300,21 @@ impl<'a> Parser<'a> {
     fn error_at(&mut self, span: Span, message: impl Into<String>) {
         self.diagnostics
             .push(Diagnostic::error(CODE_UNEXPECTED_TOKEN, message).with_span(span));
+    }
+}
+
+/// A word the program brought with it from another language, and the spelling
+/// dux wants in its place.
+fn borrowed_word(text: &str) -> Option<&'static str> {
+    match text {
+        "let" | "var" | "val" => Some("a name takes its value with `:=`: `x := 1`"),
+        "func" | "function" | "def" => Some("a function is written `fn name()`"),
+        "class" | "interface" => {
+            Some("data is declared with `struct`, and shared behaviour with `trait`")
+        }
+        "elif" => Some("a further condition is written `else if`"),
+        "end" | "endif" | "endfunc" => Some("a block is closed with `}`"),
+        _ => None,
     }
 }
 

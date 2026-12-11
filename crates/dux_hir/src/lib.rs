@@ -578,6 +578,15 @@ impl<'a> Resolver<'a> {
         if name == "_" || self.find(name).is_some() {
             return;
         }
+        if name == "self" {
+            self.diagnostics.push(
+                Diagnostic::error(code::UNDECLARED, "`self` is not there in this function")
+                    .with_span(span)
+                    .with_label("this function was written without a receiver")
+                    .with_help("write `fn name(self)` to take the value the method stands on"),
+            );
+            return;
+        }
         let mut diagnostic = Diagnostic::error(
             code::UNDECLARED,
             format!("cannot find `{name}` in this scope"),

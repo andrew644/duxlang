@@ -3257,23 +3257,38 @@ impl<'a> Checker<'a> {
                     Ty::Tuple(elements) => match elements.get(*index as usize) {
                         Some(element) => element.clone(),
                         None => {
-                            self.error(
-                                code::TYPE_MISMATCH,
-                                format!(
-                                    "a `{}` has no member `.{index}`",
-                                    Ty::Tuple(elements).name()
-                                ),
+                            let count = elements.len();
+                            let name = Ty::Tuple(elements).name();
+                            let members: Vec<String> = (0..count)
+                                .map(|at| format!("`.{at}`"))
+                                .collect();
+                            let members = if members.is_empty() {
+                                "nothing".to_string()
+                            } else {
+                                members.join(", ")
+                            };
+                            self.report(
                                 *span,
+                                Diagnostic::error(
+                                    code::TYPE_MISMATCH,
+                                    format!("`{name}` has no member `.{index}`"),
+                                )
+                                .with_label(format!("this tuple has {members}"))
+                                .with_help(format!("reach one of {members}")),
                             );
                             Ty::Opaque
                         }
                     },
                     Ty::Opaque => Ty::Opaque,
                     other => {
-                        self.error(
-                            code::TYPE_MISMATCH,
-                            format!("there is no positional access on `{}`", other.name()),
+                        self.report(
                             *span,
+                            Diagnostic::error(
+                                code::TYPE_MISMATCH,
+                                format!("`{}` has no member `.{index}`", other.name()),
+                            )
+                            .with_label(format!("a `{}` is not reached by position", other.name()))
+                            .with_help("only a tuple is reached by position: `(a.0, a.1)`"),
                         );
                         Ty::Opaque
                     }
