@@ -1414,9 +1414,9 @@ fn main() {
     assert_eq!(errors[0].code, dux_diag::code::TYPE_MISMATCH, "{errors:?}");
     assert!(
         errors[0]
-            .note
+            .help
             .as_deref()
-            .is_some_and(|note| note.contains("immutable")),
+            .is_some_and(|help| help.contains("immutable")),
         "{:?}",
         errors[0].note
     );

@@ -2068,7 +2068,7 @@ impl Emitter {
                             format!("what `{owner}::{variant}` holds is not written anywhere"),
                         )
                         .with_span(span)
-                        .with_note("say what it holds: `Option<i32> = None`, or give it a payload"),
+                        .with_help("say what it holds: `Option<i32> = None`, or give it a payload"),
                     );
                     return None;
                 };
@@ -3379,13 +3379,21 @@ impl Emitter {
         }
         match self.result_ty {
             Some(ty) => {
+                let name = function.name.name.to_string();
+                let closes = Span::new(
+                    function.body.span.file,
+                    function.body.span.end().saturating_sub(1),
+                    1,
+                );
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
-                        format!("not all paths return a value from `{}`", function.name.name),
+                        format!("not all paths return a value from `{name}`"),
                     )
                     .with_span(function.name.span)
-                    .with_note("the checker takes over path analysis at M2"),
+                    .with_label("the last path answers with nothing")
+                    .with_related(closes, "the last statement runs off the end here")
+                    .with_help("close every path with a value: `return value`"),
                 );
                 let zero = ty.llvm(self.context).const_zero();
                 let _ = self.builder.build_return(Some(&zero));
@@ -4019,7 +4027,7 @@ impl Emitter {
                                 fields.len()
                             ),
                         )
-                        .with_note("name them all, or write `..` for the rest")
+                        .with_help("name them all, or write `..` for the rest")
                         .with_span(*span),
                     );
                     self.br(declined);
@@ -4804,7 +4812,7 @@ impl Emitter {
                             "`*` writes through a pointer to one value",
                         )
                         .with_span(operand.span())
-                        .with_note("a `rawptr` is written through a `*T`: cast it with `as` first"),
+                        .with_help("a `rawptr` is written through a `*T`: cast it with `as` first"),
                     );
                     return;
                 }
@@ -6177,10 +6185,10 @@ impl Emitter {
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
-                        "a `string` does not write through its bytes".to_string(),
+                        "cannot write through a `string`: its bytes are immutable".to_string(),
                     )
                     .with_span(base_span)
-                    .with_note("strings are immutable; make a `[]u8` if the bytes are yours"),
+                    .with_help("strings are immutable; make a `[]u8` if the bytes are yours"),
                 );
                 return None;
             }
@@ -8654,7 +8662,7 @@ impl Emitter {
                                 "`&` takes the address of a binding, a field or an element",
                             )
                             .with_span(operand.span())
-                            .with_note("a temporary has no address to keep: bind it first"),
+                            .with_help("a temporary has no address to keep: bind it first"),
                         );
                         None
                     }
@@ -10074,7 +10082,7 @@ impl Emitter {
             "`&` takes the address of a binding, a field, an element or a function",
         )
         .with_span(operand.span())
-        .with_note("a temporary has no address to keep: bind it first")
+        .with_help("a temporary has no address to keep: bind it first")
     }
 
     /// The address of the function kept under `named`, and the shape calling

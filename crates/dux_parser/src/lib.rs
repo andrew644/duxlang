@@ -1779,7 +1779,10 @@ impl<'a> Parser<'a> {
                         "an interpolated hole is missing its `}`",
                     )
                     .with_span(start)
-                    .with_note("a literal `{{` is written `{{{{`"),
+                    .with_label("this hole never closes")
+                    .with_help(
+                        "a hole holds one expression between `{` and `}`; a `\"` written inside a hole ends the string, and a brace written for itself is doubled: `{{`",
+                    ),
                 );
                 plain.push_str(&inner[index..]);
                 break;
