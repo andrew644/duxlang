@@ -1,0 +1,17 @@
+len 5 squared 25
+add { x: 4, y: 6 }
+sub { x: 2, y: 2 }
+scale { x: 2.5, y: 5 }
+dot 11 named 11
+div { x: 1.5, y: 2 }
+neg { x: -3, y: -4 }
+eq true false
+unit 0.6 0.8 1
+zero 0
+distance 5
+lerp { x: 5, y: 10 }
+min { x: 1, y: 2 } max { x: 3, y: 4 }
+moved 11 2 0
+cross 0 0 1
+perp 0
+unit3 1 len3 7

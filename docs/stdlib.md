@@ -180,6 +180,7 @@ std/sort       ordering a slice                                   import "std/so
 std/search     finding in a slice                                 import "std/search"
 std/algo       walking, filling, reshaping a slice                import "std/algo"
 std/math       numeric helpers AoC reaches for                    import "std/math"
+std/vec        Vec2/Vec3: positions, velocities, directions       import "std/vec"
 std/mem        Arena                                              (unchanged)
 std/c          C text across the boundary                         (unchanged)
 std/fmt        println/print by name                              (unchanged)

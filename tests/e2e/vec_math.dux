@@ -1,0 +1,36 @@
+package main
+import "std/vec"
+
+fn main() {
+    a := vec.Vec2 { x: 3.0, y: 4.0 }
+    println($"len {a.length()} squared {a.length_squared()}")
+    b := vec.Vec2 { x: 1.0, y: 2.0 }
+    println($"add {a + b}")
+    println($"sub {a - b}")
+    println($"scale {b * 2.5}")
+    println($"dot {a * b} named {a.dot(b)}")
+    println($"div {a / 2.0}")
+    println($"neg {-a}")
+    println($"eq {a == a} {a == b}")
+    n := a.normalize()
+    println($"unit {n.x} {n.y} {n.length()}")
+    println($"zero {vec.Vec2 { x: 0.0, y: 0.0 }.normalize().length()}")
+    println($"distance {a.distance(vec.Vec2 { x: 0.0, y: 0.0 })}")
+    from := vec.Vec2 { x: 0.0, y: 0.0 }
+    to := vec.Vec2 { x: 10.0, y: 20.0 }
+    println($"lerp {from.lerp(to, 0.5)}")
+    println($"min {b.min(a)} max {b.max(a)}")
+    // The spelling the ruling was drawn for: the velocity's contribution
+    // for half a second, added to the position.
+    pos := vec.Vec3 { x: 10.0, y: 0.0, z: 0.0 }
+    vel := vec.Vec3 { x: 2.0, y: 4.0, z: 0.0 }
+    dt: f32 = 0.5
+    moved := pos + vel * dt
+    println($"moved {moved.x} {moved.y} {moved.z}")
+    x_axis := vec.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    y_axis := vec.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    up := x_axis.cross(y_axis)
+    println($"cross {up.x} {up.y} {up.z}")
+    println($"perp {x_axis.dot(y_axis)}")
+    println($"unit3 {y_axis.normalize().y} len3 {vec.Vec3 { x: 2.0, y: 3.0, z: 6.0 }.length()}")
+}

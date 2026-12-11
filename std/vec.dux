@@ -1,0 +1,233 @@
+// `std/vec`. The vector arithmetic for the things a program moves around:
+// a position, a velocity, a direction. Everything here is a value — two or
+// three `f32`s that copy, travel in registers and live in a slot like any
+// other record — and nothing in the module allocates, so no function asks
+// for a context.
+//
+// The operators answer by trait (D40). `+` and `-` walk component-wise;
+// `*` reads what stands on the right — a number scales the vector, another
+// vector measures it (the dot product) — so `pos + vel * dt` is written
+// once and means what it says; `/` parts by a scalar; `-v` turns the arrow
+// around; `==` says every component matches exactly. Two vectors that mean
+// the same place by different routes rarely match there — that question
+// belongs to `distance`, not to `==`.
+//
+// `normalize` is total: the zero vector has no direction to keep and comes
+// back zero rather than as a lane full of `NaN`.
+import "std/math"
+
+// The lesser and the greater of two numbers — the component-wise `min`
+// and `max` below read one per component, and `std/search`'s `min` asks a
+// whole slice, which is a different question.
+fn lesser(a: f32, b: f32) -> f32 {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn greater(a: f32, b: f32) -> f32 {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+pub struct Vec2 {
+    x: f32,
+    y: f32,
+}
+
+pub struct Vec3 {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+// The sum: the walk to `rhs` taken from here.
+impl Add<Vec2, Vec2> for Vec2 {
+    fn add(self, rhs: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + rhs.x, y: self.y + rhs.y }
+    }
+}
+
+// The difference: the walk from `rhs` to here.
+impl Sub<Vec2, Vec2> for Vec2 {
+    fn sub(self, rhs: Vec2) -> Vec2 {
+        return Vec2 { x: self.x - rhs.x, y: self.y - rhs.y }
+    }
+}
+
+// Scale: the same arrow, `k` times as long (or, when `k` is negative, as
+// long the other way).
+impl Mul<f32, Vec2> for Vec2 {
+    fn mul(self, k: f32) -> Vec2 {
+        return Vec2 { x: self.x * k, y: self.y * k }
+    }
+}
+
+// Measure: how much of `rhs` points along this. The dot product, wearing
+// the same `*` as scaling — the right-hand type says which is asked.
+impl Mul<Vec2, f32> for Vec2 {
+    fn mul(self, rhs: Vec2) -> f32 {
+        return self.x * rhs.x + self.y * rhs.y
+    }
+}
+
+// The other scale: dividing by a scalar is scaling by its length's
+// inverse, written the way it is thought.
+impl Div<f32, Vec2> for Vec2 {
+    fn div(self, k: f32) -> Vec2 {
+        return Vec2 { x: self.x / k, y: self.y / k }
+    }
+}
+
+impl Neg for Vec2 {
+    fn neg(self) -> Vec2 {
+        return Vec2 { x: 0.0 - self.x, y: 0.0 - self.y }
+    }
+}
+
+// Exact, component for component — see the header for what to ask instead.
+impl Eq for Vec2 {
+    fn same(self, other: Vec2) -> bool {
+        return self.x == other.x && self.y == other.y
+    }
+}
+
+impl Vec2 {
+    // The square of the length: the comparison `length` answers without
+    // the root, which is what "which is nearer" and "inside the radius"
+    // actually need.
+    fn length_squared(self) -> f32 {
+        return self * self
+    }
+
+    // The length: the distance from the origin.
+    fn length(self) -> f32 {
+        return math.sqrt(self.length_squared())
+    }
+
+    // How far apart two positions are.
+    fn distance(self, other: Vec2) -> f32 {
+        return (self - other).length()
+    }
+
+    // The named sibling of `*`, for a call that reads better than an
+    // operator — the same measure either way.
+    fn dot(self, rhs: Vec2) -> f32 {
+        return self * rhs
+    }
+
+    // The same arrow, one unit long: the direction, with the length left
+    // behind. The zero vector stays zero.
+    fn normalize(self) -> Vec2 {
+        len := self.length()
+        if len == 0.0 {
+            return Vec2 { x: 0.0, y: 0.0 }
+        }
+        return self / len
+    }
+
+    // Part of the way from here to `other`: none at `t = 0.0`, all of it
+    // at `t = 1.0`, and the arithmetic runs on the operators like anywhere
+    // else.
+    fn lerp(self, other: Vec2, t: f32) -> Vec2 {
+        return self + (other - self) * t
+    }
+
+    // Component-wise: the corner two corners share.
+    fn min(self, rhs: Vec2) -> Vec2 {
+        return Vec2 { x: lesser(self.x, rhs.x), y: lesser(self.y, rhs.y) }
+    }
+
+    fn max(self, rhs: Vec2) -> Vec2 {
+        return Vec2 { x: greater(self.x, rhs.x), y: greater(self.y, rhs.y) }
+    }
+}
+
+impl Add<Vec3, Vec3> for Vec3 {
+    fn add(self, rhs: Vec3) -> Vec3 {
+        return Vec3 { x: self.x + rhs.x, y: self.y + rhs.y, z: self.z + rhs.z }
+    }
+}
+
+impl Sub<Vec3, Vec3> for Vec3 {
+    fn sub(self, rhs: Vec3) -> Vec3 {
+        return Vec3 { x: self.x - rhs.x, y: self.y - rhs.y, z: self.z - rhs.z }
+    }
+}
+
+impl Mul<f32, Vec3> for Vec3 {
+    fn mul(self, k: f32) -> Vec3 {
+        return Vec3 { x: self.x * k, y: self.y * k, z: self.z * k }
+    }
+}
+
+impl Mul<Vec3, f32> for Vec3 {
+    fn mul(self, rhs: Vec3) -> f32 {
+        return self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
+    }
+}
+
+impl Div<f32, Vec3> for Vec3 {
+    fn div(self, k: f32) -> Vec3 {
+        return Vec3 { x: self.x / k, y: self.y / k, z: self.z / k }
+    }
+}
+
+impl Neg for Vec3 {
+    fn neg(self) -> Vec3 {
+        return Vec3 { x: 0.0 - self.x, y: 0.0 - self.y, z: 0.0 - self.z }
+    }
+}
+
+impl Eq for Vec3 {
+    fn same(self, other: Vec3) -> bool {
+        return self.x == other.x && self.y == other.y && self.z == other.z
+    }
+}
+
+impl Vec3 {
+    fn length_squared(self) -> f32 {
+        return self * self
+    }
+
+    fn length(self) -> f32 {
+        return math.sqrt(self.length_squared())
+    }
+
+    fn distance(self, other: Vec3) -> f32 {
+        return (self - other).length()
+    }
+
+    fn dot(self, rhs: Vec3) -> f32 {
+        return self * rhs
+    }
+
+    // The arrow standing at right angles to both, as long as the area of
+    // the parallelogram they span; zero when they point the same way.
+    fn cross(self, rhs: Vec3) -> Vec3 {
+        return Vec3 { x: self.y * rhs.z - self.z * rhs.y, y: self.z * rhs.x - self.x * rhs.z, z: self.x * rhs.y - self.y * rhs.x }
+    }
+
+    fn normalize(self) -> Vec3 {
+        len := self.length()
+        if len == 0.0 {
+            return Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+        }
+        return self / len
+    }
+
+    fn lerp(self, other: Vec3, t: f32) -> Vec3 {
+        return self + (other - self) * t
+    }
+
+    fn min(self, rhs: Vec3) -> Vec3 {
+        return Vec3 { x: lesser(self.x, rhs.x), y: lesser(self.y, rhs.y), z: lesser(self.z, rhs.z) }
+    }
+
+    fn max(self, rhs: Vec3) -> Vec3 {
+        return Vec3 { x: greater(self.x, rhs.x), y: greater(self.y, rhs.y), z: greater(self.z, rhs.z) }
+    }
+}
