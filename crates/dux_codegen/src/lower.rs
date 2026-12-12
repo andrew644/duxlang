@@ -4369,8 +4369,8 @@ impl Emitter {
         self.dead = true;
     }
 
-    /// `assert(cond)` stops the program where the condition says no, and
-    /// `debug_assert` says the same until a release build decides the check
+    /// `assert_always(cond)` stops the program where the condition says no,
+    /// and `assert` says the same until a release build decides the check
     /// is not worth its price. The condition still runs in a release build;
     /// only the stopping stands aside.
     /// `panic(reason)` is the engine saying that one of its own invariants
@@ -4439,7 +4439,7 @@ impl Emitter {
             return None;
         }
         let test = condition.int_value()?;
-        let checked = name == "assert" || self.debug_allocator;
+        let checked = name == "assert_always" || self.debug_allocator;
         if !checked || self.dead {
             return Some(Typed::void());
         }
@@ -10264,7 +10264,7 @@ impl Emitter {
         if name == "hash" && !self.functions.contains_key(name) {
             return self.hash_builtin(module, args, span);
         }
-        if (name == "assert" || name == "debug_assert") && !self.functions.contains_key(name) {
+        if (name == "assert" || name == "assert_always") && !self.functions.contains_key(name) {
             return self.assert_builtin(module, name, args, span);
         }
         if name == "panic" && !self.functions.contains_key(name) {

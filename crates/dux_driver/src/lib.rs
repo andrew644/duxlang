@@ -857,7 +857,7 @@ fn build_verdict(name: &str, span: Span) -> Stmt {
                     stmts: vec![Stmt::Expr {
                         expr: Expr::Call {
                             callee: Box::new(Expr::Ident {
-                                name: "assert".to_string(),
+                                name: "assert_always".to_string(),
                                 span,
                             }),
                             args: vec![Expr::Bool { value: false, span }],

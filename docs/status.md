@@ -454,8 +454,8 @@ executable per test — the file's declarations plus a generated `main`
 that calls only that test — and runs each alone. A trap, a bad exit or
 a leak report in the debug runtime's parting words all fail the test;
 everything else keeps running. A directory lends the `*_test.dux`
-files under it at any depth, and no path means the current one. `assert(cond)` stops the
-program where the condition says no in every build; `debug_assert`
+files under it at any depth, and no path means the current one. `assert_always(cond)` stops the
+program where the condition says no in every build; `assert`
 stands aside under `--release`.
 
 The e2e fixtures speak beside `//@args`: `//@stdin <file>` feeds the program

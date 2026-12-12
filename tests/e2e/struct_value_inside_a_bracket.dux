@@ -28,7 +28,7 @@ fn main() {
         Some(by) => println($"wide by {by}"),
         None => println("square or tall"),
     }
-    assert(wide.is_some())
+    assert_always(wide.is_some())
 
     row: [i32; 3] = [0, 0, 0]
     row[area(Size { w: 1, h: 2 })] = 7

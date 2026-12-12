@@ -6,5 +6,5 @@ fn found_at_any_depth() {
     for x in [1, 2, 3] {
         total += x
     }
-    assert(total == 6)
+    assert_always(total == 6)
 }

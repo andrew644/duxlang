@@ -773,7 +773,7 @@ fn dux_test_lends_a_directory_its_test_files_in_order() {
         [
             "test keeps_its_word ... ok",
             "test breaks_its_word ... FAILED (exit 2)",
-            "test debug_sleeps_and_assert_stays_up ... FAILED (exit 2)",
+            "test assert_sleeps_and_assert_always_stays_up ... FAILED (exit 2)",
             "test forgets_to_release ... FAILED (leaked memory)",
             "test found_at_any_depth ... ok",
             "test doubling_doubles ... ok",

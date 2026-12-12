@@ -56,7 +56,7 @@ pub const UNIVERSE: &[&str] = &[
     "hash",
     "context",
     "assert",
-    "debug_assert",
+    "assert_always",
     "panic",
     "Some",
     "None",

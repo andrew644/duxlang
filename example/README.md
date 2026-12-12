@@ -116,7 +116,7 @@ this compiler build yet"*, which is a milestone gap and never a verdict on the s
 ## Still missing from the surface (not decided, not invented here)
 
 - Visibility (`pub`?), package/module layout beyond `package main` + `import "…"`.
-- `dux test` attribute (`#[test]`) and `#assert`/`assert` spelling.
+- `dux test` attribute (`#[test]`) and `assert`/`assert_always` spelling.
 - Bit fields, `#[repr(C)]` / `#[repr(packed)]`, explicit alignment.
 - `union` (C's overlapping members) — needed for C interop fidelity, currently unspelled.
 - Char/escape rules for literals, `{}` vs `{0}` indexed holes, format specs (`{:>8.2}`).

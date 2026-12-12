@@ -661,9 +661,9 @@ fn builtin_result(name: &str) -> Option<Ty> {
         // is the lowering's question, per concrete type.
         "hash" => Some(Ty::U64),
         // Both assertions stop the program where the condition says no;
-        // `debug_assert` only speaks in a debug build, which is the lowering's
+        // `assert` only speaks in a debug build, which is the lowering's
         // question, not the checker's.
-        "assert" | "debug_assert" => Some(Ty::Unit),
+        "assert" | "assert_always" => Some(Ty::Unit),
         // `panic(reason)` stops the program where it stands: an arm that
         // panics has no type to agree on, because no value comes out of it.
         "panic" => Some(Ty::Never),
