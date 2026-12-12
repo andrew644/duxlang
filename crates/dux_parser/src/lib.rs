@@ -4031,6 +4031,31 @@ struct Block {
     }
 
     #[test]
+    fn a_variant_of_another_modules_sum_is_named_by_its_whole_path() {
+        let (program, diagnostics) = parse_text(
+            "fn f(s: state.Scene) {\n    match s {\n        state.Scene::Menu => print(\"menu\"),\n        state.Kind::Ball { .. } => print(\"ball\"),\n    }\n}\n",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Stmt::Match { arms, .. } = &program.find_function("f").unwrap().body.stmts[0] else {
+            panic!("expected a `match` statement");
+        };
+        assert!(
+            matches!(
+                &arms[0].pattern,
+                Pattern::Path { qualifier, name, .. }
+                    if qualifier == "state.Scene" && name == "Menu"
+            ),
+            "the whole dotted path is the qualifier: {:?}",
+            arms[0].pattern
+        );
+        assert!(matches!(
+            &arms[1].pattern,
+            Pattern::Struct { qualifier, fields, rest, .. }
+                if qualifier.as_deref() == Some("state.Kind") && fields.is_empty() && *rest
+        ));
+    }
+
+    #[test]
     fn a_match_arm_body_may_be_a_block() {
         let (program, diagnostics) =
             parse_text("fn f(n: i32) {\n    match n {\n        0 => {\n            print(\"zero\")\n        }\n        _ => print(\"many\")\n    }\n}\n");

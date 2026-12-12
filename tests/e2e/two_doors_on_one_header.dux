@@ -1,0 +1,20 @@
+//@stderr imports the same C headers as
+package main
+
+// Two doors on the same headers is almost always a slip: one namespace was
+// meant to import, and the other to read through it. The second door is
+// named where it is written, and one translation unit links once.
+
+#[c_include("zlib.h")]
+#[c_pkgconfig("zlib")]
+mod z;
+
+#[c_include("zlib.h")]
+#[c_pkgconfig("zlib")]
+mod z2;
+
+fn main() {
+    room := z.compressBound(64)
+    same := z2.compressBound(64) == room
+    println($"{same} {}", room > 0)
+}

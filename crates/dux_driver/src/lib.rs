@@ -684,6 +684,17 @@ fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArt
         }
     };
     let artifact = package(&module, request, &output_stem(request.source))?;
+    // A warning earns its keep only if the program hears it on a build that
+    // went well; on one that failed, the report below carries it anyway.
+    let warnings: Vec<Diagnostic> = analyzed
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .cloned()
+        .collect();
+    if !warnings.is_empty() {
+        report(&analyzed.sources, &warnings, &mut std::io::stderr());
+    }
     Ok((analyzed, module, artifact))
 }
 

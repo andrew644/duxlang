@@ -1,0 +1,28 @@
+pub enum Mode {
+    Walk,
+    Run,
+}
+
+pub struct Hero {
+    hp: i32,
+    shield: i32,
+}
+
+pub struct Town {
+    hero: Hero,
+    walls: i32,
+}
+
+pub global hero: Hero = Hero { hp: 10, shield: 1 }
+
+pub global mode: Mode = Mode::Walk
+
+pub global band: [i32; 3] = [1, 2, 3]
+
+pub global town: Town = Town { hero: Hero { hp: 1, shield: 0 }, walls: 4 }
+
+pub fn bump() {
+    hero.hp += 5
+    band[1] = 20
+    town.hero.hp -= 1
+}

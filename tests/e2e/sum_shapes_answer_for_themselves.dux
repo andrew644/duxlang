@@ -1,0 +1,62 @@
+//@stderr_empty
+package main
+
+// A sum type whose variants all ride alone answers `==` without a written
+// `impl Eq`; a `match` is an answer, not just a sentence, so it can be
+// bound and returned; and a `global` may start life as a variant.
+
+enum Scene {
+    Menu,
+    Play,
+    Over,
+}
+
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Dot,
+}
+
+global scene: Scene = Scene::Menu
+
+enum Word {
+    Big,
+    Small,
+    Square,
+    Dotty,
+}
+
+fn verdict(s: Shape) -> Word {
+    roomy := match s {
+        Shape::Circle(what) => what > 4.0,
+        Shape::Rect(a, b) => a == b,
+        Shape::Dot => true,
+    }
+    if !roomy {
+        return Word::Small
+    }
+    return match s {
+        Shape::Circle(what) => Word::Big,
+        Shape::Rect(a, b) => Word::Square,
+        Shape::Dot => Word::Dotty,
+    }
+}
+
+fn say(w: Word) {
+    println(match w {
+        Word::Big => "big",
+        Word::Small => "small",
+        Word::Square => "square",
+        Word::Dotty => "dot",
+    })
+}
+
+fn main() {
+    println($"{scene == Scene::Menu} {}", scene != Scene::Menu)
+    scene = Scene::Play
+    println($"{scene == Scene::Play} {}", scene == Scene::Menu)
+    say(verdict(Shape::Circle(9.0)))
+    say(verdict(Shape::Circle(1.0)))
+    say(verdict(Shape::Rect(2.0, 2.0)))
+    say(verdict(Shape::Dot))
+}

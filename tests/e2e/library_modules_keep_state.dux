@@ -1,0 +1,30 @@
+//@stderr_empty
+package main
+
+// A library module keeps its own state: the record-typed `global` lives in
+// `square`, is read and written from here field by field, and the module's
+// own functions change it too. A plain sum type leaves its module by its
+// qualified name and answers `==` from wherever it is stood on.
+
+import "town/square"
+
+fn main() {
+    println($"{square.hero.hp} {}", square.hero.shield)
+    square.hero.hp = 3
+    square.hero.hp += 1
+    println($"{}", square.hero.hp)
+    square.band[2] = 30
+    println($"{square.band[0]} {} {}", square.band[1], square.band[2])
+    square.town.hero.shield = 7
+    println($"{} {}", square.town.hero.shield, square.town.walls)
+    square.bump()
+    println($"{square.hero.hp} {} {}", square.band[1], square.town.hero.hp)
+    println($"{square.mode == square.Mode::Walk} {}", square.mode == square.Mode::Run)
+    square.mode = square.Mode::Run
+    far := square.Mode::Run
+    println($"{far == square.mode} {}", far == square.Mode::Walk)
+    println(match square.mode {
+        square.Mode::Walk => "walking",
+        square.Mode::Run => "running",
+    })
+}
