@@ -2895,21 +2895,46 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Ident => {
                 self.bump();
-                let name = token.text(self.sources).to_string();
-                if name == "_" && !self.at_punct(Punct::LParen) && !self.at_punct(Punct::LBrace) {
+                let mut spelled = token.text(self.sources).to_string();
+                if spelled == "_" && !self.at_punct(Punct::LParen) && !self.at_punct(Punct::LBrace)
+                {
                     return Pattern::Wildcard { span: token.span };
+                }
+                // A variant of an enum that lives in a module is written
+                // where the enum lives: `state.Scene::Menu`. The dotted road
+                // to the enum is the qualifier, however many modules deep.
+                while self.at_punct(Punct::Dot) {
+                    let follows = self.peek_at(1);
+                    if !follows.is_some_and(|next| next.kind == TokenKind::Ident) {
+                        break;
+                    }
+                    self.bump();
+                    let part = self.peek().clone();
+                    self.bump();
+                    spelled = format!("{spelled}.{}", part.text(self.sources));
                 }
                 if self.at_punct(Punct::ColonColon) {
                     self.bump();
                     let member = self.expect_ident("variant name");
                     let span = token.span.merge(member.span);
-                    return self.variant_pattern(Some(name), member.name, span);
+                    return self.variant_pattern(Some(spelled), member.name, span);
+                }
+                if spelled.contains('.') {
+                    let here = self.peek().clone();
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            CODE_UNEXPECTED_TOKEN,
+                            format!("`{spelled}::` is where a variant of it would be written"),
+                        )
+                        .with_span(token.span.merge(here.span)),
+                    );
+                    return Pattern::Error { span: token.span };
                 }
                 if self.at_punct(Punct::LParen) || self.at_pattern_brace() {
-                    return self.variant_pattern(None, name, token.span);
+                    return self.variant_pattern(None, spelled, token.span);
                 }
                 Pattern::Name {
-                    name: Ident::new(name, token.span),
+                    name: Ident::new(spelled, token.span),
                     span: token.span,
                 }
             }

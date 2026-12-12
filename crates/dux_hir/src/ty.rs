@@ -862,6 +862,7 @@ impl<'a> Checker<'a> {
     }
 
     fn collect_types(&mut self) {
+        let mut alias_homes: Vec<(String, String)> = Vec::new();
         for scoped in self.program.scoped() {
             self.home = scoped.home.clone();
             let decl = scoped.decl;
@@ -897,7 +898,9 @@ impl<'a> Checker<'a> {
                     ..
                 }) => {
                     if type_params.is_empty() {
-                        self.aliases.insert(named(&name.name), aliased.clone());
+                        let key = named(&name.name);
+                        alias_homes.push((key.clone(), scoped.home.to_string()));
+                        self.aliases.insert(key, aliased.clone());
                     }
                 }
                 Decl::Enum(decl) => {
@@ -908,7 +911,72 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        // What an alias stands for was spelled the way its module spells it:
+        // say where those names live — once every type of the program has
+        // been collected — so a reader in another module lands on the same
+        // type the alias's own module means.
+        for (key, home) in alias_homes.iter() {
+            if let Some(target) = self.aliases.get(key).cloned() {
+                let named = self.named_in(home, &target);
+                self.aliases.insert(key.clone(), named);
+            }
+        }
         self.home.clear();
+    }
+
+    /// One type, with every name it says written where it lives: `Camera3D`
+    /// said inside `rl` is `rl.Camera3D` to everyone else. An alias keeps its
+    /// meaning for every reader, however far from the module that wrote it.
+    fn named_in(&self, home: &str, ty: &Type) -> Type {
+        match ty {
+            Type::Named { name, args, span } => Type::Named {
+                name: if name.contains('.') || home.is_empty() {
+                    name.clone()
+                } else {
+                    let spelled = format!("{home}{name}");
+                    if self.structs.contains_key(&spelled)
+                        || self.generic_structs.contains_key(&spelled)
+                        || self.enums.contains_key(&spelled)
+                        || self.aliases.contains_key(&spelled)
+                    {
+                        spelled
+                    } else {
+                        name.clone()
+                    }
+                },
+                args: args.iter().map(|arg| self.named_in(home, arg)).collect(),
+                span: *span,
+            },
+            Type::Pointer { pointee, span } => Type::Pointer {
+                pointee: Box::new(self.named_in(home, pointee)),
+                span: *span,
+            },
+            Type::Array { element, len, span } => Type::Array {
+                element: Box::new(self.named_in(home, element)),
+                len: len.clone(),
+                span: *span,
+            },
+            Type::Slice { element, span } => Type::Slice {
+                element: Box::new(self.named_in(home, element)),
+                span: *span,
+            },
+            Type::Tuple { elements, span } => Type::Tuple {
+                elements: elements.iter().map(|e| self.named_in(home, e)).collect(),
+                span: *span,
+            },
+            Type::Function {
+                params,
+                return_ty,
+                span,
+            } => Type::Function {
+                params: params.iter().map(|p| self.named_in(home, p)).collect(),
+                return_ty: return_ty
+                    .as_ref()
+                    .map(|r| Box::new(self.named_in(home, r))),
+                span: *span,
+            },
+            other => other.clone(),
+        }
     }
 
     fn collect_functions(&mut self) {
@@ -2113,6 +2181,25 @@ impl<'a> Checker<'a> {
                     ),
                 );
                 return Some(Ty::Opaque);
+            }
+        }
+        // A sum type whose variants all ride alone — no payload anywhere —
+        // is its tag, and a tag answers `==` without being asked twice: the
+        // variants are the values, and the checker answers for them here so
+        // a game of `match`es and `==`es does not owe a hand-written `impl`
+        // per comparison. An `impl Eq` the program wrote answers first.
+        if spelled == "Eq" && method == "same" {
+            if let Ty::Enum { name, args } = base {
+                let same_kind = other
+                    .and_then(impl_key)
+                    .is_some_and(|key| same_name(&owner, &key));
+                if args.is_empty() && same_kind {
+                    if let Some(shape) = self.enums.get(name) {
+                        if shape.variants.iter().all(|(_, payload)| payload.is_empty()) {
+                            return Some(Ty::Bool);
+                        }
+                    }
+                }
             }
         }
         let short = named.rsplit('.').next().unwrap_or(short);

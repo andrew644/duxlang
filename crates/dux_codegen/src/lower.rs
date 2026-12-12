@@ -667,6 +667,10 @@ enum ConstValue {
     Str(String),
     Struct(Vec<(&'static str, ConstValue)>),
     Array(Vec<ConstValue>),
+    /// A variant of a sum type, written by its enum and its name. Only a
+    /// variant that rides alone is a constant: a payload needs the machine
+    /// to place it.
+    Variant(String, String),
 }
 
 #[derive(Clone)]
@@ -716,6 +720,35 @@ impl ConstValue {
                 }
                 Some(ConstValue::Array(filled))
             }
+            ConstValue::Variant(owner, variant) => match ty {
+                DuxType::Enum(info) if info.name == owner || owner.is_empty() => {
+                    if info.variant(&variant).is_some() {
+                        Some(ConstValue::Variant(owner, variant))
+                    } else {
+                        emitter.diagnostics.push(
+                            Diagnostic::error(
+                                code::TYPE_MISMATCH,
+                                format!("`{variant}` is not a variant of `{}`", info.name),
+                            )
+                            .with_span(span),
+                        );
+                        None
+                    }
+                }
+                other => {
+                    emitter.diagnostics.push(
+                        Diagnostic::error(
+                            code::TYPE_MISMATCH,
+                            format!(
+                                "`{owner}::{variant}` is a variant of a sum type, not a `{}`",
+                                other.name()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                    None
+                }
+            },
             other => Some(other),
         }
     }
@@ -925,6 +958,9 @@ pub(crate) struct Emitter {
     /// Where each function was declared, so lowering its body knows the module
     /// it was written in.
     home_of: HashMap<String, String>,
+    /// Where each `const` and `global` was declared, by its flattened name,
+    /// so the type it spells is read in the module it was written in.
+    decl_home: HashMap<String, String>,
     /// The names a module keeps to itself — declared without `pub` — by the
     /// qualified name a use would write, to the module that owns them.
     private: HashMap<String, String>,
@@ -937,6 +973,11 @@ pub(crate) struct Emitter {
     /// module-qualified one: `stbi_uc` and `stb.stbi_uc` stand for the same
     /// C typedef, and the signature text may say either.
     aliases: HashMap<String, &'static dux_ast::Type>,
+    /// The module each alias was written in, by the same keys: the names an
+    /// alias stands for mean what they mean where the alias was written, so
+    /// `rl.Camera` resolves its `Camera3D` in `rl`, not wherever the reader
+    /// happens to stand.
+    alias_homes: HashMap<String, String>,
     alias_depth: usize,
     /// Generic `fn` declarations, by name: the code each instantiation copies.
     generic_fns: HashMap<String, &'static FnDecl>,
@@ -1080,10 +1121,12 @@ impl Emitter {
             generic_fns: HashMap::new(),
             home: String::new(),
             home_of: HashMap::new(),
+            decl_home: HashMap::new(),
             private: HashMap::new(),
             extern_block: HashMap::new(),
             aliases: HashMap::new(),
             alias_depth: 0,
+            alias_homes: HashMap::new(),
             generic_methods: HashMap::new(),
             trait_names: std::collections::HashSet::new(),
             traits: HashMap::new(),
@@ -1308,8 +1351,24 @@ impl Emitter {
             .to_string();
         for (at, decl) in program.decls.iter().enumerate() {
             match decl {
-                Decl::Const(decl) => self.declare_const(module, decl),
-                Decl::Global(decl) => self.declare_global(module, decl),
+                Decl::Const(decl) => {
+                    self.home = self
+                        .decl_home
+                        .get(&decl.name.name)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.declare_const(module, decl);
+                    self.home.clear();
+                }
+                Decl::Global(decl) => {
+                    self.home = self
+                        .decl_home
+                        .get(&decl.name.name)
+                        .cloned()
+                        .unwrap_or_default();
+                    self.declare_global(module, decl);
+                    self.home.clear();
+                }
                 Decl::Extern(block) => {
                     for function in &block.functions {
                         let home = self.extern_block.get(&at).cloned().unwrap_or_default();
@@ -1470,6 +1529,9 @@ impl Emitter {
                         self.aliases
                             .entry(alias.name.name.clone())
                             .or_insert(Box::leak(Box::new(alias.aliased.clone())));
+                        self.alias_homes
+                            .entry(alias.name.name.clone())
+                            .or_default();
                     }
                 }
                 decls.push(entry.decl.clone());
@@ -1477,13 +1539,32 @@ impl Emitter {
             }
             self.remember_home(&entry.home, entry.decl);
             self.remember_privacy(&entry.home, entry.decl);
+            match entry.decl {
+                Decl::Const(what) => {
+                    self.decl_home
+                        .insert(format!("{}{}", entry.home, what.name.name), entry.home.clone());
+                }
+                Decl::Global(shared) => {
+                    self.decl_home
+                        .insert(format!("{}{}", entry.home, shared.name.name), entry.home.clone());
+                }
+                _ => {}
+            }
             if let Decl::TypeAlias(alias) = entry.decl {
                 if alias.type_params.is_empty() {
                     let stood = Box::leak(Box::new(alias.aliased.clone()));
-                    self.aliases
-                        .entry(format!("{}{}", entry.home, alias.name.name))
-                        .or_insert(stood);
+                    let qualified = format!("{}{}", entry.home, alias.name.name);
+                    self.aliases.entry(qualified.clone()).or_insert(stood);
+                    self.alias_homes
+                        .entry(qualified)
+                        .or_insert_with(|| entry.home.to_string());
+                    let bare = self.aliases.contains_key(&alias.name.name);
                     self.aliases.entry(alias.name.name.clone()).or_insert(stood);
+                    if !bare {
+                        self.alias_homes
+                            .entry(alias.name.name.clone())
+                            .or_insert_with(|| entry.home.to_string());
+                    }
                 }
             }
             if let Decl::Extern(_) = entry.decl {
@@ -1754,16 +1835,27 @@ impl Emitter {
                     match target {
                         Some(target) => {
                             let spelled = if self.aliases.contains_key(&key) {
-                                key
+                                key.clone()
                             } else {
                                 name.to_string()
                             };
                             if !self.reachable(&spelled, *span) {
                                 return None;
                             }
+                            // The names the alias stands for were written in
+                            // the alias's module, and mean that module's own.
+                            let home = if self.aliases.contains_key(&key) {
+                                self.alias_homes.get(&key)
+                            } else {
+                                self.alias_homes.get(name)
+                            }
+                            .cloned()
+                            .unwrap_or_default();
+                            let saved_home = std::mem::replace(&mut self.home, home);
                             self.alias_depth += 1;
                             let stood = self.type_of(target);
                             self.alias_depth -= 1;
+                            self.home = saved_home;
                             stood
                         }
                         None => None,
@@ -8878,6 +8970,9 @@ impl Emitter {
             } else {
                 right.ty
             };
+            if let Some(out) = self.tag_equality(op, left, right) {
+                return Some(out);
+            }
             if let Some(out) = self.operator_dispatch(module, op, left, right, span) {
                 return Some(out);
             }
@@ -8885,6 +8980,57 @@ impl Emitter {
             return None;
         }
         self.binary_typed(module, op, left, right, span)
+    }
+
+    /// `==` and `!=` on a sum type whose variants all ride alone: the value
+    /// is its tag, and two of them are the same when the tags agree. A sum
+    /// with payloads, or an `Eq` the program wrote for itself, is not this
+    /// road's business.
+    fn tag_equality(&mut self, op: BinaryOp, left: Typed, right: Typed) -> Option<Typed> {
+        use dux_ast::BinaryOp;
+        if !matches!(op, BinaryOp::Eq | BinaryOp::NotEq) {
+            return None;
+        }
+        let (DuxType::Enum(one), DuxType::Enum(other)) = (left.ty, right.ty) else {
+            return None;
+        };
+        if one != other || self.operator_unit(one.name, "Eq", "same", Some(right.ty)).is_some() {
+            return None;
+        }
+        if one
+            .variants
+            .iter()
+            .any(|variant| !variant.fields.is_empty())
+        {
+            return None;
+        }
+        if one.niche.is_some() {
+            return None;
+        }
+        let at = self.alloca(left.ty, "lhs");
+        let _ = self.builder.build_store(at, left.basic()?).ok()?;
+        let there = self.alloca(right.ty, "rhs");
+        let _ = self.builder.build_store(there, right.basic()?).ok()?;
+        let here = self
+            .builder
+            .build_load(one.tag, self.byte_at(at, one.tag_at), "tag")
+            .ok()?
+            .into_int_value();
+        let there = self
+            .builder
+            .build_load(one.tag, self.byte_at(there, one.tag_at), "tag")
+            .ok()?
+            .into_int_value();
+        let predicate = if op == BinaryOp::Eq {
+            IntPredicate::EQ
+        } else {
+            IntPredicate::NE
+        };
+        let same = self
+            .builder
+            .build_int_compare(predicate, here, there, "same")
+            .ok()?;
+        Some(Typed::int(same, DuxType::Bool))
     }
 
     /// The trait an operator reaches for a type of the program's own, its
@@ -11545,7 +11691,10 @@ impl Emitter {
         let Some(value) = value.checked(ty, decl.span, self) else {
             return;
         };
-        if self.struct_of(ty).is_none() && ty.array_info().is_none() {
+        if self.struct_of(ty).is_none()
+            && ty.array_info().is_none()
+            && self.enum_of(ty).is_none()
+        {
             self.consts.insert(name, Const { ty, value });
             return;
         }
@@ -11661,6 +11810,32 @@ impl Emitter {
                 }
                 info.llvm.const_named_struct(&fields).into()
             }
+            ConstValue::Variant(_owner, variant) => {
+                let Some(info) = self.enum_of(ty) else {
+                    return ty.llvm(self.context).const_zero();
+                };
+                let Some((index, _)) = info.variant(variant) else {
+                    return ty.llvm(self.context).const_zero();
+                };
+                match info.llvm {
+                    BasicTypeEnum::StructType(shape) => {
+                        let fields: Vec<BasicValueEnum> = shape
+                            .get_field_types()
+                            .iter()
+                            .enumerate()
+                            .map(|(at, field_ty)| {
+                                if at as u64 == info.tag_at {
+                                    info.tag.const_int(index as u64, false).into()
+                                } else {
+                                    field_ty.const_zero()
+                                }
+                            })
+                            .collect();
+                        shape.const_named_struct(&fields).into()
+                    }
+                    _ => ty.llvm(self.context).const_zero(),
+                }
+            }
             ConstValue::Array(values) => {
                 let Some(info) = ty.array_info() else {
                     return ty.llvm(self.context).const_zero();
@@ -11726,6 +11901,40 @@ impl Emitter {
                 Some(ConstValue::Array(vec![fill; count as usize]))
             }
             Expr::Ident { name, .. } => self.consts.get(name).map(|found| found.value.clone()),
+            // A variant written with its enum is a constant when the variant
+            // rides alone: the tag is all the value says.
+            Expr::Path {
+                qualifier, name, ..
+            } => {
+                let owner = if qualifier.is_empty() {
+                    self.owner_of_variant(name)
+                } else if self.shapes.contains_key(qualifier) {
+                    Some(qualifier.clone())
+                } else {
+                    let named = self.named_in_home(qualifier);
+                    self.shapes.contains_key(&named).then_some(named)
+                };
+                match owner.and_then(|owner| self.shapes.get(&owner).cloned()) {
+                    Some(shape) => {
+                        let (_, payload) = shape.variant(name)?;
+                        if !payload.is_empty() {
+                            self.unsupported(
+                                expr.span(),
+                                "a variant with a payload as a constant value",
+                            );
+                            return None;
+                        }
+                        Some(ConstValue::Variant(shape.name.clone(), name.clone()))
+                    }
+                    None => {
+                        self.unsupported(
+                            expr.span(),
+                            "this `const` initialiser (literals, named constants and constant arithmetic today)",
+                        );
+                        None
+                    }
+                }
+            }
             Expr::Unary {
                 op: UnaryOp::Neg,
                 operand,
@@ -11894,7 +12103,7 @@ impl Emitter {
                 DuxType::Bool,
             ),
             ConstValue::Str(text) => self.string_literal(text, dux_ast::StrKind::Utf8, span),
-            ConstValue::Struct(_) | ConstValue::Array(_) => {
+            ConstValue::Struct(_) | ConstValue::Array(_) | ConstValue::Variant(..) => {
                 self.diagnostics.push(
                     Diagnostic::error(
                         code::CODEGEN_FAILED,
@@ -12506,7 +12715,7 @@ fn typed_of(value: BasicValueEnum<'static>, ty: DuxType) -> Typed {
             core: Core::Aggregate(value.into_struct_value()),
             ty,
         }
-    } else if ty.is_numeric() {
+    } else if ty == DuxType::Bool || ty.is_numeric() {
         Typed::int(value.into_int_value(), ty)
     } else {
         Typed::error()

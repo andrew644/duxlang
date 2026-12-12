@@ -1136,7 +1136,9 @@ fn build_c_bitcode(
         }
         let bitcode = cache.join(format!("{hash:016x}.bc"));
         if bitcode.is_file() {
-            paths.push(bitcode);
+            if !paths.contains(&bitcode) {
+                paths.push(bitcode);
+            }
             continue;
         }
         let source_path = cache.join(format!("{hash:016x}.c"));
@@ -1303,16 +1305,19 @@ fn fill_c_modules(
         .map(|dir| dir.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let mut units: Vec<CUnit> = Vec::new();
+    let mut doors: Vec<(Vec<String>, Vec<String>, dux_source::Span, String)> = Vec::new();
     for decl in &mut program.decls {
         if let Decl::Module(module) = decl {
             fill_module(
                 module,
                 entry,
                 &home,
+                "",
                 sources,
                 diagnostics,
                 namespaces,
                 &mut units,
+                &mut doors,
             );
         }
     }
@@ -1328,10 +1333,12 @@ fn fill_module(
     module: &mut ModuleDecl,
     entry: &Path,
     home: &Path,
+    spelled: &str,
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
     namespaces: &mut Vec<CNamespace>,
     units: &mut Vec<CUnit>,
+    doors: &mut Vec<(Vec<String>, Vec<String>, dux_source::Span, String)>,
 ) {
     let headers: Vec<String> = module
         .attributes
@@ -1343,7 +1350,18 @@ fn fill_module(
     if headers.is_empty() {
         for decl in &mut module.decls {
             if let Decl::Module(inner) = decl {
-                fill_module(inner, entry, home, sources, diagnostics, namespaces, units);
+                let nested = format!("{spelled}{}.", module.name.name);
+                fill_module(
+                    inner,
+                    entry,
+                    home,
+                    &nested,
+                    sources,
+                    diagnostics,
+                    namespaces,
+                    units,
+                    doors,
+                );
             }
         }
         return;
@@ -1385,6 +1403,35 @@ fn fill_module(
             }
             Err(diagnostic) => diagnostics.push(diagnostic),
         }
+    }
+    // Two `#[c_include]` namespaces that read the same headers spell two
+    // distinct vocabularies — the same `Vector3` twice, and no conversion
+    // between them. The workable convention is one module holding the door
+    // and every other module walking through it; say so where the second
+    // door is written, because the type error it causes names neither.
+    let mut door = headers.clone();
+    door.extend(flags.clone());
+    door.sort();
+    let spelled_door = format!("{spelled}{}", module.name.name);
+    if let Some((_, _, first_span, first_door)) =
+        doors.iter().find(|(other, _, _, _)| *other == door)
+    {
+        diagnostics.push(
+            Diagnostic::warning(
+                code::DUPLICATE_C_IMPORT,
+                format!(
+                    "`{spelled_door}` imports the same C headers as `{first_door}`"
+                ),
+            )
+            .with_span(module.name.span)
+            .with_related(*first_span, "the first import of these headers is here")
+            .with_help(
+                "two imports of one header spell two distinct types; let one module \
+                 hold the `#[c_include]` and the other `import` that module",
+            ),
+        );
+    } else {
+        doors.push((door, flags.clone(), module.name.span, spelled_door.clone()));
     }
     // Each header is read on its own, but the namespace speaks with
     // one voice: declarations that two headers both declare are kept
