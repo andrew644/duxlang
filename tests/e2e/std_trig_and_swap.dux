@@ -1,0 +1,30 @@
+//@stderr_empty
+package main
+
+// `std/math` carries the angle math a game reaches for every frame, and a
+// `List` answers `swap_remove` for the list whose order nobody reads.
+
+import "std/math"
+
+fn main() {
+    xs := List<i32>.new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    xs.push(4)
+    gone := xs.swap_remove(1)
+    match gone {
+        Some(v) => println($"took {}", v),
+        None => println("none"),
+    }
+    at: usize = 0
+    for at < xs.len() {
+        println($"{}", xs.slice()[at])
+        at += 1
+    }
+    xs.destroy()
+    println($"{}", math.sqrt(9.0))
+    println($"{}", math.sin(0.0))
+    println($"{}", math.cos(0.0) == 1.0)
+    println($"{}", math.tan_f64(0.0) == 0.0)
+}

@@ -13,6 +13,11 @@ fn main() {
     let mut modules: Vec<(String, String, PathBuf)> = Vec::new();
     collect(&root, &root, &mut modules);
     modules.sort();
+    // The directory's own note fires when a module comes or goes; each file
+    // needs its own, or a changed `std` hides in a stale binary.
+    for (_, _, file) in &modules {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
     let mut table = String::from("pub const MODULES: &[(&str, &str, &str)] = &[\n");
     for (path, shown, file) in &modules {
         table.push_str(&format!(

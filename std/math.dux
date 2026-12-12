@@ -16,10 +16,33 @@ pub extern "C" {
     fn sqrtf(x: f32) -> f32
     #[c_name("sqrt")]
     fn sqrt_f64(x: f64) -> f64
+    fn sinf(x: f32) -> f32
+    #[c_name("sin")]
+    fn sin_f64(x: f64) -> f64
+    fn cosf(x: f32) -> f32
+    #[c_name("cos")]
+    fn cos_f64(x: f64) -> f64
+    fn tanf(x: f32) -> f32
+    #[c_name("tan")]
+    fn tan_f64(x: f64) -> f64
 }
 
 pub fn sqrt(x: f32) -> f32 {
     return sqrtf(x);
+}
+
+// The angle's share of the circle, from the C library's own — the trig a
+// game reaches for every frame, without each project opening `math.h`.
+pub fn sin(x: f32) -> f32 {
+    return sinf(x);
+}
+
+pub fn cos(x: f32) -> f32 {
+    return cosf(x);
+}
+
+pub fn tan(x: f32) -> f32 {
+    return tanf(x);
 }
 
 // The magnitude: the distance from zero, whatever side zero left it on.

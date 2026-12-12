@@ -668,6 +668,18 @@ impl List<T> {
         return Some(taken)
     }
 
+    // The item at `at` out, the last item into its place, and no shift at
+    // all: for the list whose order nobody reads.
+    fn swap_remove(self: *List<T>, at: usize) -> Option<T> {
+        if at >= self.count {
+            return None
+        }
+        self.count -= 1
+        taken := self.items[at]
+        self.items[at] = self.items[self.count]
+        return Some(taken)
+    }
+
     fn reverse(self: *List<T>) {
         low: usize = 0
         high := self.count
