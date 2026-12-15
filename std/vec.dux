@@ -4,7 +4,7 @@
 // other record — and nothing in the module allocates, so no function asks
 // for a context.
 //
-// The operators answer by trait (D40). `+` and `-` walk component-wise;
+// The operators answer by trait. `+` and `-` walk component-wise;
 // `*` reads what stands on the right — a number scales the vector, another
 // vector measures it (the dot product) — so `pos + vel * dt` is written
 // once and means what it says; `/` parts by a scalar; `-v` turns the arrow

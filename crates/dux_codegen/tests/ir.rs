@@ -104,7 +104,7 @@ fn a_program_without_main_is_reported_before_any_ir_is_emitted() {
 }
 
 #[test]
-fn unlowered_code_reports_the_milestone_code_with_a_span() {
+fn unlowered_code_reports_e0007_with_a_span() {
     let errors = build("package main\nfn main() { x := Point { y: 1 } }").unwrap_err();
     assert_eq!(
         errors[0].code,
@@ -546,7 +546,7 @@ fn bounds_checks_wrap_indexing_and_can_stand_aside() {
 }
 
 #[test]
-fn milestone_gaps_report_e0007_with_the_milestone_in_the_message() {
+fn gaps_report_e0007_in_words_that_need_no_glossary() {
     let cases = [
         (
             "package main\nfn main() { for i, v in 0..3 { print($\"{i}\") } }",
@@ -569,6 +569,15 @@ fn milestone_gaps_report_e0007_with_the_milestone_in_the_message() {
             "the message should name the gap: {:?}",
             errors[0].message
         );
+        for diagnostic in &errors {
+            for words in diagnostic.words() {
+                assert_eq!(
+                    dux_diag::internal_shorthand(words),
+                    None,
+                    "shorthand the programmer cannot look up: {words:?}"
+                );
+            }
+        }
     }
 }
 

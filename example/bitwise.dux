@@ -61,8 +61,8 @@ fn main() {
     // A struct value takes whatever expression it likes: a named flag set, or
     // the shift written at the field itself. A field keeps the width the
     // record declared, and two flags of that width meet there. An untyped
-    // number beside a `u32` meets it at `i64`, like any other arithmetic
-    // (D25), which is why a flag worth having is worth naming.
+    // number beside a `u32` meets it at `i64`, like any other arithmetic,
+    // which is why a flag worth having is worth naming.
     info := ImageInfo {
         width: 640,
         height: 480,

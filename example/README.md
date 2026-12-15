@@ -70,13 +70,13 @@ Decided across two review rounds, written down so a disagreement is easy to poin
     of the value it steps, the count is only ever a count, and a count that reaches the width is
     a trap in the debug build and the low bits of the count in the release one.
 
-## What the M0 compiler already does
+## What the compiler does today
 
 `cargo run -p duxc -- run example/hello.dux` compiles `hello.dux` through LLVM 23 and runs it.
-`duxc check <file>` reports lexer/parser diagnostics only. Today the compiler lowers `fn main()`
-with `print`/`println` of literals; everything else is reported as `E0007` — *"not supported by
-this compiler build yet"*, which is a milestone gap and never a verdict on the syntax. Parsing of
-`struct`/`enum`/`const`/`global`/`impl`/`match`/loops is M1-M4 work, tracked in DESIGN.md §10.
+`duxc check <file>` lexes, parses, resolves and type checks without generating code. When a
+program asks for something the compiler cannot compile yet, `duxc build` answers `E0007` —
+*"… is not supported yet"* — which reports a gap in the compiler and never says the syntax is
+wrong.
 
 ## Open items — rule on these ("all defaults" is a valid answer)
 
@@ -102,8 +102,8 @@ this compiler build yet"*, which is a milestone gap and never a verdict on the s
    Alternative: keep Odin's `proc(i32) -> i32` for the *type*, since `fn` now
    declares functions.
 7. **Error sugar, deferred.** `?`, `or else`, `or_return`, `??` — none of them are
-   in the examples; propagation is `match` + `return`. Which form, and which
-   milestone? (Pattern conditions already cover the single-variant case.)
+   in the examples; propagation is `match` + `return`. Which form, and when?
+   (Pattern conditions already cover the single-variant case.)
 8. **`loop { }` vs Odin's `for { }`**, and `0..n` / `0..=n` ranges in `for`.
 9. **String interpolation.** `{}` = next trailing argument, `{name}` = read from
    scope, mixing allowed within one literal. Alternative: holes only, no capture.

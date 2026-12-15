@@ -5,7 +5,7 @@
 //
 // The kernel's `struct timespec` is two signed words in the order C lays
 // them out, and this module's shape says the same two words in the same
-// order — the promise §15's L-6 will one day make for every layout.
+// order — a promise the compiler will one day make about every layout.
 
 struct Timespec {
     seconds: i64,

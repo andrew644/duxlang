@@ -3,7 +3,7 @@ package main
 import "std/mem"
 
 // `List`, `String`, `HashMap`, `Option`, `Result` need no import: they live in
-// the implicitly-imported prelude (DESIGN.md §3.1).
+// the implicitly-imported prelude.
 
 // Every function that (transitively) allocates carries a hidden trailing
 // `context: *Context` parameter -- Odin's model. `context` is an ordinary,

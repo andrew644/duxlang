@@ -3216,13 +3216,15 @@ impl<'a> Parser<'a> {
 
     fn unsupported(&mut self, token: &Token, what: String) {
         let message = format!(
-            "{} is not supported by this compiler build yet",
+            "{} is not supported yet",
             wrap(what.as_str())
         );
         self.diagnostics.push(
             Diagnostic::error(CODE_UNSUPPORTED_YET, message)
                 .with_span(token.span)
-                .with_note("this is a milestone limitation, not a language decision"),
+                .with_note(
+                    "the language allows this; this version of the compiler does not compile it yet",
+                ),
         );
     }
 

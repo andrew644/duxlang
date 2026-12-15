@@ -57,10 +57,10 @@ through `import "std/.."`:
 | `std/c` | C strings and `rawptr` text: `strlen`, `to_string`, `to_string_lossy`, `str_eq` |
 | `std/mem` | the arena behind a `context`: bind one and the stdlib allocates from it |
 
-The house rules (D35 in `DESIGN.md`): a result is a view or an owned thing and
-the comment says which first; collections belong to the caller; a function
-that allocates nothing is `#[no_context]`, which is what gives a comparator
-its address; failure is a value, not a stop.
+The house rules of the standard library (`DESIGN.md`): a result is a view or
+an owned thing and the comment says which first; collections belong to the
+caller; a function that allocates nothing is `#[no_context]`, which is what
+gives a comparator its address; failure is a value, not a stop.
 
 ## Testing
 

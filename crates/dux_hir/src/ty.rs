@@ -1663,7 +1663,9 @@ impl<'a> Checker<'a> {
                             "state the conversion you mean: `value as {}`",
                             to.name()
                         ))
-                        .with_note("D25: implicit conversion is allowed only when the destination is lossless"),
+                        .with_note(
+                            "an implicit conversion is allowed only when the destination loses nothing",
+                        ),
                     );
                     to.clone()
                 }

@@ -370,7 +370,7 @@ impl Key for f64 {
     }
 }
 
-// The prelude: ordinary Dux, read into every program (DESIGN 3.1). `Option`
+// The prelude: ordinary Dux, read into every program. `Option`
 // and `Result` are the two predeclared enums; everything else the language
 // uses through them is written here, in the language.
 // `HashMap<K, V>` is the prelude's open-addressing table: three parallel
@@ -556,8 +556,7 @@ impl HashMap<K: Key + Eq, V> {
     }
 }
 
-// `List<T>` is a growable array written against the context, as DESIGN D13
-// asks: the storage comes from `make` and goes back with `del`, and nothing
+// `List<T>` is a growable array written against the context: the storage comes from `make` and goes back with `del`, and nothing
 // here is a builtin.
 struct List<T> {
     items: []T,

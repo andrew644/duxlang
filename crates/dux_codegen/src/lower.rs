@@ -6273,7 +6273,7 @@ impl Emitter {
                     self.unsupported(
                         base_span,
                         &format!(
-                            "indexing a `{}` (strings and slices land at M3)",
+                            "indexing a `{}`",
                             base.ty.name()
                         ),
                     );
@@ -9015,15 +9015,15 @@ impl Emitter {
         span: Span,
     ) -> Option<Typed> {
         let Some(function) = self.functions.get(unit).copied() else {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
         let Some(signature) = self.signatures.get(unit).cloned() else {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
         if signature.params.len() != argument.is_some() as usize {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         }
         let mut arguments = match receiver.basic() {
@@ -9709,7 +9709,7 @@ impl Emitter {
                 ),
             )
             .with_span(span)
-            .with_note("D25: implicit conversion is allowed only when the destination is lossless"),
+            .with_note("an implicit conversion is allowed only when the destination loses nothing"),
         );
         None
     }
@@ -10291,8 +10291,7 @@ impl Emitter {
                     format!("cannot find `{name}` in this scope"),
                 )
                 .with_span(callee.span())
-                .with_label("not found in this scope")
-                .with_note("methods and prelude functions land at M3"),
+                .with_label("not found in this scope"),
             );
             return None;
         };
@@ -11294,7 +11293,7 @@ impl Emitter {
                 Some(vec![widened.into()])
             }
             DuxType::Array(..) => {
-                self.unsupported(span, "printing an array (array formatting lands at M3)");
+                self.unsupported(span, "printing an array");
                 None
             }
             DuxType::Struct(info) => {
@@ -11521,10 +11520,12 @@ impl Emitter {
         self.diagnostics.push(
             Diagnostic::error(
                 code::UNSUPPORTED_IN_BUILD,
-                format!("{what} is not supported by this compiler build yet"),
+                format!("{what} is not supported yet"),
             )
             .with_span(span)
-            .with_note("this is a milestone limitation, not a language decision"),
+            .with_note(
+                "the language allows this; this version of the compiler does not compile it yet",
+            ),
         );
     }
 }
@@ -11609,7 +11610,7 @@ impl Emitter {
                     return;
                 };
                 if matches!(value, ConstValue::Str(_)) {
-                    self.unsupported(decl.span, "a `global` string (it lands with slices at M3)");
+                    self.unsupported(decl.span, "a `global` string");
                     return;
                 }
                 let Some(value) = value.checked(ty, decl.span, self) else {
@@ -12091,10 +12092,10 @@ fn spec_for(ty: DuxType) -> Option<&'static str> {
 fn expression_name(expr: &Expr) -> &'static str {
     match expr {
         Expr::Member { .. } => "a tuple member",
-        Expr::Range { .. } => "a range (lands at M3)",
+        Expr::Range { .. } => "a range",
         Expr::Path { .. } => "a qualified path",
-        Expr::StructLiteral { .. } => "a struct value (lands at M3)",
-        Expr::CondBinding { .. } => "a pattern condition (lands at M4)",
+        Expr::StructLiteral { .. } => "a struct value",
+        Expr::CondBinding { .. } => "a pattern condition",
         Expr::Error { .. } => "an erroneous expression",
         _ => "this expression",
     }

@@ -1,4 +1,4 @@
-// M3: heap allocation through the hidden context.
+// Heap allocation through the hidden context.
 
 struct Point {
     x: i32,

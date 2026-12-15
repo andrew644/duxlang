@@ -132,6 +132,17 @@ impl Diagnostic {
         self.related.push((span, message.into()));
         self
     }
+
+    /// Every word a diagnostic shows a person: the message, what sits under the
+    /// carets, the note, the help, and what each related place says.
+    pub fn words(&self) -> Vec<&str> {
+        let mut words = vec![self.message.as_str()];
+        words.extend(self.label.as_deref());
+        words.extend(self.note.as_deref());
+        words.extend(self.help.as_deref());
+        words.extend(self.related.iter().map(|(_, m)| m.as_str()));
+        words
+    }
 }
 
 /// One line of source, with carets under the span and what the span was found
@@ -310,6 +321,38 @@ pub fn counted(count: usize, noun: &str) -> String {
     }
 }
 
+/// The shorthand a compiler's own notes fall into and a programmer has no way
+/// to look up: milestone numbers (`M3`), design-decision numbers (`D25`), the
+/// design document, and the word `milestone` itself. An error code is exempt,
+/// because the message prints it beside the words, and so is an optimisation
+/// level, because `-O0` and `default<O2>` are what a linker command reads.
+pub fn internal_shorthand(text: &str) -> Option<String> {
+    let lowered = text.to_lowercase();
+    for word in ["milestone", "design"] {
+        if lowered.contains(word) {
+            return Some(word.to_string());
+        }
+    }
+    if text.contains('§') {
+        return Some("§".to_string());
+    }
+    for word in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let mut letters = word.chars();
+        let Some(first) = letters.next() else { continue };
+        if !first.is_ascii_uppercase() || first == 'E' || first == 'O' {
+            continue;
+        }
+        let digits: Vec<char> = letters.collect();
+        if !digits.is_empty()
+            && digits.len() <= 2
+            && digits.iter().all(|digit| digit.is_ascii_digit())
+        {
+            return Some(word.to_string());
+        }
+    }
+    None
+}
+
 pub fn similar_name<'a>(
     written: &str,
     candidates: impl IntoIterator<Item = &'a str>,
@@ -398,6 +441,43 @@ pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
 mod tests {
     use super::*;
     use dux_source::FileId;
+
+    #[test]
+    fn shorthand_names_the_milestone_and_decision_numbers_it_finds() {
+        assert_eq!(
+            internal_shorthand("a range (lands at M3)"),
+            Some("M3".to_string())
+        );
+        assert_eq!(
+            internal_shorthand("D25: implicit conversion is rarely free"),
+            Some("D25".to_string())
+        );
+        assert_eq!(
+            internal_shorthand("this is a milestone limitation"),
+            Some("milestone".to_string())
+        );
+        assert_eq!(
+            internal_shorthand("the promise §15 will one day hold"),
+            Some("§".to_string())
+        );
+        assert_eq!(
+            internal_shorthand("see DESIGN.md 6.3 for the layout"),
+            Some("design".to_string())
+        );
+    }
+
+    #[test]
+    fn the_words_a_programmer_reads_every_day_are_not_shorthand() {
+        for words in [
+            "an `i32` does not fit a `u64` for free; write `as u64`",
+            "optimise with default<O2> instead of -O0",
+            "error[E0007]: printing an array is not supported yet",
+            "the language allows this; this version of the compiler does not compile it yet",
+            "serve an editor over stdin and stdout (LSP, stdio)",
+        ] {
+            assert_eq!(internal_shorthand(words), None, "{words}");
+        }
+    }
 
     #[test]
     fn renders_location_snippet_and_caret() {

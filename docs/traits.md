@@ -67,10 +67,10 @@ Every row is a program one can type today; the message is what `duxc` says.
 
 | what you try | what happens today |
 |---|---|
-| `p == q` on structs, `[1,2,3] == [1,2,3]` on fixed arrays | `duxc check` is silent; `duxc build` refuses with `E0007` "this operator on `Point` values is not supported by this compiler build yet — this is a milestone limitation, not a language decision" |
+| `p == q` on structs, `[1,2,3] == [1,2,3]` on fixed arrays | `duxc check` is silent; `duxc build` refuses with `E0007` "this operator on `Point` values is not supported yet — the language allows this; this version of the compiler does not compile it yet" |
 | `(1,2) == (1,2)`, `Some(1) == Some(1)`, `Shape::Circle(1.0) == …` | `E0201` "there is no `==` on `(i32, i32)` values" — a *verdict*, not a milestone: the checker's operator lattice simply has no entry there |
 | `hash(key)` on a struct — which is what `HashMap<Point, i32>.new()` reaches | the errors are reported **inside `std/prelude.dux`**: `Option::Some` cannot match a value of type `prelude.Option<<opaque>>`, plus an `E0133` exhaustiveness refusal, none of them pointing at the user's line |
-| `$"{(1,2)}"`, `$"{Some(3)}"` | `E0007` "formatting a value in a `$\"..\"` hole is not supported by this compiler build yet" — while `$"{p}"` on a struct *works* and prints `{ x: 1, y: 2 }`: interpolation is partial, structs only |
+| `$"{(1,2)}"`, `$"{Some(3)}"` | `E0007` "formatting a value in a `$\"..\"` hole is not supported yet" — while `$"{p}"` on a struct *works* and prints `{ x: 1, y: 2 }`: interpolation is partial, structs only |
 | `smallest<Point>(p, q)` where the body says `a < b` | `duxc check` says "no errors"; `duxc build` refuses *inside the generic body* with `E0007`. The definition is never checked; the call site inherits someone else's error |
 | `sort(rows.slice(), &by_x)` | the comparator must be `#[no_context]` (R3), may capture nothing, and must reach the call as `&f`; and `std/sort.dux` carries **two full merge implementations** because, in its own header's words, "the address of an instantiated generic cannot be taken, so `sort_ascending` carries its own merge loops reading `<` directly instead of delegating with a generic `less`" |
 | `for v in xs` | ranges, arrays, slices and strings only — hard-wired in codegen. `List`/`HashMap` iterate through `.slice()`/`.keys()`; a user type cannot be iterable at all |
