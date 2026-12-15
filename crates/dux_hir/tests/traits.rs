@@ -70,6 +70,21 @@ fn an_impl_missing_a_required_method_is_refused() {
 }
 
 #[test]
+fn a_trait_method_written_with_a_blank_body_is_a_default_the_impl_never_owes() {
+    let source = "trait Loud {
+    fn shout(self) { }
+}
+
+struct Bell {
+}
+
+impl Loud for Bell {
+}
+";
+    assert_eq!(codes(source), Vec::<&str>::new());
+}
+
+#[test]
 fn an_impl_writing_a_method_its_trait_does_not_name_is_refused() {
     let source = format!(
         "{SHOW}\nimpl Show for Point {{\n    fn show(self) -> string {{\n        return \"point\"\n    }}\n\n    fn wiggle(self) {{\n        return\n    }}\n}}\n"

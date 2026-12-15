@@ -459,7 +459,7 @@ impl Printer {
                 let body = decl
                     .methods
                     .iter()
-                    .map(|method| self.function(method, level + 1, method.body.stmts.is_empty()))
+                    .map(|method| self.function(method, level + 1, !method.has_body))
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 if decl.methods.is_empty() {
@@ -577,7 +577,7 @@ impl Printer {
         // grammar separates declarations with newlines, not semicolons: what
         // the printer writes must be what the parser reads.
         let mark = opener(function.span, level);
-        if signature_only && function.body.stmts.is_empty() {
+        if signature_only && !function.has_body {
             return format!("{mark}{head}");
         }
         if function.body.stmts.is_empty() {

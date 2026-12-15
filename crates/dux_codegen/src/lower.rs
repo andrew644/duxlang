@@ -1279,7 +1279,7 @@ impl Emitter {
                 continue;
             };
             for method in &definition.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     continue;
                 }
                 if block
@@ -2496,7 +2496,7 @@ impl Emitter {
                 continue;
             };
             for method in &definition.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     continue;
                 }
                 if item

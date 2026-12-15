@@ -53,8 +53,9 @@ Decided across two review rounds, written down so a disagreement is easy to poin
 13. Implicit numeric conversion exactly when the destination is lossless for the
     source (`i32 -> i64`, `u16 -> i32` free; `i64 -> i32`, `i32 -> u32` need `as`).
 14. LSP is a goal, so the front end is arena-allocated, immutable and error tolerant.
-15. A definition carries its body: a `fn` written here has at least one statement
-    (`E0206`), a function that does nothing says `return`, and a function that lives in a
+15. A definition carries its body: a `fn` written here is written with a block, and a
+    block with nothing in it (`{ }`) is a function that does nothing and comes back. A body
+    that runs out under a declared result is still refused. A function that lives in a
     library is *declared* in an `extern "C" { }` block — which holds declarations and never
     a body.
 15. Prelude: `Option`, `Result`, `List`, `String`, `HashMap` and the methods on primitives need

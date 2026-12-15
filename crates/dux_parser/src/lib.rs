@@ -362,7 +362,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = if !body_required {
+        let (body, has_body) = if !body_required {
             // An `extern` block says where a function lives, not what it does.
             // A body written there is a definition nobody compiles, and a call
             // to it would be chasing a symbol the block just disclaimed.
@@ -379,18 +379,24 @@ impl<'a> Parser<'a> {
                          comes from",
                     ),
                 );
-                Block {
-                    stmts: Vec::new(),
-                    span: self.block().span,
-                }
+                (
+                    Block {
+                        stmts: Vec::new(),
+                        span: self.block().span,
+                    },
+                    false,
+                )
             } else {
                 if self.at_punct(Punct::Semicolon) {
                     self.bump();
                 }
-                Block {
-                    stmts: Vec::new(),
-                    span: self.last_span,
-                }
+                (
+                    Block {
+                        stmts: Vec::new(),
+                        span: self.last_span,
+                    },
+                    false,
+                )
             }
         } else if !self.at_punct(Punct::LBrace) {
             // Only an `extern` block spells a function whose body lives
@@ -402,12 +408,15 @@ impl<'a> Parser<'a> {
             if self.at_punct(Punct::Semicolon) {
                 self.bump();
             }
-            Block {
-                stmts: Vec::new(),
-                span: self.last_span,
-            }
+            (
+                Block {
+                    stmts: Vec::new(),
+                    span: self.last_span,
+                },
+                false,
+            )
         } else {
-            self.block()
+            (self.block(), true)
         };
         let span = start.merge(body.span);
         FnDecl {
@@ -418,6 +427,7 @@ impl<'a> Parser<'a> {
             params,
             return_ty,
             body,
+            has_body,
             span,
         }
     }
@@ -1042,16 +1052,19 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = if self.at_punct(Punct::LBrace) {
-            self.block()
+        let (body, has_body) = if self.at_punct(Punct::LBrace) {
+            (self.block(), true)
         } else {
             if self.at_punct(Punct::Semicolon) {
                 self.bump();
             }
-            Block {
-                stmts: Vec::new(),
-                span: self.last_span,
-            }
+            (
+                Block {
+                    stmts: Vec::new(),
+                    span: self.last_span,
+                },
+                false,
+            )
         };
         let span = start.merge(body.span);
         FnDecl {
@@ -1062,6 +1075,7 @@ impl<'a> Parser<'a> {
             params,
             return_ty,
             body,
+            has_body,
             span,
         }
     }
@@ -3657,7 +3671,7 @@ mod tests {
         );
         assert_eq!(block.functions.len(), 1);
         assert!(
-            block.functions[0].body.stmts.is_empty(),
+            !block.functions[0].has_body,
             "an extern declaration has no body"
         );
     }
@@ -4806,7 +4820,7 @@ struct Block {
             panic!("an extern block");
         };
         assert_eq!(block.functions.len(), 2);
-        assert!(block.functions.iter().all(|f| f.body.stmts.is_empty()));
+        assert!(block.functions.iter().all(|f| !f.has_body));
 
         let (_, diagnostics) =
             parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");
@@ -4830,11 +4844,11 @@ struct Block {
         assert_eq!(definition.name.name, "Show");
         assert_eq!(definition.methods.len(), 2);
         assert!(
-            definition.methods[0].body.stmts.is_empty(),
+            !definition.methods[0].has_body,
             "a method with no body is the requirement every impl answers"
         );
         assert!(
-            !definition.methods[1].body.stmts.is_empty(),
+            definition.methods[1].has_body,
             "a method with a body is the default the implementing type may take"
         );
     }
@@ -4847,7 +4861,29 @@ struct Block {
             panic!("a trait declaration")
         };
         assert!(definition.public);
-        assert!(definition.methods[0].body.stmts.is_empty());
+        assert!(!definition.methods[0].has_body);
+    }
+
+    #[test]
+    fn a_body_of_nothing_is_a_body_written() {
+        let (program, diagnostics) =
+            parse_text("fn quiet() {\n}\ntrait Loud {\n    fn shout(self) {\n    }\n}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Fn(quiet) = &program.decls[0] else {
+            panic!("a function: {:?}", program.decls)
+        };
+        assert!(
+            quiet.has_body && quiet.body.stmts.is_empty(),
+            "`{{ }}` is a body that says do nothing: {quiet:?}"
+        );
+        let Decl::Trait(loud) = &program.decls[1] else {
+            panic!("a trait: {:?}", program.decls)
+        };
+        assert!(
+            loud.methods[0].has_body && loud.methods[0].body.stmts.is_empty(),
+            "a trait may answer its own method by doing nothing: {:?}",
+            loud.methods[0]
+        );
     }
 
     #[test]

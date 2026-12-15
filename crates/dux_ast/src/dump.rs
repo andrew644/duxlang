@@ -150,7 +150,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 dump_type_params(&decl.type_params)
             );
             for method in &decl.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     out.push_str(&dump_signature(method, level + 1));
                 } else {
                     out.push_str(&dump_fn(method, level + 1));

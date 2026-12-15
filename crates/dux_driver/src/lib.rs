@@ -906,6 +906,7 @@ fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Pro
             },
             span,
         },
+        has_body: true,
         span,
     }));
     Program {

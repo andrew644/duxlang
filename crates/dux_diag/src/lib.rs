@@ -22,7 +22,6 @@ pub mod code {
     pub const ASSIGN_TO_CONST: &str = "E0203";
     pub const LITERAL_OUT_OF_RANGE: &str = "E0204";
     pub const LAYOUT: &str = "E0205";
-    pub const EMPTY_BODY: &str = "E0206";
     pub const MISSING_FIELD: &str = "E0207";
     /// A bound asks a type for a trait it does not stand behind.
     pub const NO_TRAIT_IMPL: &str = "E0300";

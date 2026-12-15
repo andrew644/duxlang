@@ -418,12 +418,8 @@ and `for { }` stands before nothing and runs until its body says stop.
 A `fn` with nothing between its braces used to compile to nothing at
 all: the emitter took an empty body for a declaration and passed the name
 by, so `duxc check` said *no errors* and the link reported `undefined
-reference to 'nothing'`. Three doors led there, and each is shut:
+reference to 'nothing'`. Two doors led there, and each is shut:
 
-- **The checker refuses a blank body (`E0206`).** *the body of `quiet` is
-  blank*, and the note names both ways out: a function that does nothing
-  says `return`, and one that lives outside Dux is declared in an
-  `extern "C" { }` block.
 - **A `;` where a body belongs is refused.** `fn elsewhere();` is a
   declaration, and only an `extern` block spells one.
 - **An `extern` block refuses a body written inside it**, which was a
@@ -434,7 +430,14 @@ The emitter no longer decides that an empty body means "declared
 elsewhere": a function that reaches it is defined, however little it does,
 and only `extern` declarations stay out of the object file.
 `return_says_nothing.dux` pins a do-nothing function compiling, linking and
-running; `blank_body.dux` and `bodiless_function.dux` pin the two refusals.
+running; `bodiless_function.dux` pins the refusal.
+
+*Later:* the checker's third door — a blank body refused as `E0206` — was
+opened again. `{ }` is a body that says do nothing, it compiles to a
+function that does exactly that, and `E0206` is retired with its number
+unspent. `a_blank_body_is_a_nop.dux` pins the nop and
+`a_blank_body_owes_what_it_promised.dux` the one case it cannot answer: a
+blank body under a declared result.
 
 ## The editor's road
 

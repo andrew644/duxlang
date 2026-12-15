@@ -1,6 +1,5 @@
 # TODO
 
-- Allow blank functions. They will just be a nop.
 - Multi line comments with /* */
 - Exhaustive match - if not exhaustive it should be a compiler error.
 - iterators

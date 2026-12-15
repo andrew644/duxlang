@@ -1,0 +1,51 @@
+//@stderr_empty
+// A body that says nothing is a body that does nothing: `fn quiet() { }`
+// compiles to a function, every call reaches it, and it comes back having
+// done exactly what it was told. A trait may answer one of its own methods
+// the same way, and the type that implements it owes nothing more.
+package main
+
+struct Point {
+    x: i32,
+}
+
+impl Point {
+    fn settle(self) {
+    }
+}
+
+trait Loud {
+    fn ready(self) {
+    }
+
+    fn name(self) -> string
+}
+
+struct Bell {
+}
+
+impl Loud for Bell {
+    fn name(self) -> string {
+        return "bell"
+    }
+}
+
+fn quiet() {
+}
+
+fn counted(calls: *i32) {
+    *calls = *calls + 1
+}
+
+fn main() {
+    hits := 0
+    quiet()
+    quiet()
+    counted(&hits)
+    counted(&hits)
+    p := Point { x: 1 }
+    p.settle()
+    b := Bell {}
+    b.ready()
+    println($"{b.name()} calls={hits}")
+}

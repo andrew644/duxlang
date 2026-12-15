@@ -767,6 +767,11 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub return_ty: Option<Type>,
     pub body: Block,
+    /// Whether the declaration wrote a body at all. An `extern` block declares
+    /// a function whose body lives in another library and a trait's bare method
+    /// asks for one, so neither has a body to read; a body written `{ }` is
+    /// there and does nothing.
+    pub has_body: bool,
     pub span: Span,
 }
 
