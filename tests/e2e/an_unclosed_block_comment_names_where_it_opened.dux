@@ -1,0 +1,9 @@
+//@expect-error E0009
+//@stderr a `/* */` comment is missing its closing `*/`
+//@stderr the `/*` opens here
+package main
+
+/* a note that goes on for too long, and never stops
+fn main() {
+    println("never reached")
+}

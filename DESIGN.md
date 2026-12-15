@@ -94,6 +94,16 @@ Consequences, all decided:
 - **Prelude.** `std/prelude` is imported implicitly into every file: `Option`, `Result`, `List`,
   `String`, `HashMap` and the inherent methods on primitives (`len`, `push`, `unwrap`, …). It is
   ordinary Dux source, not compiler magic, apart from the two predeclared enums in §4.5.
+- **Comments are trivia, and both spellings of them.** `//` runs to the end of its line and
+  `/* */` runs over as many lines as it takes, holding another `/* */` inside it, so a block of
+  code may be commented out without editing the comments it contains. Neither is a string: a
+  quote inside a comment is comment, and a slash inside a string is text. A `/*` whose `*/`
+  never arrives is `E0009`, said once at the `/*` that opened it, and the rest of the file is
+  read as comment so everything before the mistake is still checked. A newline written inside a
+  `/* */` is still a newline: it ends the statement it sits in, exactly as one written outside
+  a comment would. The formatter keeps every comment, and keeps a `/* */` line for line — it
+  moves the block to the indentation of the code around it and leaves the lines beneath it where
+  they stood beside the `/*`.
 - **No significant whitespace, and no required semicolons.** A statement ends at a newline, at
   `;`, or at the enclosing `}`; `;` is accepted and is *required* to separate clauses that share a
   line (a `for` header, two statements on one line). The lexer records only "a newline preceded this
@@ -621,6 +631,7 @@ tests/e2e/
 | `E0006` | unexpected end of input | parser |
 | `E0007` | syntax is valid but this build cannot compile it yet — *milestone* limitation, never a language verdict | parser/codegen |
 | `E0008` | statement not terminated (`;` or newline required) | parser |
+| `E0009` | a `/* */` comment is missing its closing `*/` | lexer |
 | `E0100` | no `main` | program shape |
 | `E0101` | `main` has the wrong signature | program shape |
 | `E0110` | name is not declared in this scope | resolver |
@@ -786,6 +797,7 @@ registry, hot reload.
 | D37 | **`for` is the only loop keyword that tests anything.** A loop over a condition is `for cond { }` — the head is a `bool`, or a pattern that binds (`for Some(node) := cursor { }`) — and `while` is gone. One keyword now owns the whole family, read the same way each time: what is written before the `{` is what the loop runs on, whether that is a condition (`for full(bag)`), a counter (`for i := 0, i < 3, i += 1`), or what the collection gives up (`for v in xs`); `for { }` tests nothing and runs until its body says stop. `while` stays **reserved** so an old program is refused by name — *there is no `while`: a loop over a condition is written `for cond { }`* — rather than read as an identifier it has never seen | decided (owner) |
 | D38 | **A definition carries its body, and a blank one says do nothing.** A `fn` written in Dux — at the top level or in an `impl` — is written with a block; `{ }` compiles to a function that does nothing and comes back, so every call reaches a symbol of its own. A body that runs out under a declared result is still refused — *not all paths return a value from `value`* — because doing nothing cannot hand over a number. A trait reads the same line: `{ }` is a default that does nothing, no block at all is the requirement every `impl` answers. A function that lives outside Dux is **declared** without a body, and only inside an `extern "C" { }` block: `fn quiet();` is refused outside one, and a body written inside one is refused too, because the block has just said the body is somebody else's. (This row once refused a blank body outright, `E0206`; the owner reopened it and the blank body is a nop now. `E0206` is retired and its number stays unspent.) | decided (owner) |
 | D40 | **An operator reaches its trait on a type of the program's own.** The lattice answers first — D30 is untouched: numbers, text and pointers keep the operators they always had, checked and lowered by the compiler — and a `struct` or `enum` that asks an operator asks its trait: `+ - * / %` of `Add<Rhs, Out>`…`Rem`, `== !=` of `Eq` and the ordering ladder of `Ord.less`, `& | ^ << >>` of `BitAnd`…`Shr` with `~` of `Not`, unary `-` of `Neg`. The traits are **loose**: the right-hand type and the result are parameters, so one type answers one operator several ways — `Mul<f32, Vec3>` scales a vector and `Mul<Vec3, f32>` measures it — and the `impl` is chosen per call by (Self, Rhs). Coherence gives one `impl` per (trait, Self, arguments), so no call is ambiguous; an untyped literal pours into a numeric `Rhs` and *more than one answer here* (`E0403`) refuses the call when two `impl`s could give it, *no `impl` answers it* (`E0401`) when none does. `impl Eq` is how a type says what equal means — there is no structural comparison behind it. Compound forms (`+=` … `>>=`) step through the same door; there are no user-defined operators and no operator `impl` for a built-in. (D39, the traits decision itself, is still the owner's to log; the machinery this decision rides on is built.) | decided (owner) |
+| D41 | **A comment is written two ways, and the formatter keeps both.** `//` runs to the end of its line; `/* */` runs over as many lines as it takes and **holds another `/* */` inside it**, so a block of code may be commented out without editing the comments it already contains. A comment is never a string and a string is never a comment: a quote inside a comment is comment, a slash inside a string is text. A `/*` whose `*/` never arrives is `E0009`, said once at the `/*` that opened it, with the rest of the file read as comment so everything before the mistake is still checked. A newline written inside a `/* */` is still the newline the reader pressed: it ends the statement it sits in, exactly as one written outside a comment does. Neither spelling is discarded — the formatter re-emits every comment, and a `/* */` keeps its lines: the block moves to the indentation of the code around it and the lines beneath it keep the place they had beside the `/*` | decided (owner) |
 
 ---
 

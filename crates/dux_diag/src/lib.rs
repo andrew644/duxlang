@@ -9,6 +9,7 @@ pub mod code {
     pub const UNEXPECTED_EOF: &str = "E0006";
     pub const UNSUPPORTED_IN_BUILD: &str = "E0007";
     pub const EXPECTED_SEMICOLON: &str = "E0008";
+    pub const UNTERMINATED_COMMENT: &str = "E0009";
     pub const NO_MAIN: &str = "E0100";
     pub const BAD_MAIN_SIGNATURE: &str = "E0101";
     pub const UNDECLARED: &str = "E0110";

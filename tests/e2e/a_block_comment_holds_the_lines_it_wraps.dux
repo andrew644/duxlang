@@ -1,0 +1,29 @@
+//@stderr_empty
+/*
+ * A `/* */` comment runs over as many lines as it needs, holds another one
+ * inside it, and hides everything between its `/*` and its `*/` — including
+ * text that would have been code.
+ */
+package main
+
+/* a note above the record */
+struct Account {
+    balance: i32, /* the money in the account, in cents */
+}
+
+/*
+   A function described over several lines, with a `/* nested */` note in the
+   middle of the description.
+*/
+fn deposit(a: *Account, amount: i32) { /* done by moving the number */
+    (*a).balance = (*a).balance + amount
+}
+
+fn main() {
+    /*
+     * Three lines of nothing, and then a line of something.
+     */
+    a := Account { balance: 500 }
+    deposit(&a, 250) /* to the cent */
+    println($"balance={a.balance}")
+}

@@ -95,7 +95,7 @@ impl Lines {
         }
     }
 
-    /// Whether the `//` written here follows code on its own line, which is
+    /// Whether the comment written here follows code on its own line, which is
     /// what makes a comment belong beside that line rather than above the
     /// next one.
     fn trails_code(&self, offset: u32) -> bool {
@@ -110,6 +110,38 @@ impl Lines {
             .partition_point(|start| *start <= offset as usize)
             - 1
     }
+
+    /// How far into its line the offset sits, in bytes.
+    fn column_of(&self, offset: u32) -> usize {
+        let start = self.starts[self.line_of(offset)];
+        offset as usize - start
+    }
+}
+
+/// A `/* */` keeps every line it was given. The block is moved so its first
+/// line sits at the indentation of the code around it, and the lines beneath
+/// it keep the place they had beside the `/*` that opened it.
+fn set_block_down(text: &str, at: u32, flush: usize, lines: &Lines, out: &mut Vec<String>) {
+    let written = lines.column_of(at);
+    let wants = pad(flush).len();
+    for (index, line) in text.lines().enumerate() {
+        let body = line.trim_start();
+        if body.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        if index == 0 {
+            out.push(format!("{}{body}", pad(flush)));
+            continue;
+        }
+        let beside =
+            (wants as isize + body_start(line) as isize - written as isize).max(0) as usize;
+        out.push(format!("{}{body}", " ".repeat(beside)));
+    }
+}
+
+fn body_start(line: &str) -> usize {
+    line.len() - line.trim_start().len()
 }
 
 fn set_down(
@@ -128,6 +160,10 @@ fn set_down(
         });
     if buried {
         lost.push(comment.span);
+        return;
+    }
+    if comment.is_block() && text.contains('\n') {
+        set_block_down(text, comment.span.start, flush, lines, out);
         return;
     }
     if lines.trails_code(comment.span.start) {

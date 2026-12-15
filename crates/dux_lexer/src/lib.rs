@@ -3,7 +3,8 @@ use dux_source::{FileId, SourceMap, Span};
 
 pub use dux_diag::code::{
     BAD_ESCAPE as CODE_BAD_ESCAPE, NUMBER_OUT_OF_RANGE as CODE_NUMBER_OUT_OF_RANGE,
-    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNTERMINATED_STRING as CODE_UNTERMINATED_STRING,
+    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNTERMINATED_COMMENT as CODE_UNTERMINATED_COMMENT,
+    UNTERMINATED_STRING as CODE_UNTERMINATED_STRING,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -298,7 +299,8 @@ pub enum Literal {
     Char(char),
 }
 
-/// A run of `//` text the grammar ignores. The formatter is what reads these:
+/// A run of comment text the grammar ignores: `//` to the end of the line, or
+/// `/* */` over as many lines as it takes. The formatter is what reads these:
 /// a comment belongs to the program a person wrote, and a tool that rewrites
 /// the text has no business deciding the comment was worth less than the code
 /// it sat next to.
@@ -311,6 +313,13 @@ pub struct Comment {
 impl Comment {
     pub fn text<'a>(&self, sources: &'a SourceMap) -> &'a str {
         &sources.text_of(self.span.file)[self.span.start as usize..self.span.end() as usize]
+    }
+
+    /// Whether the comment is written with `/* */`. Its own lines are the
+    /// writer's business: a formatter that keeps a block comment keeps every
+    /// line of it as it was written.
+    pub fn is_block(&self) -> bool {
+        self.text.starts_with("/*")
     }
 }
 
@@ -444,9 +453,57 @@ impl<'a> Lexer<'a> {
                         text: self.text[start..self.cursor].to_string(),
                     });
                 }
+                Some(b'/') if self.peek_at(1) == Some(b'*') => self.block_comment(),
                 _ => return,
             }
         }
+    }
+
+    /// `/* */`, which runs over lines and may hold another `/* */` inside it.
+    /// A `*/` that never arrives is reported once, at the `/*` that opened it,
+    /// and everything after is treated as comment so the rest of the file can
+    /// still be read.
+    fn block_comment(&mut self) {
+        let start = self.cursor;
+        self.cursor += 2;
+        let mut depth = 1usize;
+        while depth > 0 {
+            if self.at_end() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        CODE_UNTERMINATED_COMMENT,
+                        "a `/* */` comment is missing its closing `*/`",
+                    )
+                    .with_span(Span::new(self.file, self.base + start as u32, 2))
+                    .with_label("the `/*` opens here")
+                    .with_help("the comment closes with `*/`: `/* a note */`"),
+                );
+                break;
+            }
+            match (self.peek(), self.peek_at(1)) {
+                (Some(b'/'), Some(b'*')) => {
+                    self.cursor += 2;
+                    depth += 1;
+                }
+                (Some(b'*'), Some(b'/')) => {
+                    self.cursor += 2;
+                    depth -= 1;
+                }
+                _ => self.cursor += 1,
+            }
+        }
+        let text = &self.text[start..self.cursor];
+        if text.contains('\n') {
+            self.newline_before = true;
+        }
+        self.comments.push(Comment {
+            span: Span::new(
+                self.file,
+                self.base + start as u32,
+                (self.cursor - start) as u32,
+            ),
+            text: text.to_string(),
+        });
     }
 
     fn token(&mut self, start: usize) {
@@ -1385,5 +1442,121 @@ mod tests {
         let lexed = lex(&sources, file);
         assert_eq!(lexed.comments.len(), 1);
         assert_eq!(lexed.comments[0].text, "// but this is");
+    }
+
+    #[test]
+    fn a_block_comment_is_trivia_too() {
+        assert_eq!(
+            kinds("/* hidden */ x /* also hidden */\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_keeps_every_line_it_was_given() {
+        let written = "/* one\n   two */\nx\n";
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", written);
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.comments.len(), 1);
+        assert_eq!(lexed.comments[0].text, "/* one\n   two */");
+        assert_eq!(lexed.comments[0].text(&sources), "/* one\n   two */");
+        assert!(lexed.comments[0].is_block());
+    }
+
+    #[test]
+    fn a_block_comment_holds_another_one() {
+        assert_eq!(
+            kinds("/* one /* and two */ still the same */ x\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_ends_where_its_star_slash_says() {
+        assert_eq!(
+            kinds("/* a */ /* b */ x /* c */ y\n"),
+            vec![TokenKind::Ident, TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_line_comment_hides_a_star_slash_it_never_opened() {
+        assert_eq!(
+            kinds("// /* not a block\nx\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_slash_star_inside_a_string_is_not_a_comment() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"/* in a string */\"\n");
+        let lexed = lex(&sources, file);
+        assert!(lexed.comments.is_empty());
+        assert_eq!(
+            lexed.tokens.iter().map(|t| t.kind).collect::<Vec<_>>(),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ColonEq),
+                TokenKind::Str,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_broken_inside_a_block_comment_ends_the_statement() {
+        let kinds = |text: &str| {
+            let mut sources = SourceMap::new();
+            let file = sources.add("t.dux", text);
+            lex(&sources, file)
+                .tokens
+                .iter()
+                .map(|t| (t.kind, t.newline_before))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds("x := 1 /* one\ntwo */ y\n"),
+            vec![
+                (TokenKind::Ident, false),
+                (TokenKind::Punct(Punct::ColonEq), false),
+                (TokenKind::Int, false),
+                (TokenKind::Ident, true),
+                (TokenKind::Eof, true),
+            ]
+        );
+        assert_eq!(
+            kinds("x := 1 /* one */ y\n"),
+            vec![
+                (TokenKind::Ident, false),
+                (TokenKind::Punct(Punct::ColonEq), false),
+                (TokenKind::Int, false),
+                (TokenKind::Ident, false),
+                (TokenKind::Eof, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_that_never_closes_is_said_out_loud() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := 1 /* and on, and on\n");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics.len(), 1);
+        assert_eq!(lexed.diagnostics[0].code, CODE_UNTERMINATED_COMMENT);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "a `/* */` comment is missing its closing `*/`"
+        );
+        assert_eq!(
+            kinds("x := 1 /* never closed\ny := 2\n"),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ColonEq),
+                TokenKind::Int,
+                TokenKind::Eof
+            ]
+        );
     }
 }

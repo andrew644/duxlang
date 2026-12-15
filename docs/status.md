@@ -439,6 +439,32 @@ unspent. `a_blank_body_is_a_nop.dux` pins the nop and
 `a_blank_body_owes_what_it_promised.dux` the one case it cannot answer: a
 blank body under a declared result.
 
+## What changed this session — a comment written over several lines (D41)
+
+`//` was the only spelling a comment had, so anything worth more than a
+line was squeezed into one or left out. `/* */` is the second spelling:
+it runs over as many lines as it takes and holds another `/* */` inside
+it, so a reader may comment out a block of code without editing the
+comments that block already carries.
+
+- **The two spellings hide what they say they hide.** A quote inside a
+  comment is comment and a slash inside a string is text, in both
+  directions.
+- **A `/*` that never closes is `E0009`**, said once at the `/*` that
+  opened it — *a `/* */` comment is missing its closing `*/`*, pointing at
+  the opening — and the rest of the file is read as comment, so everything
+  written before the mistake is still checked.
+- **A newline inside a `/* */` is the newline the reader pressed.** It ends
+  the statement it sits in, exactly as a newline outside a comment does, so
+  where a statement begins and ends is still read off the lines.
+- **The formatter keeps a block comment line for line.** It moves the block
+  to the indentation of the code around it and leaves the lines beneath the
+  `/*` where they stood beside it; a block buried inside one line the
+  printer flattened is reported, and the file is left as it was found.
+
+`a_block_comment_holds_the_lines_it_wraps.dux` pins a program full of both
+spellings compiling, running and printing what it should.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,
