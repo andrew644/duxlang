@@ -1,0 +1,34 @@
+//@stderr_empty
+package main
+
+// One walk, written once, walked as many times as there are things to walk:
+// the `Some` of one round carries a `string`, of the next an `i32`.
+
+struct Bag<T> {
+    items: []T,
+    at: usize,
+}
+
+impl Bag<T> {
+    fn next(self: *Bag<T>) -> Option<T> {
+        if self.at >= self.items.len() {
+            return None
+        }
+        got := self.items[self.at]
+        self.at += 1
+        return Some(got)
+    }
+}
+
+fn main() {
+    words: []string = ["one", "two"]
+    letters := Bag<string> { items: words, at: 0 }
+    for word in letters {
+        println($"{word}")
+    }
+    numbers: []i32 = [6, 7, 8]
+    holes := Bag<i32> { items: numbers, at: 0 }
+    for n in holes {
+        println($"{n}")
+    }
+}

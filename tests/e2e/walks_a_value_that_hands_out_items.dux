@@ -1,0 +1,35 @@
+//@stderr_empty
+package main
+
+// `for item in walk` asks the walk for its next item until the answer comes
+// back `None`, and runs the body on whatever each `Some` carried. A `break`,
+// a `continue` and a `defer` written in the body mean what they mean in any
+// other loop, because this loop is a loop.
+
+struct Countdown {
+    from: i32,
+}
+
+impl Countdown {
+    fn next(self: *Countdown) -> Option<i32> {
+        if self.from == 0 {
+            return None
+        }
+        self.from -= 1
+        return Some(self.from)
+    }
+}
+
+fn main() {
+    ticks := Countdown { from: 4 }
+    for n in ticks {
+        if n == 3 {
+            continue
+        }
+        if n == 1 {
+            defer println($"last {n}")
+            break
+        }
+        println($"{n}")
+    }
+}

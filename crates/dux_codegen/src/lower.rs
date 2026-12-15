@@ -5742,6 +5742,99 @@ impl Emitter {
         self.scopes.pop();
     }
 
+    /// Is this a value a `for .. in` walks by asking it for one item at a
+    /// time? A record or a sum type is: the checker has already refused the
+    /// ones with no `next` to ask.
+    fn walks_by_itself(&self, ty: DuxType) -> bool {
+        self.record_of(ty).is_some() || self.enum_of(ty).is_some()
+    }
+
+    /// `for item in walk` over a value that hands out its items one at a time.
+    /// The walk holds the value in a place of its own, asks it for the next
+    /// item every round, runs the body on the `Some` and stops at the `None`.
+    /// That is the loop and the `match` a program would write by hand, and the
+    /// walk writes it for them: `break` and `continue`, a `defer` in the body
+    /// and the answer of one round to the next all belong to machinery that
+    /// already exists.
+    fn for_in_iterator(
+        &mut self,
+        module: &Module<'static>,
+        value: &dux_ast::Ident,
+        walk: Typed,
+        body: &Block,
+    ) {
+        if walk.ty == DuxType::Error {
+            return;
+        }
+        let span = body.span;
+        let held = "for#walk";
+        let slot = self.alloca(walk.ty, held);
+        match walk.basic() {
+            Some(one) => {
+                let _ = self.builder.build_store(slot, one);
+            }
+            None => {
+                self.unsupported(span, "holding a value while walking it");
+                self.dead = true;
+                return;
+            }
+        }
+        self.note_slot(held, walk.ty, slot);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(held.to_string(), (walk.ty, slot));
+        }
+        let asked = Expr::Call {
+            callee: Box::new(Expr::Field {
+                base: Box::new(Expr::Ident {
+                    name: held.to_string(),
+                    span,
+                }),
+                name: dux_ast::Ident::new("next", span),
+                span,
+            }),
+            args: Vec::new(),
+            span,
+        };
+        let arms = vec![
+            dux_ast::MatchArm {
+                pattern: dux_ast::Pattern::Tuple {
+                    qualifier: None,
+                    name: "Some".to_string(),
+                    elements: vec![dux_ast::Pattern::Name {
+                        name: value.clone(),
+                        span: value.span,
+                    }],
+                    span,
+                },
+                guard: None,
+                body: dux_ast::MatchBody::Block(body.clone()),
+                span,
+            },
+            dux_ast::MatchArm {
+                pattern: dux_ast::Pattern::Name {
+                    name: dux_ast::Ident::new("None", span),
+                    span,
+                },
+                guard: None,
+                body: dux_ast::MatchBody::Stmt(Stmt::Break { span }),
+                span,
+            },
+        ];
+        let round = Stmt::Match {
+            subject: asked,
+            arms,
+            span,
+        };
+        let walk = Stmt::Loop {
+            body: Block {
+                stmts: vec![round],
+                span,
+            },
+            span,
+        };
+        self.stmt(module, &walk);
+    }
+
     /// `for x in start..end` walks an `i64` counter. `break` and `continue`
     /// behave as in the three-clause loop: continue runs the step.
     #[allow(clippy::too_many_arguments)]
@@ -5892,6 +5985,10 @@ impl Emitter {
             None => match self.view_elements(iter) {
                 Some((element, data, len)) => (element, data, len, None),
                 None => {
+                    if self.walks_by_itself(iter.ty) {
+                        self.for_in_iterator(module, value, iter, body);
+                        return;
+                    }
                     self.unsupported(
                         iterable.span(),
                         &format!("iterating a `{}`", iter.ty.name()),

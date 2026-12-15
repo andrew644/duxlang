@@ -5504,19 +5504,42 @@ impl<'a> Checker<'a> {
                         iterable,
                     } => {
                         let is_range = matches!(iterable, Expr::Range { .. });
-                        let iterable = self.infer(iterable);
-                        let element = match &iterable {
+                        let stood = self.infer(iterable);
+                        let element = match &stood {
                             Ty::Array(inner) | Ty::Slice(inner) => Some((**inner).clone()),
                             Ty::Str => Some(Ty::U8),
                             _ => None,
                         };
+                        let walked = element.is_none() && !is_range;
                         if let Some(index) = index {
-                            let ty = if is_range { Ty::Opaque } else { Ty::I64 };
+                            if walked {
+                                self.report(
+                                    index.span,
+                                    Diagnostic::error(
+                                        code::TYPE_MISMATCH,
+                                        format!(
+                                            "`for i, v in` counts places, and a `{}` walks no places",
+                                            stood.name()
+                                        ),
+                                    )
+                                    .with_label("this has nothing to count")
+                                    .with_help(
+                                        "walk the value for its items alone: `for v in value { }`,",
+                                    ),
+                                );
+                            }
+                            let ty = if is_range || walked {
+                                Ty::Opaque
+                            } else {
+                                Ty::I64
+                            };
                             self.define(&index.name, ty, false);
                         }
-                        let value_ty = element
-                            .or(if is_range { Some(Ty::I64) } else { None })
-                            .unwrap_or(Ty::Opaque);
+                        let value_ty = match element.or(if is_range { Some(Ty::I64) } else { None })
+                        {
+                            Some(ty) => ty,
+                            None => self.walked_by(&stood, iterable).unwrap_or(Ty::Opaque),
+                        };
                         self.define(&value.name, value_ty, false);
                         for statement in &body.stmts {
                             self.statement(statement);
@@ -5590,6 +5613,138 @@ impl<'a> Checker<'a> {
                 expected.cloned().unwrap_or(Ty::Opaque)
             }
         }
+    }
+
+    /// What a `for .. in` hands the loop for every step of a value that is not
+    /// a range, an array, a slice or a string. The loop asks the value for its
+    /// next item until the answer comes back `None`, so the value has to answer
+    /// `next`, that answer has to be an `Option`, and the walk has to move the
+    /// value along: a `next` that takes `self` by value is handed a fresh copy
+    /// every time and never gets past the first item.
+    fn walked_by(&mut self, stood: &Ty, iterable: &Expr) -> Option<Ty> {
+        let owner = match stood {
+            Ty::Struct(name) | Ty::Instance { name, .. } | Ty::Enum { name, .. } => name.clone(),
+            // A value whose type the checker never learned: what was wrong with
+            // it has been said once already.
+            Ty::Opaque => return None,
+            _ => {
+                self.cannot_walk(stood, iterable);
+                return None;
+            }
+        };
+        let answer = self.next_answer_of(&owner, stood, iterable)?;
+        if !self.steps_forward(&owner) {
+            self.report(
+                iterable.span(),
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`{}` walks with a `next` that takes `self` by value",
+                        stood.name()
+                    ),
+                )
+                .with_label("a walk that starts from a copy never gets further")
+                .with_help("take the walk's own place: `fn next(self: *Self) -> Option<T>`"),
+            );
+        }
+        match answer {
+            Ty::Enum { name, args } if variant_of_name(&name) == "Option" && args.len() == 1 => {
+                Some(args[0].clone())
+            }
+            // The call was refused where it was read, and what it answers is
+            // nobody's business now.
+            Ty::Opaque => None,
+            other => {
+                self.report(
+                    iterable.span(),
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`for .. in` walks a value whose `next()` answers `Option<T>`; this one answers `{}`",
+                            other.name()
+                        ),
+                    )
+                    .with_label("the walk ends when the answer is `None`")
+                    .with_help("answer `Some(item)` for the next item, and `None` when there is none"),
+                );
+                None
+            }
+        }
+    }
+
+    /// What `next()` answers for this value, read the way a call reads it. A
+    /// name the type's own `impl` brings is asked of the call itself; a name a
+    /// trait brings is read off the `impl` that brought it, because which item
+    /// type a trait carries is written there and not on the trait.
+    fn next_answer_of(&mut self, owner: &str, stood: &Ty, iterable: &Expr) -> Option<Ty> {
+        let key = (owner.to_string(), "next".to_string());
+        if self.methods.contains_key(&key) || self.generic_methods.contains_key(&key) {
+            let asked = Expr::Call {
+                callee: Box::new(Expr::Field {
+                    base: Box::new(iterable.clone()),
+                    name: dux_ast::Ident::new("next", iterable.span()),
+                    span: iterable.span(),
+                }),
+                args: Vec::new(),
+                span: iterable.span(),
+            };
+            return Some(self.infer(&asked));
+        }
+        let mut reached = self.through_traits(stood, "next");
+        let Some(reached) = reached.pop() else {
+            self.cannot_walk(stood, iterable);
+            return None;
+        };
+        let Some(written) = reached.decl.return_ty.as_ref() else {
+            return Some(Ty::Unit);
+        };
+        let saved = std::mem::take(&mut self.instantiation);
+        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        let answered = self.resolve_type(written);
+        self.instantiation = saved;
+        Some(answered)
+    }
+
+    /// Does the `next` this type walks with move the value along? Only a
+    /// `self` taken by pointer does, and the walk is over one value.
+    fn steps_forward(&self, owner: &str) -> bool {
+        for entry in self.program.scoped() {
+            let Decl::Impl(block) = entry.decl else {
+                continue;
+            };
+            if !same_name(&format!("{}{}", entry.home, block.type_name.name), owner) {
+                continue;
+            }
+            let Some(next) = block
+                .methods
+                .iter()
+                .find(|method| method.name.name == "next")
+            else {
+                continue;
+            };
+            let Some(receiver) = next.params.first() else {
+                return false;
+            };
+            return matches!(receiver.ty, dux_ast::Type::Pointer { .. });
+        }
+        true
+    }
+
+    /// Say that a value has no way to walk a step at a time (nothing else in
+    /// the language does, so this is the program's mistake to fix).
+    fn cannot_walk(&mut self, stood: &Ty, iterable: &Expr) {
+        self.report(
+            iterable.span(),
+            Diagnostic::error(
+                code::TYPE_MISMATCH,
+                format!("`for .. in` cannot walk a `{}`", stood.name()),
+            )
+            .with_label("nothing here walks a step at a time")
+            .with_help(
+                "a `for .. in` walks a range, an array, a slice, a string, or a value \
+                 whose `next()` answers `Option<T>`",
+            ),
+        );
     }
 
     /// A block in arm position: its statements run, its last expression is its value.

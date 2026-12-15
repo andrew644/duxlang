@@ -492,6 +492,44 @@ fell through to nothing.
 `a_match_may_test_what_a_variant_carries.dux` pins the program that names
 every value running and printing what it should.
 
+## What changed this session — a `for` walks what hands out its items (D43)
+
+`for v in xs` walked a range, an array, a slice or a string, and nothing
+else: a `List` was answered by `.slice()` and a type of the program's own
+could not be walked at all, however it handed out its items.
+
+- **A value that hands out one item at a time is walked by asking it.**
+  The loop holds the value in a place of its own and asks it for the next
+  item until the answer comes back `None`, binding the loop variable to
+  whatever each `Some` carried: `for name in names.iter()`,
+  `for n in ticks`. A walk is any value with a `next` answering
+  `Option<T>`.
+- **The `next` has to move the value along.** One that takes `self` by
+  value is handed a fresh copy every round and never gets past its first
+  item — a loop that never ends, refused rather than compiled:
+  *a walk that starts from a copy never gets further*. Only
+  `fn next(self: *Self) -> Option<T>` walks.
+- **What cannot walk is told what can.** A `Point`, a number, a record
+  with no `next` is refused where the loop names it, and the help names
+  the five things a `for` walks. A `next` that answers something other
+  than an `Option` is refused the same way, with what it answers written
+  out; so is `for place, item in walk`, which has no places to count.
+- **The walk is the loop a program would write.** It becomes a `loop` and
+  a `match` on `Some(item)` and `None`, so `break`, `continue` and a
+  `defer` written in the body keep the rules they already had, and a
+  generic walk is walked once per thing it walks.
+- **`List.iter()` is the library's walk.** It holds a view of the filled
+  prefix, exactly as `.slice()` does, so a `List` grown or destroyed
+  mid-walk leaves the walk holding memory that is no longer the list's —
+  the standing rule for views, said in the comment where the walk is made.
+
+`walks_a_value_that_hands_out_items.dux`, `walks_a_list_by_its_items.dux`
+and `walks_a_walk_written_once.dux` run walks with their stdout pinned;
+`a_value_that_hands_out_nothing_does_not_walk.dux`,
+`a_walk_needs_a_next_that_moves_the_value.dux`,
+`a_walk_needs_an_option_to_end_on.dux` and
+`a_walk_has_no_places_to_count.dux` pin the four refusals.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

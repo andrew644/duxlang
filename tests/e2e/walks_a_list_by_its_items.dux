@@ -1,0 +1,32 @@
+//@stderr_empty
+package main
+
+// `list.iter()` is the walk over a `List`: the items in order, with no copy of
+// the storage. The walk holds a view, so a `List` grown or destroyed while it
+// is being walked leaves the walk holding memory that is no longer the list's
+// — the same rule `slice()` follows.
+
+fn main() {
+    names := List<string>.new()
+    names.push("one")
+    names.push("two")
+    names.push("three")
+    for name in names.iter() {
+        println($"{name.len()} {name}")
+    }
+
+    steps := List<i32>.new()
+    parts: []i32 = [1, 2, 3, 4]
+    steps.push_all(&parts)
+    tally := 0
+    for n in steps.iter() {
+        if n == 3 {
+            continue
+        }
+        tally += n
+    }
+    println($"{tally}")
+
+    names.destroy()
+    steps.destroy()
+}

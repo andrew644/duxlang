@@ -19,7 +19,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms |
 | `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
 | `memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
-| `control_flow.dux` | all loop forms, `loop`, ranges, `if`/`match` as expressions, `defer` order |
+| `control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
 | `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
 | `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |

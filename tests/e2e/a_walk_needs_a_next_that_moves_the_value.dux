@@ -1,0 +1,20 @@
+//@expect-error E0201
+//@stderr walks with a `next` that takes `self` by value
+package main
+
+struct Copying {
+    from: i32,
+}
+
+impl Copying {
+    fn next(self) -> Option<i32> {
+        return Some(self.from)
+    }
+}
+
+fn main() {
+    copies := Copying { from: 3 }
+    for n in copies {
+        println($"{n}")
+    }
+}

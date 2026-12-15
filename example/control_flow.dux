@@ -28,6 +28,12 @@ fn main() {
     }
     println("")
 
+    ticks := Countdown { left: 3 }
+    for n in ticks {                          // a walk: next() until it answers None
+        print($"tick {n} ")
+    }
+    println("")
+
     for {                                    // infinite; break / continue bind to it
         x += 1
         if x >= 5 {
@@ -51,4 +57,21 @@ fn main() {
     defer println("runs second")
     defer println("runs first")
     println("body")
+}
+
+// A walk is any value with a `next` that takes itself by pointer and answers
+// `Option`: the `for` above asked this one for its items until it said None.
+// `List.iter()` is the standard library's walk, over the items a `List` holds.
+struct Countdown {
+    left: i32,
+}
+
+impl Countdown {
+    fn next(self: *Countdown) -> Option<i32> {
+        if self.left == 0 {
+            return None
+        }
+        self.left -= 1
+        return Some(self.left + 1)
+    }
 }

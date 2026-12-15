@@ -1,6 +1,5 @@
 # TODO
 
-- iterators
 - Literals for binary 0b11011 is 11011 in binary.
 - Multi line string literal with triple quotes """ multiline string here """
 - Arguments to a function can optionally match the names. Example: pow(base=5, exponent=2)

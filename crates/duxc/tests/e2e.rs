@@ -647,7 +647,7 @@ fn the_normative_control_flow_example_runs_every_loop_and_a_match() {
     assert_eq!(run.code, 0, "stdout: {}", run.stdout);
     assert_eq!(
         run.stdout,
-        "i=1\ni=2\ni=3\n10 20 30 \n[0]=10 [1]=20 [2]=30 \ntick tick tick \ntock tock tock \n\
+        "i=1\ni=2\ni=3\n10 20 30 \n[0]=10 [1]=20 [2]=30 \ntick tick tick \ntock tock tock \ntick 3 tick 2 tick 1 \n\
          x=5\nodd medium\nbody\nruns first\nruns second\n"
     );
 }
