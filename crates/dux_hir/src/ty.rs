@@ -1651,18 +1651,60 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What to say where `?` stands in a function that cannot take the failure
+    /// it hands back. A `Result` failure carries a reason, which an `Option`
+    /// answer has nowhere to keep; an `Option` that holds nothing carries
+    /// nothing, which is no answer at all for a function that owes a reason.
+    fn nowhere_to_hand(&mut self, outcome: &Ty, carries: FailureKind, span: Span) {
+        let message = match (carries, outcome) {
+            (FailureKind::Carries, Ty::Enum { name, .. })
+                if name == "Option" || name.ends_with("::Option") =>
+            {
+                format!(
+                    "`?` hands out a failure that carries a reason, and `{}` has nowhere to keep it",
+                    outcome.name()
+                )
+            }
+            (FailureKind::Silent, Ty::Enum { name, args })
+                if (name == "Result" || name.ends_with("::Result")) && args.len() == 2 =>
+            {
+                format!(
+                    "`?` on an `Option` has no reason to hand back, and this function owes a `{}` for the way out",
+                    args[1].name()
+                )
+            }
+            (_, _) => format!(
+                "`?` hands a failure out of the function it stands in, and this one answers with `{}`",
+                outcome.name()
+            ),
+        };
+        let help = match carries {
+            FailureKind::Carries => {
+                "`match` what the failure carries, or answer with a `Result`"
+            }
+            FailureKind::Silent => {
+                "say what a missing value is worth with `??`, or `match` it and return the failure yourself"
+            }
+        };
+        self.report(
+            span,
+            Diagnostic::error(code::TYPE_MISMATCH, message).with_help(help),
+        );
+    }
+
     /// What stands behind `x?`: the success payload of a `Result` or an
     /// `Option`, after a word about the function it stands in. The failure
     /// walks out of the enclosing function unchanged, so the two failure
     /// types must already be one — there is no conversion to invent.
     fn propagates(&mut self, inner: Ty, span: Span) -> Ty {
+        let outcome = self.result.clone();
         match inner {
             Ty::Opaque | Ty::Never => inner,
             Ty::Enum { ref name, ref args }
                 if (name.as_str() == "Result" || name.ends_with("::Result")) && args.len() == 2 =>
             {
                 let (error, answer) = (&args[1], &args[0]);
-                match &self.result {
+                match &outcome {
                     Ty::Enum {
                         name: outer,
                         args: outer_args,
@@ -1697,12 +1739,8 @@ impl<'a> Checker<'a> {
                         }
                         answer.clone()
                     }
-                    _ => {
-                        self.error(
-                            code::TYPE_MISMATCH,
-                            "`?` needs an enclosing function that returns `Result`".to_string(),
-                            span,
-                        );
+                    other => {
+                        self.nowhere_to_hand(other, FailureKind::Carries, span);
                         Ty::Opaque
                     }
                 }
@@ -1710,7 +1748,7 @@ impl<'a> Checker<'a> {
             Ty::Enum { ref name, ref args }
                 if (name.as_str() == "Option" || name.ends_with("::Option")) && args.len() == 1 =>
             {
-                match &self.result {
+                match &outcome {
                     Ty::Enum {
                         name: outer,
                         args: outer_args,
@@ -1719,12 +1757,8 @@ impl<'a> Checker<'a> {
                     {
                         args[0].clone()
                     }
-                    _ => {
-                        self.error(
-                            code::TYPE_MISMATCH,
-                            "`?` needs an enclosing function that returns `Option`".to_string(),
-                            span,
-                        );
+                    other => {
+                        self.nowhere_to_hand(other, FailureKind::Silent, span);
                         Ty::Opaque
                     }
                 }
@@ -6608,6 +6642,13 @@ fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
 /// correct output for anything the checker cannot prove wrong yet.
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     Checker::new(program).run()
+}
+
+/// Whether the failure `?` holds carries a reason of its own.
+#[derive(Clone, Copy)]
+enum FailureKind {
+    Carries,
+    Silent,
 }
 
 /// Whether a sum type spelled this way is the `Option` the universe predeclares.

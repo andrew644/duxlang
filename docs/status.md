@@ -756,6 +756,41 @@ that needed it, and refuses
 `a_doubled_mark_needs_an_option_before_it.dux` and
 `a_doubled_mark_does_not_stand_in_for_a_failure.dux`.
 
+## What changed this session — a mark walks a failure out (D50)
+
+`?` predates this session, but nothing pinned where it may stand or what happens
+when it stands in the wrong function. It was walked through every position it can
+be written in, and the two crossings it refuses now say why.
+
+- **It stands anywhere a failure is worth handing back.** In a binding,
+  as a statement of its own, inside a loop, inside a nested block, inside the
+  hole of an interpolated text, and inside a generic function. A `defer` written
+  in that function runs on the way the mark walks out — the fixture prints the
+  line from the `defer` and the caller prints the failure, in that order.
+- **An `Option` walked out by `?` owes a reason it does not have.** Writing
+  `held()?` in a function that answers with `Result<i64, Bad>` was met with
+  "needs an enclosing function that returns `Option`", which is true and useless:
+  the function *is* the enclosing one. It now says `?` on an `Option` has no
+  reason to hand back, that this function owes a `Bad` for the way out, and names
+  `??` or a written `match` as the way to say what a missing value is worth.
+- **A `Result` walked out into an `Option` would drop the reason.** The refusal
+  reads: `?` hands out a failure that carries a reason, and `Option<i64>` has
+  nowhere to keep it — `match` what it carries, or answer with a `Result`. A
+  language that warns when a `Result` is thrown away does not do it on the way
+  out either.
+- **Where the failure types differ, the step is written.** `impl From` with a
+  `from` teaches `?` the pairing once, next to the two types; a mark with no step
+  written says which `impl From` it is asking for. That was already the rule and
+  still is; it is now tested beside the crossings rather than alone.
+
+`crates/dux_hir/tests/propagation.rs` holds all of it: the positions a mark may
+stand in, the two crossings refused, a function answering with a plain type
+refused, a value that is neither `Result` nor `Option` refused, and the written
+step accepted where its absence is complained about. The corpus runs
+`a_mark_hands_a_failure_out_of_the_function_it_stands_in.dux` and refuses
+`a_missing_value_has_no_reason_to_hand_back.dux` and
+`a_failure_keeps_its_reason_when_it_walks_out.dux`.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

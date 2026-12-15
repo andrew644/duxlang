@@ -1,0 +1,23 @@
+//@expect-error E0201
+//@stderr no reason to hand back
+package main
+
+struct Bad {
+    why: i64,
+}
+
+fn held() -> Option<i64> {
+    return None
+}
+
+fn crossed() -> Result<i64, Bad> {
+    n := held()?
+    return Ok(n)
+}
+
+fn main() {
+    match crossed() {
+        Ok(v) => println($"crossed {v}"),
+        Err(e) => println($"bad {e.why}"),
+    }
+}

@@ -1,0 +1,23 @@
+//@expect-error E0201
+//@stderr has nowhere to keep it
+package main
+
+struct Bad {
+    why: i64,
+}
+
+fn fails() -> Result<i64, Bad> {
+    return Err(Bad { why: 3 })
+}
+
+fn crossed() -> Option<i64> {
+    n := fails()?
+    return Some(n)
+}
+
+fn main() {
+    match crossed() {
+        Some(v) => println($"crossed {v}"),
+        None => println("nothing"),
+    }
+}
