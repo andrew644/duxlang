@@ -738,6 +738,9 @@ fn dump_expr(expr: &Expr) -> String {
         Expr::Cast { value, target, .. } => {
             format!("({} as {})", dump_expr(value), dump_type(target))
         }
+        Expr::NamedArg { name, value, .. } => {
+            format!("{}={}", name.name, dump_expr(value))
+        }
         Expr::Try { operand, .. } => format!("{}?", dump_expr(operand)),
         Expr::TypeLit { ty, .. } => dump_type(ty),
         Expr::Paren { inner, .. } => dump_expr(inner),

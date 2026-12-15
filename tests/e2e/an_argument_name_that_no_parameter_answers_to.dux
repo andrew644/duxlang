@@ -1,0 +1,12 @@
+//@expect-error E0114
+//@stderr `shift` has no parameter `amount`
+//@stderr the parameters are `value`, `by`, `bits`
+package main
+
+fn shift(value: i64, by: i64, bits: i64) -> i64 {
+    return value + by + bits
+}
+
+fn main() {
+    println($"{shift(value=1, amount=2, bits=3)}")
+}

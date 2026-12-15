@@ -24,6 +24,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
 | `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
 | `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
+| `arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused |
 | `data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
 
 ## The rules these files assume

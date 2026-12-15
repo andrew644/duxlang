@@ -12,8 +12,10 @@
 use dux_ast::{Block, Decl, Expr, FnDecl, ForKind, InterpolationPart, Program, Scoped, Stmt, Type};
 use dux_diag::{code, similar_name, Diagnostic};
 use dux_source::Span;
+use names::{argument_names, parameter_names};
 use std::collections::HashMap;
 
+mod names;
 pub mod sums;
 pub mod traits;
 pub mod ty;
@@ -475,14 +477,20 @@ impl<'a> Resolver<'a> {
                     self.expr(arg);
                 }
                 if let Callable::Function { params } = arity {
+                    let written = callee_name(callee.as_ref());
                     if params != args.len() && !args.iter().any(|a| matches!(a, Expr::Error { .. }))
                     {
                         self.diagnostics.push(self.arity_mismatch(
-                            callee_name(callee.as_ref()),
+                            written.clone(),
                             params,
                             args,
                             expr.span(),
                         ));
+                    }
+                    for complaint in
+                        argument_names(&written, &parameter_names(self.signature(&written)), args)
+                    {
+                        self.diagnostics.push(complaint);
                     }
                 }
             }
@@ -566,6 +574,7 @@ impl<'a> Resolver<'a> {
             // about types: `make(Option<rawptr>, 4)` binds nothing.
             Expr::TypeLit { .. } => {}
             Expr::Paren { inner, .. } => self.expr(inner),
+            Expr::NamedArg { value, .. } => self.expr(value),
             Expr::Int { .. }
             | Expr::Float { .. }
             | Expr::Str { .. }

@@ -8517,6 +8517,9 @@ impl Emitter {
                 None
             }
             Expr::Paren { inner, .. } => self.expr(module, inner, expected),
+            // The name a argument wears is settled by the checker; what is
+            // built is the value written after it.
+            Expr::NamedArg { value, .. } => self.expr(module, value, expected),
             Expr::Unary {
                 op, operand, span, ..
             } => self.unary(module, *op, operand, *span, expected),
@@ -12330,6 +12333,7 @@ impl Scan {
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::TypeLit { .. } => {}
+            Expr::NamedArg { value, .. } => self.expr(value),
             Expr::Call { callee, args, .. } => {
                 // `print`/`println` format their holes where they stand, which
                 // builds nothing; the walk must not mistake the two.

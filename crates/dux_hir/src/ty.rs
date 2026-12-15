@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::names::{argument_names, no_names_written, nothing_to_name};
 use crate::sums::{self, Payload, Shape};
 use dux_ast::{
     AssignOp, BinaryOp, Block, Decl, Expr, FieldPattern, ForKind, ImplDecl, MatchArm, Param,
@@ -742,6 +743,12 @@ fn builtin_result(name: &str) -> Option<Ty> {
 #[derive(Clone)]
 struct Signature {
     params: Vec<Ty>,
+    /// The names the parameters were written with, so an argument may carry one
+    /// of them (`pow(base=5)`). A receiver is no argument's to name, so it is
+    /// not in here.
+    names: Vec<String>,
+    /// How the callee is known at the call site, in the words of a complaint.
+    spelled: String,
     result: Ty,
     /// An extern or generic function: the arguments are not checkable yet,
     /// but the call still has a result type.
@@ -830,6 +837,9 @@ struct GenericFunction {
     type_params: Vec<String>,
     const_params: Vec<String>,
     params: Vec<Type>,
+    /// The names the parameters were written with, for an argument that wears
+    /// one of them (`first(a=1)`).
+    names: Vec<String>,
     result: Option<Type>,
     /// What each type parameter must stand behind, by the name it is known
     /// by. A call that says what the parameter stands for answers for it.
@@ -1005,6 +1015,11 @@ impl<'a> Checker<'a> {
                         type_params,
                         const_params,
                         params: function.params.iter().map(|p| p.ty.clone()).collect(),
+                        names: function
+                            .params
+                            .iter()
+                            .map(|p| p.name.name.clone())
+                            .collect(),
                         result: function.return_ty.clone(),
                     },
                 );
@@ -1036,8 +1051,15 @@ impl<'a> Checker<'a> {
             Some(ty) => self.resolve_type(ty),
             None => Ty::Unit,
         };
+        let names = function
+            .params
+            .iter()
+            .map(|param| param.name.name.clone())
+            .collect();
         Signature {
             params,
+            names,
+            spelled: function.name.name.clone(),
             result,
             // A C declaration checks the arguments it declares; only what
             // comes past the written list — the `...` of it — goes unchecked.
@@ -1234,6 +1256,10 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         span: Span,
     ) -> Ty {
+        let named: Vec<&str> = generic.names.iter().map(|name| name.as_str()).collect();
+        for complaint in argument_names(name, &named, args) {
+            self.diagnostics.push(complaint);
+        }
         if generic.params.len() != args.len() {
             // The resolver counts the arguments of a call by name and says so;
             // the checker reads what it can and says nothing twice.
@@ -2614,6 +2640,39 @@ impl<'a> Checker<'a> {
         let Some(shape) = self.enums.get(owner).cloned() else {
             return Ty::Opaque;
         };
+        // A variant hands out a value. A payload is a type, which no argument
+        // can be named for, and a payload written with fields is written with
+        // braces around those fields rather than with a name in front of each.
+        if let Some((_, payload)) = shape.variant(variant) {
+            let written = format!("{owner}::{variant}");
+            let complaints = match payload {
+                Payload::Named(fields) => {
+                    let stood = fields
+                        .iter()
+                        .map(|(name, _)| format!("{name}: .."))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    args.iter()
+                        .filter_map(|arg| match arg {
+                            Expr::NamedArg { name, .. } => Some(
+                                Diagnostic::error(
+                                    code::ARGUMENT_NAME,
+                                    format!("`{written}` was written with fields, not parameters"),
+                                )
+                                .with_span(name.span)
+                                .with_label("a field is written inside braces")
+                                .with_help(format!("`{written} {{ {stood} }}`")),
+                            ),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                }
+                _ => nothing_to_name(&written, args),
+            };
+            for complaint in complaints {
+                self.diagnostics.push(complaint);
+            }
+        }
         let Some((_, payload)) = shape.variant(variant).map(|(i, p)| (i, p.clone())) else {
             let names: Vec<&str> = shape
                 .variants
@@ -3474,6 +3533,9 @@ impl<'a> Checker<'a> {
                 None => self.nullary_variant(name, *span, expected),
             },
             Expr::Paren { inner, .. } => self.typed(inner, expected),
+            // The name is matched where the callee's parameters are known;
+            // what the checker measures is the value written after it.
+            Expr::NamedArg { value, .. } => self.typed(value, expected),
             Expr::Unary { op, operand, span } => self.unary(*op, operand, *span),
             Expr::Binary { op, lhs, rhs, span } => {
                 let _ = expected;
@@ -4118,6 +4180,9 @@ impl<'a> Checker<'a> {
             }
             if !self.functions.contains_key(name) {
                 if let Some(result) = builtin_result(name) {
+                    for complaint in nothing_to_name(name, args) {
+                        self.diagnostics.push(complaint);
+                    }
                     for arg in args {
                         let _ = self.infer(arg);
                     }
@@ -4384,6 +4449,9 @@ impl<'a> Checker<'a> {
             let _ = span;
             return Ty::Opaque;
         }
+        for complaint in no_names_written(args) {
+            self.diagnostics.push(complaint);
+        }
         let _ = self.infer(callee);
         for arg in args {
             let _ = self.infer(arg);
@@ -4478,8 +4546,10 @@ impl<'a> Checker<'a> {
             asked = format!("{asked}<{said}>");
         }
         let mut params = Vec::new();
+        let mut names = Vec::new();
         for param in &generic.declared {
             params.push(self.resolve_type(&param.ty));
+            names.push(param.name.name.clone());
         }
         let result = generic
             .result
@@ -4489,6 +4559,8 @@ impl<'a> Checker<'a> {
         let outcome = self.call_signature(
             &Signature {
                 params,
+                names,
+                spelled: key.1.clone(),
                 result: result.clone(),
                 check_arguments: true,
                 external: false,
@@ -4568,6 +4640,10 @@ impl<'a> Checker<'a> {
     }
 
     fn call_signature(&mut self, signature: &Signature, args: &[Expr], span: Span) -> Ty {
+        let named: Vec<&str> = signature.names.iter().map(|name| name.as_str()).collect();
+        for complaint in argument_names(&signature.spelled, &named, args) {
+            self.diagnostics.push(complaint);
+        }
         if signature.check_arguments {
             // The zip stops at the shorter side: an arity miss is reported
             // where the arity lives, and arguments past a C declaration's
@@ -5199,13 +5275,16 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let saved = self.receiver.replace(stood.clone());
         let mut params = Vec::new();
+        let mut names = Vec::new();
         for param in &decl.params {
             params.push(self.resolve_type(&param.ty));
+            names.push(param.name.name.clone());
         }
         if decl.params.first().is_some_and(|p| p.name.name == "self")
             && params.len() == args.len() + 1
         {
             params.remove(0);
+            names.remove(0);
         }
         let result = decl
             .return_ty
@@ -5215,6 +5294,8 @@ impl<'a> Checker<'a> {
         let outcome = self.call_signature(
             &Signature {
                 params,
+                names,
+                spelled: decl.name.name.clone(),
                 result,
                 check_arguments: true,
                 external: false,
@@ -6111,6 +6192,7 @@ impl<'a> Checker<'a> {
                     let mut written = method.params.clone();
                     let receiver = if !written.is_empty() && written[0].name.name == "self" {
                         signature.params.remove(0);
+                        signature.names.remove(0);
                         Some(written.remove(0))
                     } else {
                         None
@@ -6321,6 +6403,7 @@ fn place_said(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident { name, .. } => Some(name.clone()),
         Expr::Paren { inner, .. } => place_said(inner),
+        Expr::NamedArg { value, .. } => place_said(value),
         Expr::Field { base, name, .. } => Some(format!("{}.{}", place_said(base)?, name.name)),
         Expr::Index { base, .. } => Some(format!("{}[..]", place_said(base)?)),
         Expr::Unary {
@@ -6336,6 +6419,7 @@ fn place_root(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident { name, .. } => Some(name.clone()),
         Expr::Paren { inner, .. } => place_root(inner),
+        Expr::NamedArg { value, .. } => place_root(value),
         Expr::Field { base, .. } | Expr::Index { base, .. } => place_root(base),
         _ => None,
     }

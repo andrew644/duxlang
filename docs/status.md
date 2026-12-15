@@ -587,6 +587,41 @@ open. The lexer's tests hold the reading (lines, no escapes, one quote and two
 at a time, where an opening is named when never closed), and the parser's hold
 the marks through the formatter.
 
+## What changed this session — an argument may be written with its parameter's name (D46)
+
+Two parameters of the same type are indistinguishable at the call site, so
+`draw(count, colour)` written the wrong way round compiled, ran, and said
+nothing. A name in front of an argument settles which parameter the value is
+for, where anyone reading can see it.
+
+- **`pow(base=5, exponent=2)`.** The name is checked against the parameter
+  written in that place. A name no parameter answers to is refused with the
+  parameters named; a name standing where another parameter was written is
+  refused saying where it does stand; a parameter is not given twice.
+- **Names are optional and may be mixed.** `pow(base=3, 3)` is a call with one
+  name on it, and `pow(3, 3)` is the same call. A name says which parameter its
+  value stands for and nothing else, so it is not a binding, not a reassignment,
+  and not a way of shuffling the arguments about: they keep the order the
+  parameters were written, which is the order their values are computed in.
+- **A method's receiver is never named**, because it was written before the
+  dot: `point.moved(dx=2, dy=3)` answers the parameters that come after `self`.
+- **The name is matched wherever the parameters are known**: a plain function, a
+  method of a record or a sum type, a generic function or method, a method
+  reached through a trait, and a declaration imported from C. Where they are not
+  known the name is refused instead of quietly dropped: a call through a value
+  (a function pointer carries no names), a built-in word like `print`, and a
+  variant constructor — a payload is a type, and a payload written with fields
+  is written with braces, which is where those field names belong.
+- **A name inside a hole needs the hole to wear three marks.** `$"{say(word="hi")}"`
+  ends at the quote, as it always did; `$"""{say(word="hi")}"""` holds it.
+
+`an_argument_may_wear_the_name_of_its_parameter.dux` runs the spellings and
+pins what they print; `an_argument_name_that_no_parameter_answers_to.dux` and
+`arguments_go_in_the_order_the_parameters_were_written.dux` pin the two refusals
+that matter most. The checker's tests hold methods, generics, traits, built-ins,
+function pointers and variant payloads beside them, and the parser's hold the
+name through the formatter.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

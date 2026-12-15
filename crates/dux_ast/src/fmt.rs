@@ -1100,6 +1100,9 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Expr::NamedArg { name, value, .. } => {
+                format!("{}={}", name.name, self.expr(value, level))
+            }
             Expr::Field { base, name, .. } => {
                 format!("{}.{}", self.expr(base, level), name.name)
             }

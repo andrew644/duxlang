@@ -14,6 +14,8 @@ pub mod code {
     pub const BAD_MAIN_SIGNATURE: &str = "E0101";
     pub const UNDECLARED: &str = "E0110";
     pub const PRIVATE: &str = "E0113";
+    /// An argument written with a name that no parameter of the callee answers to.
+    pub const ARGUMENT_NAME: &str = "E0114";
     pub const DUPLICATE_DEFINITION: &str = "E0111";
     pub const WRONG_ARITY: &str = "E0112";
     pub const NON_EXHAUSTIVE: &str = "E0133";

@@ -1,0 +1,12 @@
+//@expect-error E0114
+//@stderr `by` is not the parameter written here
+//@stderr `by` stands for parameter #2, after `value`
+package main
+
+fn shift(value: i64, by: i64) -> i64 {
+    return value + by
+}
+
+fn main() {
+    println($"{shift(by=2, value=1)}")
+}

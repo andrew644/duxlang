@@ -1,0 +1,32 @@
+//@stderr_empty
+package main
+
+// An argument may be written with the name of the parameter it stands for.
+// The name says which parameter the value is for; the arguments still go in
+// the order the parameters were written, so what runs is what is written.
+fn shift(value: i64, by: i64, bits: i64) -> i64 {
+    return (value + by) << bits
+}
+
+struct Ledger {
+    total: i64,
+}
+
+impl Ledger {
+    fn added(self: Ledger, amount: i64, times: i64) -> i64 {
+        return self.total + amount * times
+    }
+}
+
+fn whichever(first: i64, second: i64) -> i64 {
+    return first - second
+}
+
+fn main() {
+    println($"{shift(value=1, by=2, bits=3)}")
+    println($"{shift(value=1, 2, 0)}")
+    println($"{shift(4, 4, 1)}")
+    book := Ledger { total: 10 }
+    println($"{book.added(amount=5, times=2)}")
+    println($"{whichever(first=9, second=4)}")
+}

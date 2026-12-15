@@ -2248,6 +2248,27 @@ impl<'a> Parser<'a> {
         read
     }
 
+    /// One argument of a call: a value, or a value with the name of the
+    /// parameter it stands for written in front of it (`pow(base=5)`).
+    fn argument(&mut self) -> Expr {
+        let named = self.peek().kind == TokenKind::Ident
+            && self
+                .peek_at(1)
+                .is_some_and(|next| next.kind == TokenKind::Punct(Punct::Assign));
+        if !named {
+            return self.expr();
+        }
+        let name = self.expect_ident("a parameter name");
+        self.bump();
+        let value = self.expr();
+        let span = name.span.merge(value.span());
+        Expr::NamedArg {
+            name,
+            value: Box::new(value),
+            span,
+        }
+    }
+
     fn postfix(&mut self, mut expr: Expr) -> Expr {
         loop {
             let token = self.peek().clone();
@@ -2292,7 +2313,7 @@ impl<'a> Parser<'a> {
                     }
                     self.within_brackets(|parser| {
                         while !parser.at_punct(Punct::RParen) && !parser.at_end() {
-                            args.push(parser.expr());
+                            args.push(parser.argument());
                             if parser.at_punct(Punct::Comma) {
                                 parser.bump();
                             } else {

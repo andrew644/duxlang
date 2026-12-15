@@ -562,6 +562,14 @@ pub enum Expr {
         triple: bool,
         span: Span,
     },
+    /// An argument written with the name of the parameter it stands for
+    /// (`pow(base=5, exponent=2)`). The name is matched where the callee's
+    /// parameters are known; everywhere else this is the value it carries.
+    NamedArg {
+        name: Ident,
+        value: Box<Expr>,
+        span: Span,
+    },
     If {
         cond: Box<Expr>,
         then_arm: Box<Expr>,
@@ -632,6 +640,7 @@ impl Expr {
             | Expr::Path { span, .. }
             | Expr::StructLiteral { span, .. }
             | Expr::InterpString { span, .. }
+            | Expr::NamedArg { span, .. }
             | Expr::CondBinding { span, .. }
             | Expr::Match { span, .. }
             | Expr::If { span, .. }
