@@ -530,6 +530,30 @@ and `walks_a_walk_written_once.dux` run walks with their stdout pinned;
 `a_walk_needs_an_option_to_end_on.dux` and
 `a_walk_has_no_places_to_count.dux` pin the four refusals.
 
+## What changed this session — a whole number says which base it is written in (D44)
+
+Hexadecimal was the only base a whole number could be written in besides
+decimal, so a mask or a flag set was read as letters and digits that stand for
+bits rather than as the bits themselves.
+
+- **`0b` writes binary.** `0b11011` is `27`, and `0B` spells it the same way.
+  The base is only how the digits are written: the number it spells is the
+  same untyped constant it always was, so it pours into any integer type that
+  holds it, in a `const`, an array, a shift or a call argument.
+- **`_` spaces the digits out** — `0b1010_0101`, `0xff_00`, `1_024` — wherever
+  a group of digits wants to be a group.
+- **A digit the base cannot hold is refused where it is written.** `0b102` is
+  not read as `0b1` with a `2` left over: the whole spelling is named, and the
+  part that is not the number is named with it — *the digits of a binary
+  literal are `0` and `1`; `2` follows the number*. A base written on its own
+  is said the same way (`0b` holds no digits), a name written where its digits
+  should be is refused by name (`0bxyz` holds no binary digit), and a number
+  that reaches past `u128` is refused in the base it was written in.
+
+`a_whole_number_says_which_base_it_is_written_in.dux` runs the bases and pins
+what they print; `a_digit_the_base_cannot_hold_is_refused.dux` pins the
+refusal, and the lexer's own tests pin the rest of the spellings.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

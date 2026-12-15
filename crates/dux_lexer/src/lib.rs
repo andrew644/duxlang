@@ -739,37 +739,44 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self, start: usize) {
         let hex = self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
-        if hex {
+        let binary =
+            self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'b') | Some(b'B'));
+        if hex || binary {
+            let base = if hex { 16 } else { 2 };
+            let spelled = if hex { "hexadecimal" } else { "binary" };
+            let allowed = if hex {
+                "`0-9` and `a-f`"
+            } else {
+                "`0` and `1`"
+            };
+            let sample = if hex { "0xff" } else { "0b1011" };
+            let accepts: fn(u8) -> bool = if hex {
+                |c| c.is_ascii_hexdigit()
+            } else {
+                |c| c == b'0' || c == b'1'
+            };
             self.cursor += 2;
             let digits_start = self.cursor;
-            self.eat_digits(|c| c.is_ascii_hexdigit());
+            self.eat_digits(accepts);
             let digits = Self::undigits(&self.text[digits_start..self.cursor]);
-            if digits.is_empty() {
-                if matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic()) {
+            if digits.is_empty() && matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic())
+            {
+                self.cursor += 1;
+                while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric()) {
                     self.cursor += 1;
-                    while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric()) {
-                        self.cursor += 1;
-                    }
-                    self.diagnostic_with(
-                        CODE_NUMBER_OUT_OF_RANGE,
-                        format!(
-                            "`{}` holds no hexadecimal digit",
-                            &self.text[start..self.cursor]
-                        ),
-                        start,
-                        "the digits of a hexadecimal literal are `0-9` and `a-f`: `0xff`",
-                    );
-                } else {
-                    let written = self.text[start..self.cursor].to_string();
-                    self.diagnostic_with(
-                        CODE_NUMBER_OUT_OF_RANGE,
-                        format!("`{written}` holds no digits"),
-                        start,
-                        "a hexadecimal literal names its base and its digits: `0xff`",
-                    );
                 }
+                self.diagnostic_with(
+                    CODE_NUMBER_OUT_OF_RANGE,
+                    format!(
+                        "`{}` holds no {spelled} digit",
+                        &self.text[start..self.cursor]
+                    ),
+                    start,
+                    format!("the digits of a {spelled} literal are {allowed}: `{sample}`"),
+                );
                 return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
             }
+            let written = self.text[start..self.cursor].to_string();
             if matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
                 let stop = self.cursor;
                 while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_')
@@ -779,15 +786,26 @@ impl<'a> Lexer<'a> {
                 let tail = self.text[stop..self.cursor].to_string();
                 self.diagnostic_with(
                     CODE_NUMBER_OUT_OF_RANGE,
-                    format!("`{}` is not a hexadecimal number", &self.text[start..self.cursor]),
+                    format!("`{}` is not a {spelled} number", &self.text[start..self.cursor]),
                     start,
-                    format!("the digits of a hexadecimal literal are `0-9` and `a-f`; `{tail}` follows the number"),
+                    format!(
+                        "the digits of a {spelled} literal are {allowed}; `{tail}` follows the number"
+                    ),
                 );
                 return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
             }
-            return match u128::from_str_radix(&digits, 16) {
+            if digits.is_empty() {
+                self.diagnostic_with(
+                    CODE_NUMBER_OUT_OF_RANGE,
+                    format!("`{written}` holds no digits"),
+                    start,
+                    format!("a {spelled} literal names its base and its digits: `{sample}`"),
+                );
+                return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
+            }
+            return match u128::from_str_radix(&digits, base) {
                 Ok(value) => self.push(TokenKind::Int, start, Some(Literal::Int(value))),
-                Err(_) => self.overflow(start, 16),
+                Err(_) => self.overflow(start, base),
             };
         }
 
@@ -1297,6 +1315,81 @@ mod tests {
         assert_eq!(lexed.tokens[1].literal, Some(Literal::Int(1024)));
         assert_eq!(lexed.tokens[2].literal, Some(Literal::Float(0.75)));
         assert_eq!(lexed.tokens[3].literal, Some(Literal::Float(1000.0)));
+    }
+
+    #[test]
+    fn a_binary_literal_lands_the_number_it_spells() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b11011 0B1010_0101 0b0 0b1");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].literal, Some(Literal::Int(27)));
+        assert_eq!(lexed.tokens[1].literal, Some(Literal::Int(165)));
+        assert_eq!(lexed.tokens[2].literal, Some(Literal::Int(0)));
+        assert_eq!(lexed.tokens[3].literal, Some(Literal::Int(1)));
+    }
+
+    #[test]
+    fn a_digit_the_base_cannot_hold_is_said_where_it_is_written() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b102");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_NUMBER_OUT_OF_RANGE);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "`0b102` is not a binary number"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("the digits of a binary literal are `0` and `1`; `2` follows the number")
+        );
+    }
+
+    #[test]
+    fn a_binary_literal_wants_a_digit_not_a_name() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0bxyz");
+        let lexed = lex(&sources, file);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "`0bxyz` holds no binary digit"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("the digits of a binary literal are `0` and `1`: `0b1011`")
+        );
+    }
+
+    #[test]
+    fn a_base_written_on_its_own_names_the_base_it_left_empty() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b 0x");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].message, "`0b` holds no digits");
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("a binary literal names its base and its digits: `0b1011`")
+        );
+        assert_eq!(lexed.diagnostics[1].message, "`0x` holds no digits");
+        assert_eq!(
+            lexed.diagnostics[1].help.as_deref(),
+            Some("a hexadecimal literal names its base and its digits: `0xff`")
+        );
+    }
+
+    #[test]
+    fn a_binary_literal_too_wide_for_the_machine_is_said_in_its_base() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", format!("0b{}1", "1".repeat(128)));
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_NUMBER_OUT_OF_RANGE);
+        assert!(
+            lexed.diagnostics[0]
+                .message
+                .ends_with("does not fit in 128 bits (base 2)"),
+            "{}",
+            lexed.diagnostics[0].message
+        );
     }
 
     #[test]

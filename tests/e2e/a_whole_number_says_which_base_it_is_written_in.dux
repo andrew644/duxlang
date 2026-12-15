@@ -1,0 +1,26 @@
+//@stderr_empty
+package main
+
+// A whole number says which base it is written in: decimal keeps no prefix,
+// `0x` writes hexadecimal and `0b` writes binary. The base is only how the
+// digits are written — `0b11011` and `27` are one value — and `_` may be put
+// between any two digits to space them out for the reader.
+
+const FLAG: u32 = 0b1_0000
+const MASK: u32 = 0xff
+const COUNT: u32 = 1_024
+
+fn main() {
+    bits := 0b11011
+    println($"{bits} {bits == 27}")
+
+    group := 0b1010_0101
+    println($"{group} {group >> 4} {group & 0b1111}")
+    println($"{FLAG} {MASK} {COUNT} {0B1 << 8}")
+
+    flags := [0b1, 0b10, 0b100]
+    for flag in flags {
+        print($"{flag} ")
+    }
+    println("")
+}
