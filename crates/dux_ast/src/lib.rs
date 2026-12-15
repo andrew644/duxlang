@@ -605,6 +605,21 @@ pub enum Expr {
         operand: Box<Expr>,
         span: Span,
     },
+    /// `a.?b.c`: the rest of a chain written through an `Option`. When what
+    /// stands before `.?` holds nothing the chain holds nothing, and the rest
+    /// is never reached; when it holds a value, the rest is written on that
+    /// value. The answer is an `Option` either way, so a chain that ends in an
+    /// `Option` answers with that one rather than a box around it.
+    Chain {
+        source: Box<Expr>,
+        rest: Box<Expr>,
+        span: Span,
+    },
+    /// Where the value an `Option` may hold stands in the rest of a chain:
+    /// written by `.?`, never written by hand.
+    Held {
+        span: Span,
+    },
     /// A type written where a value goes, and only `new` and `make` read
     /// it: `make(Option<rawptr>, 4)` names a type, and the parser says so.
     TypeLit {
@@ -649,6 +664,8 @@ impl Expr {
             | Expr::Binary { span, .. }
             | Expr::Cast { span, .. }
             | Expr::Try { span, .. }
+            | Expr::Chain { span, .. }
+            | Expr::Held { span, .. }
             | Expr::TypeLit { span, .. }
             | Expr::Paren { span, .. }
             | Expr::Error { span } => *span,

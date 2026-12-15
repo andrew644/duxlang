@@ -1216,6 +1216,17 @@ impl Printer {
                 format!("{} as {}", self.expr(value, level), self.ty(target))
             }
             Expr::Try { operand, .. } => format!("{}?", self.expr(operand, level)),
+            Expr::Chain { source, rest, .. } => {
+                let reached = self.expr(rest, level);
+                // The value `.?` reaches for renders as nothing, so the rest
+                // of the chain begins with the `.` or `[` that follows it.
+                format!(
+                    "{}.?{}",
+                    self.expr(source, level),
+                    reached.strip_prefix('.').unwrap_or(reached.as_str())
+                )
+            }
+            Expr::Held { .. } => String::new(),
             Expr::TypeLit { ty, .. } => self.ty(ty),
             Expr::Paren { inner, .. } => format!("({})", self.expr(inner, level)),
             Expr::Error { .. } => "<error>".to_string(),

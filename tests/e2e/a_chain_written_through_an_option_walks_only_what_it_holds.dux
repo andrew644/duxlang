@@ -1,0 +1,64 @@
+//@stderr_empty
+// A chain written `found().?name` walks the rest of its steps only when what
+// stands before `.?` holds something. Where nothing is held the whole chain
+// holds nothing, and nothing past the `.?` is reached. The answer is an
+// `Option`, so a chain that ends in one answers with that one rather than a
+// box around it. Unlike `?`, nothing walks out of the function: a chain is
+// worth writing wherever an `Option` is worth holding.
+package main
+
+struct Counter {
+    total: i64,
+}
+
+impl Counter {
+    fn doubled(self: *Counter) -> i64 {
+        return self.total * 2
+    }
+}
+
+struct Holder {
+    deep: Option<Counter>,
+    words: [string; 2],
+    tag: string,
+}
+
+fn held() -> Option<Holder> {
+    return Some(Holder { deep: Some(Counter { total: 21 }), words: ["first", "second"], tag: "tag" })
+}
+
+fn shallow() -> Option<Holder> {
+    return Some(Holder { deep: None, words: ["", ""], tag: "tag" })
+}
+
+fn absent() -> Option<Holder> {
+    return None
+}
+
+fn shown(label: string, choice: Option<i64>) {
+    match choice {
+        Some(v) => println($"{label} {v}"),
+        None => println($"{label} nothing"),
+    }
+}
+
+fn said(label: string, choice: Option<string>) {
+    match choice {
+        Some(v) => println($"{label} {v}"),
+        None => println($"{label} nothing"),
+    }
+}
+
+fn main() {
+    said("field", held().?tag)
+    said("field of nothing", absent().?tag)
+    said("index", held().?words[1])
+    shown("method", held().?deep.?doubled())
+    shown("method of nothing", absent().?deep.?doubled())
+    shown("through an empty step", shallow().?deep.?total)
+    step := shallow().?deep
+    match step {
+        Some(v) => println($"step {v.total}"),
+        None => println("step nothing"),
+    }
+}

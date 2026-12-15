@@ -1010,6 +1010,9 @@ pub(crate) struct Emitter {
     /// Lowering what a parameter was written with, where the call left the
     /// argument out: names there mean the function's own, not the caller's.
     making_a_default: bool,
+    /// The name the value an `Option` holds is bound to while the rest of a
+    /// chain written with `.?` is lowered. Innermost chain last.
+    held: Vec<String>,
     scopes: Vec<HashMap<String, (DuxType, PointerValue<'static>)>>,
     consts: HashMap<String, Const>,
     /// Aggregate `const` values live in constant global storage; the name is
@@ -1114,6 +1117,7 @@ impl Emitter {
             struct_errors: HashSet::new(),
             skipped: HashSet::new(),
             making_a_default: false,
+            held: Vec::new(),
             scopes: Vec::new(),
             consts: HashMap::new(),
             const_names: HashSet::new(),
@@ -3515,6 +3519,175 @@ impl Emitter {
             }
         }
         Some(())
+    }
+
+    /// `a.?b.c`: the rest of a chain written through an `Option`. Where the
+    /// `Option` holds nothing the chain answers `None`, and nothing past the
+    /// `.?` is reached. Where it holds a value the rest is walked on that
+    /// value, and the answer is `Some` of it — unless the rest answered with an
+    /// `Option` already, which the chain hands along rather than boxing twice.
+    fn chain_expr(
+        &mut self,
+        module: &Module<'static>,
+        source: &Expr,
+        rest: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
+        let held = self.expr(module, source, None)?;
+        if held.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let ty = held.ty;
+        let through_an_option = match self.enum_of(ty) {
+            Some(info) => an_option(info.name),
+            None => false,
+        };
+        if !through_an_option {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!("`.?` reaches through an `Option`, not `{}`", ty.name()),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        }
+        let place = self.alloca(ty, "chain");
+        self.put_in(place, held, span)?;
+        let holds = self.new_block("chain.holds");
+        let empty = self.new_block("chain.empty");
+        let end = self.new_block("chain.end");
+        let mut bound = Vec::new();
+        let pattern = dux_ast::Pattern::Tuple {
+            qualifier: None,
+            name: "Some".to_string(),
+            elements: vec![dux_ast::Pattern::Name {
+                name: dux_ast::Ident::new(HELD, span),
+                span,
+            }],
+            span,
+        };
+        self.pattern_holds(module, &pattern, ty, place, holds, empty, &mut bound);
+        self.builder.position_at_end(holds);
+        self.dead = false;
+        self.scopes.push(HashMap::new());
+        self.declare_bindings(&bound);
+        self.held.push(HELD.to_string());
+        let walked = self.expr(module, rest, None);
+        self.held.pop();
+        self.scopes.pop();
+        let walked = walked?;
+        if walked.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let answer = match self.enum_of(walked.ty) {
+            Some(info) if an_option(info.name) => walked.ty,
+            _ => self.enum_type_of("Option", &[walked.ty])?,
+        };
+        let carried = if walked.ty == answer {
+            walked
+        } else {
+            self.option_value(module, answer, Some(walked), span)?
+        };
+        let Some(carried) = carried.basic() else {
+            self.unsupported(span, "carrying this through `.?`");
+            return Some(Typed::error());
+        };
+        let inside = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(empty);
+        self.dead = false;
+        let nothing = self.option_value(module, answer, None, span)?;
+        let Some(nothing) = nothing.basic() else {
+            self.unsupported(span, "carrying `None` through `.?`");
+            return Some(Typed::error());
+        };
+        let missed = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(end);
+        self.dead = false;
+        let phi = self
+            .builder
+            .build_phi(answer.llvm(self.context), "chaintmp")
+            .ok()?;
+        phi.add_incoming(&[
+            (
+                &carried as &dyn inkwell::values::BasicValue<'static>,
+                inside,
+            ),
+            (
+                &nothing as &dyn inkwell::values::BasicValue<'static>,
+                missed,
+            ),
+        ]);
+        Some(typed_of(phi.as_basic_value(), answer))
+    }
+
+    /// The value an `Option` may hold, where the rest of a chain stands on it.
+    fn held_value(&mut self, span: Span) -> Option<Typed> {
+        let Some(name) = self.held.last().cloned() else {
+            self.unsupported(
+                span,
+                "a value written outside the `Option` it was reached out of",
+            );
+            return Some(Typed::error());
+        };
+        let (ty, slot) = self.slot_of(&name)?;
+        self.load(ty, slot)
+    }
+
+    /// `Some(v)` or `None`, made where the program wrote neither: a chain
+    /// written with `.?` answers with one of them whether or not the program
+    /// named either.
+    fn option_value(
+        &mut self,
+        module: &Module<'static>,
+        answer: DuxType,
+        payload: Option<Typed>,
+        span: Span,
+    ) -> Option<Typed> {
+        let info = self.enum_of(answer)?;
+        let (index, fields) = self.variant_of(
+            answer,
+            None,
+            if payload.is_some() { "Some" } else { "None" },
+        )?;
+        let slot = self.alloca(answer, "chain.answer");
+        if let Some(carrier) = info.niche {
+            if index != carrier {
+                let null = self.context.ptr_type(AddressSpace::default()).const_zero();
+                let _ = self.builder.build_store(self.byte_at(slot, 0), null).ok()?;
+            }
+        } else {
+            let zero = info.llvm.into_struct_type().const_zero();
+            let _ = self.builder.build_store(slot, zero).ok()?;
+            let tag = info.tag.const_int(index as u64, false);
+            let _ = self
+                .builder
+                .build_store(self.byte_at(slot, info.tag_at), tag)
+                .ok()?;
+        }
+        if let Some(value) = payload {
+            let (_, field_ty) = *fields.fields.first()?;
+            let offset = *fields.offsets.first()?;
+            let want = self.coerce_implicit(module, value, field_ty, span)?;
+            let at = self.byte_at(slot, offset);
+            match (field_ty.array_info(), want.core) {
+                (Some(array), Core::Ptr(source)) => self.copy_array(at, source, array),
+                (None, _) => {
+                    let Some(basic) = want.basic() else {
+                        self.unsupported(span, "carrying this through `.?`");
+                        return None;
+                    };
+                    let _ = self.builder.build_store(at, basic).ok()?;
+                }
+                (Some(_), _) => {
+                    self.unsupported(span, "carrying an array through `.?`");
+                    return None;
+                }
+            }
+        }
+        self.load(answer, slot)
     }
 
     /// `match e { P => … }`, as a statement or (with `value`) as an expression.
@@ -8603,6 +8776,8 @@ impl Emitter {
             Expr::Tuple { elements, span } => self.tuple_literal(module, elements, expected, *span),
             Expr::Member { base, index, span } => self.member_expr(module, base, *index, *span),
             Expr::Try { operand, span } => self.try_expr(module, operand, *span),
+            Expr::Chain { source, rest, span } => self.chain_expr(module, source, rest, *span),
+            Expr::Held { span } => self.held_value(*span),
             Expr::RepeatedArray { value, len, span } => {
                 self.repeated_array(module, value, len, expected, *span)
             }
@@ -12390,6 +12565,11 @@ impl Scan {
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::TypeLit { .. } => {}
+            Expr::Chain { source, rest, .. } => {
+                self.expr(source);
+                self.expr(rest);
+            }
+            Expr::Held { .. } => {}
             Expr::NamedArg { value, .. } => self.expr(value),
             Expr::Call { callee, args, .. } => {
                 // `print`/`println` format their holes where they stand, which
@@ -13680,4 +13860,15 @@ fn instantiation(name: &str, args: &[DuxType]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+/// The name the value an `Option` holds is bound to while the rest of a chain
+/// written with `.?` is lowered. No program can write it, so no program can
+/// shadow it.
+const HELD: &str = "$held";
+
+/// Whether a sum type spelled this way is the `Option` the universe
+/// predeclares.
+fn an_option(name: &str) -> bool {
+    name == "Option" || name.ends_with("::Option")
 }

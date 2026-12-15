@@ -742,6 +742,15 @@ fn dump_expr(expr: &Expr) -> String {
             format!("{}={}", name.name, dump_expr(value))
         }
         Expr::Try { operand, .. } => format!("{}?", dump_expr(operand)),
+        Expr::Chain { source, rest, .. } => {
+            let reached = dump_expr(rest);
+            format!(
+                "{}.?{}",
+                dump_expr(source),
+                reached.strip_prefix('.').unwrap_or(reached.as_str())
+            )
+        }
+        Expr::Held { .. } => String::new(),
         Expr::TypeLit { ty, .. } => dump_type(ty),
         Expr::Paren { inner, .. } => dump_expr(inner),
         Expr::Error { .. } => "<error>".to_string(),

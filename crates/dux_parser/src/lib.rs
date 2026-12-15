@@ -37,6 +37,9 @@ struct Parser<'a> {
     /// the address, not to the thing addressed, so the operand stops short of
     /// a following `as`.
     in_address: usize,
+    /// The chains a `.?` has opened and not yet closed, each with what stands
+    /// before the dot and where the `.?` was written.
+    chains: Vec<(Expr, Span)>,
     sources: &'a SourceMap,
     /// Owned because a `>>` that closes two type-argument lists is split into
     /// two `>`s in the stream, where a borrowed slice could only be read.
@@ -51,6 +54,7 @@ pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
         in_condition: 0,
         in_params: 0,
         in_address: 0,
+        chains: Vec::new(),
         sources,
         tokens: tokens.to_vec(),
         cursor: 0,
@@ -2281,7 +2285,83 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn postfix(&mut self, mut expr: Expr) -> Expr {
+    /// A postfix tail, closed up: every `.?` the tail opened is wrapped back
+    /// around what came after it, innermost first.
+    fn postfix(&mut self, expr: Expr) -> Expr {
+        let opened = self.chains.len();
+        let expr = self.postfix_steps(expr);
+        self.close_chains(expr, opened)
+    }
+
+    /// Whether what stands next can be reached for: a name, a numbered
+    /// member, an index, or a call.
+    fn at_chain_link(&self) -> bool {
+        let next = self.peek();
+        if next.newline_before {
+            return false;
+        }
+        matches!(
+            next.kind,
+            TokenKind::Ident
+                | TokenKind::Keyword(_)
+                | TokenKind::Int
+                | TokenKind::Punct(Punct::LParen)
+                | TokenKind::Punct(Punct::LBracket)
+        )
+    }
+
+    /// What `.?` reaches for: the first link of the rest of the chain. The `.`
+    /// was spent on the `.?`, so a name or a number follows it directly; an
+    /// index or a call keeps its own opening mark and the tail reads it next.
+    fn reached(&mut self, stood: Expr) -> Expr {
+        let token = self.peek().clone();
+        if token.newline_before {
+            return stood;
+        }
+        match token.kind {
+            TokenKind::Ident | TokenKind::Keyword(_) => {
+                let name = self.expect_ident("field name");
+                let span = stood.span().merge(name.span);
+                Expr::Field {
+                    base: Box::new(stood),
+                    name,
+                    span,
+                }
+            }
+            TokenKind::Int => {
+                let index_token = self.peek().clone();
+                let index = match &index_token.literal {
+                    Some(Literal::Int(value)) => *value as u32,
+                    _ => {
+                        self.error(&index_token, "tuple fields are numbered");
+                        0
+                    }
+                };
+                self.bump();
+                let span = stood.span().merge(index_token.span);
+                Expr::Member {
+                    base: Box::new(stood),
+                    index,
+                    span,
+                }
+            }
+            _ => stood,
+        }
+    }
+
+    fn close_chains(&mut self, mut expr: Expr, opened: usize) -> Expr {
+        while self.chains.len() > opened {
+            let (source, span) = self.chains.pop().expect("a chain stands open");
+            expr = Expr::Chain {
+                source: Box::new(source),
+                rest: Box::new(expr),
+                span,
+            };
+        }
+        expr
+    }
+
+    fn postfix_steps(&mut self, mut expr: Expr) -> Expr {
         loop {
             let token = self.peek().clone();
             // A newline ends a statement (DESIGN 3.4), and a postfix tail
@@ -2289,7 +2369,7 @@ impl<'a> Parser<'a> {
             // statement's expression is not this call's second argument
             // list, and `[` is not an index.
             if token.newline_before {
-                break expr;
+                return expr;
             }
             match token.kind {
                 TokenKind::Punct(Punct::LParen) => {
@@ -2407,6 +2487,32 @@ impl<'a> Parser<'a> {
                         index,
                         span,
                     };
+                }
+                TokenKind::Punct(Punct::Dot)
+                    if self
+                        .peek_at(1)
+                        .is_some_and(|one| one.kind == TokenKind::Punct(Punct::Question)) =>
+                {
+                    // `.?` opens a chain written through an `Option`: what
+                    // comes after it stands for the value the `Option` may
+                    // hold, and is never reached when it holds nothing.
+                    let opened = token.span;
+                    self.bump();
+                    let mark = self.peek().clone();
+                    self.bump();
+                    if !self.at_chain_link() {
+                        self.diagnostics.push(
+                            Diagnostic::error(CODE_UNEXPECTED_TOKEN, "`.?` reaches for nothing")
+                                .with_span(opened.merge(mark.span))
+                                .with_label("nothing is written after `.?` to reach for")
+                                .with_help(
+                                    "write what to reach: `.?name`, `.?method(..)`, `.?[i]`",
+                                ),
+                        );
+                    }
+                    self.chains.push((expr, opened.merge(mark.span)));
+                    let stood = Expr::Held { span: mark.span };
+                    expr = self.reached(stood);
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     self.bump();
@@ -3213,6 +3319,7 @@ impl<'a> Parser<'a> {
             in_condition: 0,
             in_params: 0,
             in_address: 0,
+            chains: Vec::new(),
             sources,
             tokens,
             cursor: 0,

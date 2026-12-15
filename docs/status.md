@@ -666,6 +666,54 @@ list, naming a parameter, and owing an argument are in
 shapes a declaration may take; the parser's hold a default through the
 formatter and the dump.
 
+## What changed this session — a chain may be written through an `Option` (D48)
+
+`?` already walks a failure out of a function. That is the wrong shape for the
+common question, which is not "leave" but "what is at the end of this, if there
+is anything at all" — and it cannot be written in `main`, or anywhere the
+function answers with nothing. A mark written after the dot reaches *through*
+the `Option` instead.
+
+- **`found().?name`.** Whatever follows `.?` is walked only when the `Option`
+  holds something; where it holds nothing the chain holds nothing and nothing
+  past the mark is reached. The answer is an `Option` of whatever the last step
+  reached, so a chain is worth writing wherever an `Option` is worth holding,
+  and `main` needs no return type to write one.
+- **A chain that ends in an `Option` answers with that one**, not with a box
+  around it. That is what lets `.?` be written again in one expression:
+  `board(7).?under.?value` is an `Option<i32>`, empty at whichever step found
+  nothing to walk on.
+- **The steps are ordinary steps.** A field, a numbered member, an index, a
+  method — `held().?words[1]`, `picked().?doubled()` — and they are read exactly
+  as the same steps written plainly are, so a field that is not there is said
+  where it was written (`Counter has no field nope`). A `.` spent on `.?` is
+  spent: what follows the mark is written without it. A statement boundary ends
+  a chain, and a mark with nothing after it is refused where it stands.
+- **A chain is a value, not a place.** `found().?name = "x"` has nowhere to
+  write to — the chain made a fresh `Option` rather than reaching the record it
+  came from — so it is refused where it is written.
+- **Only an `Option` is reached through.** A `Result` hands its failure back
+  with `?`, and a record, a number or a slice has no value held apart from
+  itself, so `.?` on one is said where it is written.
+- **Nothing about `?` changed.** The two marks answer different questions and
+  are written where their own question is asked.
+
+`a_chain_written_through_an_option_walks_only_what_it_holds.dux` runs fields,
+an index, a method with a pointer receiver, a step written through a pointer,
+and two marks in one chain, short-circuiting at each. The refusals are
+`a_chain_needs_an_option_to_reach_through.dux`,
+`a_mark_that_reaches_for_nothing.dux` and
+`a_chain_answers_with_a_value_not_a_place_to_write_into.dux`. The checker's tests hold what a chain
+answers with, including the flattening; the parser's hold a chain through the
+dump and the formatter, which writes `a.?b` back as one mark.
+
+Found on the way, and *not* fixed here: reading a slice field out of an
+`Option` built by a function miscompiles the release build, and prints nothing
+at all in the debug one — `held().unwrap().tags[1]` is wrong with no chain in
+sight. `tests/e2e` avoids it and the rest of the corpus is clean; the shape is
+a sum-type payload holding a `[]T`, which the release pins would not have
+caught until now.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

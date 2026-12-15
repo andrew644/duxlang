@@ -1,0 +1,15 @@
+//@expect-error E0201
+//@stderr `.?` answers with a value, not a place to write into
+package main
+
+struct Counter {
+    total: i64,
+}
+
+fn picked() -> Option<Counter> {
+    return Some(Counter { total: 1 })
+}
+
+fn main() {
+    picked().?total = 2
+}

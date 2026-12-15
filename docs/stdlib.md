@@ -263,7 +263,7 @@ Notes.
   the message tried to print the `i32`.
 * No `Option::map`, `and_then`, `Result::map_err`: a method may not carry type parameters of
   its own (E0007), and `Option<T>`'s own `T` is not enough to name the result. `match`,
-  `?` and `unwrap_or` are the composition tools. This is a language shape, not a gap here.
+  `?`, `.?` and `unwrap_or` are the composition tools. This is a language shape, not a gap here.
 * `HashMap::remove` uses backward-shift deletion over the open-addressed span, so `probe`
   still stops at a genuinely empty slot and no tombstone state is needed. `keys`/`values`
   answer in slot order, which is neither sorted nor stable across a rehash — they are for

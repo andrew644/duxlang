@@ -1,0 +1,16 @@
+//@expect-error E0201
+//@stderr `.?` reaches through an `Option`, and `Counter` is not one
+package main
+
+struct Counter {
+    total: i64,
+}
+
+fn main() {
+    one := Counter { total: 3 }
+    choice := one.?total
+    match choice {
+        Some(v) => println($"{v}"),
+        None => println("nothing"),
+    }
+}

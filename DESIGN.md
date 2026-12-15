@@ -138,7 +138,7 @@ fn area(s: Shape) -> f32 {                     // single return value
 fn load(name: string) -> Result<Shape, string> { // parameterised error, no global error set
     match parse(name) {
         Ok(s)  => return Ok(s),
-        Err(e) => return Err($"cannot load {name}: {e}"),   // no `?` sugar yet: match + return
+        Err(e) => return Err($"cannot load {name}: {e}"),   // match + return says the whole walk
     }
 }
 
@@ -163,6 +163,8 @@ Summary of the surface (details and rationale in `example/README.md`):
 | methods | `impl S { fn m(self) -> R, fn set(self: *S, …) }`, call site auto-`&` for pointer receivers |
 | pointers | `&x` address-of, `*p` load/store, `p.field` auto-deref, `p + 1` arithmetic, `rawptr` untyped |
 | optionality | `*T` never null; `Option<*T>` is the only nullable pointer; `None` is the only null |
+| reaching through | `found().?name` · `found().?deep.?value` — what follows `.?` is walked only when the `Option` holds something, and the chain answers with an `Option` (D48) |
+| propagation | `x?` unwraps an `Option`/`Result` where it stands and hands the failure back out of the function; `or else` and friends remain unwritten |
 | patterns | condition position takes a pattern: `if Some(x) := opt { }`, `for Some(node) := cursor { }` — runs on match, binds the payload, else falls through |
 | aggregates | `[T; N]` array (value), `[]T` slice `{ ptr, len }`, `&arr`, `&arr[a..b]`, `(A, B)` tuple |
 | control flow | `if`/`else if`, `for cond` (a `bool` loop — there is no `while`), `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for item in walk` (anything that hands out one item at a time, D43), `for _ in 0..n`, `for _ in 0..=n`, `for { }` / `loop`, `break`, `continue`, `defer` |
@@ -182,8 +184,8 @@ Deliberate deviations from Rust, so nobody is surprised later: no `&`/`&mut` ref
 (one non-null `*T`), no unsized `[T]` (`[]T` is a value), no `impl Trait`/generics-on-traits,
 no `Drop` (use `defer`), no `unsafe`, no `match` ergonomics that require deref patterns.
 
-Deferred, additive, and *not* to be invented by the compiler: error sugar (`?` / `or else` /
-`or_return`), integer-backed `enum` with discriminants for C enums and bitflags, indexed
+Deferred, additive, and *not* to be invented by the compiler: the rest of the error sugar
+(`or else` / `or_return`), integer-backed `enum` with discriminants for C enums and bitflags, indexed
 format holes `{0}`, format specs (`{:>8.2}`), `pub` visibility, bit fields, C `union`.
 
 ### 3.3 Grammar sketch (EBNF-lite, v1 surface)
@@ -325,10 +327,12 @@ enum Result<T, E> { Ok(T), Err(E) }
 - Predeclared in universe scope as *ordinary* enums: same layout rules, same `match` rules, no
   codegen special case beyond the niche in §4.3. `List`, `String` and `HashMap` arrive via the
   prelude (§3.1) and are plain stdlib code.
-- **No error sugar in v1** (D11): propagation is `match … { Err(e) => return Err(…), … }`, and
-  `return` type-checks as `never` so it fits an arm. `?`, `or else`, `or_return`, `or_break`,
-  `or_continue` are a deliberate later, additive step — `[OPEN-5]` which spelling, which
-  milestone.
+- **Two ways of walking an `Option` are written, and only two.** `?` unwraps where it stands and
+  hands the failure back out of the enclosing function (D11 reversed: the spelling is the one
+  that was always meant to be additive). `.?` (D48) reaches *through* instead of out:
+  `found().?name` walks what follows the mark only when something is held, and answers with an
+  `Option` wherever it stands. `or else`, `or_return`, `or_break`, `or_continue` remain a
+  deliberate later step — `[OPEN-5]` which spelling, which milestone.
 - `Result<T, E>` may carry `E = ()` for fallible-but-stateless operations; no global error set
   exists, so a function that cannot fail never lies about its return type.
 - Unused `Result` / `Option` result = **warning** by default, error under `-D unused-result`.
@@ -818,6 +822,8 @@ registry, hot reload.
 | D45 | **A text may be written over several lines.** `"""…"""` holds a `string` across as many lines as it takes, and `$"""…"""` does the same with holes in it. What is written between the marks *is* the text: no escape is read (`\n` is a backslash and an `n`), a quote that comes one or two at a time is text, indentation is text, and the only thing that closes the text is three quotes in a row. A newline inside the marks is therefore text and not the end of the statement, which is what makes the spelling legible at all: one call may hold a whole banner, template, or expected output. The plain `"…"` keeps escaping and keeps ending at the first quote on its line, so a hole in `$"…"` still cannot hold a string literal — between three marks it can, because nothing there ends the text early. Two things are deliberately not offered: no way to end the text with a quote written flush against the closing marks (a space, or a concatenation, says it), and no triple single quotes, which would be a second spelling of the first with nothing to answer for | decided |
 | D47 | **A parameter may be written with what it stands for.** `fn log(message: string, times: i64 = 1)` answers `log("hi")`, `log("hi", 2)` and `log("hi", 2, true)`. A default is written where the function was written, so what stands in it names a constant, a global or a call — never a parameter of the same function, which no call has supplied yet. Defaults go last in the parameter list, because a call leaves out the *end* of its argument list and nothing else; a parameter written without a default after one written with a default is refused where it is written. What a default holds is made again for every call, at the place the call stands, so nothing written there is shared between two calls, and a name inside it is read as the function wrote it rather than as the caller happens to name things. A default needs a body to stand in for: a trait's method declaration, an `impl` of a trait, and a C declaration take none, because there it is the interface rather than the body that says what a call owes; a function written with type parameters takes none either. A call that leaves out an argument with nothing to stand in for it is told which one it owes, by name and type | decided |
 
+| D48 | **A chain may be written through an `Option`.** `found().?name` walks whatever follows `.?` only when the `Option` holds something: where it holds nothing the chain holds nothing, and nothing past the mark is reached. A chain answers with an `Option` of whatever its last step reached — and when that is itself an `Option`, with that one rather than a box around it, which is what lets `.?` be written again in the same expression. Nothing walks out of the enclosing function, which is the whole difference from `?`: a chain is worth writing where nothing returns an `Option`, `main` included. What follows the mark is read exactly as the same steps written plainly are, so a field that is not there is said where it was written. `.?` needs an `Option` to reach through — a `Result` hands its failure back with `?`, and nothing else holds a value to reach for. A chain answers with a value rather than a place, so nothing is written *through* it; a statement boundary ends a chain, and a mark with nothing after it is refused where it stands | decided |
+
 ---
 
 ## 13. Open items
@@ -830,7 +836,7 @@ registry, hot reload.
 2. `[OPEN-2]` Sum-type tag: default `u16` vs smallest fitting width.
 3. `[OPEN-3]` Checked/unchecked variant access naming (`v.to(Variant)`, `v.as(Variant)`).
 4. `[OPEN-4]` Integer-backed `enum` (discriminants, bitflags) — when does it come back?
-5. `[OPEN-5]` Which error sugar, and in which milestone (`?` / `or else` / `or_return` / `??`).
+5. `[OPEN-5]` Which error sugar remains, and in which milestone (`or else` / `or_return` / `??`); `?` and `.?` (D48) are written.
 6. `[OPEN-6]` Receiver spelling: `self: *T` vs `&mut self` vs `^T`; and auto-`&` at call sites.
 7. `[OPEN-7]` Function pointer type spelling `fn(i32) -> i32` vs Odin's `proc(…)`; closures ever?
 8. `[OPEN-8]` `loop { }` vs `for { }`; ranges `0..n` / `0..=n` in `for`.

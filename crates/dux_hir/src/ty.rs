@@ -899,6 +899,9 @@ pub(crate) struct Checker<'a> {
     /// hands back.
     coercions: Vec<(Ty, Ty)>,
     scopes: Vec<Vec<Context>>,
+    /// What the rest of a chain written with `.?` stands on: the value an
+    /// `Option` may hold, innermost first.
+    chains: Vec<Ty>,
     result: Ty,
     in_main: bool,
     /// The place an assignment is being read, so a value that does not fit it
@@ -912,6 +915,7 @@ impl<'a> Checker<'a> {
             program,
             home: String::new(),
             diagnostics: Vec::new(),
+            chains: Vec::new(),
             functions: HashMap::new(),
             methods: HashMap::new(),
             structs: HashMap::new(),
@@ -1557,6 +1561,43 @@ impl<'a> Checker<'a> {
 
     fn error(&mut self, c: &'static str, message: impl Into<String>, span: Span) {
         self.report(span, Diagnostic::error(c, message));
+    }
+
+    /// What a chain written through an `Option` answers with. The thing before
+    /// `.?` must hold something for the rest to stand on; the rest is read on
+    /// the value it holds; and the answer is an `Option` of that — unless the
+    /// rest answered with an `Option` itself, which the chain hands along
+    /// rather than boxing twice.
+    fn through_chain(&mut self, source: &Expr, rest: &Expr, span: Span) -> Ty {
+        let held = self.infer(source);
+        let inner = match held {
+            Ty::Opaque | Ty::Never => return held,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                args[0].clone()
+            }
+            other => {
+                self.error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`.?` reaches through an `Option`, and `{}` is not one",
+                        other.name()
+                    ),
+                    span,
+                );
+                return Ty::Opaque;
+            }
+        };
+        self.chains.push(inner);
+        let reached = self.infer(rest);
+        self.chains.pop();
+        match reached {
+            Ty::Opaque | Ty::Never => reached,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => reached,
+            other => Ty::Enum {
+                name: "Option".to_string(),
+                args: vec![other],
+            },
+        }
     }
 
     /// What stands behind `x?`: the success payload of a `Result` or an
@@ -3688,6 +3729,8 @@ impl<'a> Checker<'a> {
                 let inner = self.infer(operand);
                 self.propagates(inner, *span)
             }
+            Expr::Chain { source, rest, span } => self.through_chain(source, rest, *span),
+            Expr::Held { .. } => self.chains.last().cloned().unwrap_or(Ty::Opaque),
             Expr::ArrayLiteral { elements, span } => self.array_literal(elements, *span, expected),
             Expr::RepeatedArray { value, len, span } => {
                 let _ = self.infer(len);
@@ -5927,6 +5970,15 @@ impl<'a> Checker<'a> {
     }
 
     fn assignment(&mut self, target: &Expr, op: AssignOp, value: &Expr, span: Span) {
+        if let Some(marked) = walks_a_chain(target) {
+            self.error(
+                code::TYPE_MISMATCH,
+                "`.?` answers with a value, not a place to write into".to_string(),
+                marked,
+            );
+            let _ = self.infer(value);
+            return;
+        }
         if let Expr::Ident {
             name,
             span: name_span,
@@ -6500,4 +6552,23 @@ fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
 /// correct output for anything the checker cannot prove wrong yet.
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     Checker::new(program).run()
+}
+
+/// Whether a sum type spelled this way is the `Option` the universe predeclares.
+fn an_option(name: &str) -> bool {
+    name == "Option" || name.ends_with("::Option")
+}
+
+/// Where a place being written to walks through a `.?`, which answers with a
+/// value: the mark is said, because that is where the place was lost.
+fn walks_a_chain(target: &Expr) -> Option<Span> {
+    match target {
+        Expr::Chain { span, .. } => Some(*span),
+        Expr::Field { base, .. } | Expr::Member { base, .. } | Expr::Index { base, .. } => {
+            walks_a_chain(base)
+        }
+        Expr::Paren { inner, .. } => walks_a_chain(inner),
+        Expr::Unary { operand, .. } => walks_a_chain(operand),
+        _ => None,
+    }
 }
