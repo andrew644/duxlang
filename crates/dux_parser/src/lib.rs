@@ -2131,12 +2131,12 @@ impl<'a> Parser<'a> {
 
     fn expr(&mut self) -> Expr {
         let start = self.peek().span;
-        let lhs = self.binary(0);
+        let lhs = self.coalesce();
         if self.at_punct(Punct::DotDot) || self.at_punct(Punct::DotDotEq) {
             let inclusive = self.at_punct(Punct::DotDotEq);
             self.bump();
             let end = if self.starts_expression() {
-                Some(Box::new(self.binary(0)))
+                Some(Box::new(self.coalesce()))
             } else {
                 None
             };
@@ -2152,6 +2152,29 @@ impl<'a> Parser<'a> {
             };
         }
         lhs
+    }
+
+    /// `a ?? b`, and a row of them written one after another. The stand-in is
+    /// read only when there is nothing to take, so it sits below every other
+    /// operator: each side is read as a whole expression.
+    fn coalesce(&mut self) -> Expr {
+        let mut held = self.binary(0);
+        while !self.peek().newline_before && self.at_punct(Punct::QuestionQuestion) {
+            let mark = self.peek().span;
+            self.bump();
+            if !self.starts_expression() {
+                self.error_at(mark, "expected what to stand in after `??`");
+                return Expr::Error { span: mark };
+            }
+            let otherwise = self.binary(0);
+            let span = held.span().merge(otherwise.span()).merge(mark);
+            held = Expr::Coalesce {
+                held: Box::new(held),
+                otherwise: Box::new(otherwise),
+                span,
+            };
+        }
+        held
     }
 
     fn binary(&mut self, min_precedence: u8) -> Expr {

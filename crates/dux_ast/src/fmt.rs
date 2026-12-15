@@ -1227,6 +1227,13 @@ impl Printer {
                 )
             }
             Expr::Held { .. } => String::new(),
+            Expr::Coalesce {
+                held, otherwise, ..
+            } => format!(
+                "{} ?? {}",
+                self.expr(held, level),
+                self.expr(otherwise, level)
+            ),
             Expr::TypeLit { ty, .. } => self.ty(ty),
             Expr::Paren { inner, .. } => format!("({})", self.expr(inner, level)),
             Expr::Error { .. } => "<error>".to_string(),

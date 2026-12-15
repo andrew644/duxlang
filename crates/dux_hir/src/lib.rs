@@ -682,6 +682,12 @@ impl<'a> Resolver<'a> {
                 self.expr(rest);
             }
             Expr::Held { .. } => {}
+            Expr::Coalesce {
+                held, otherwise, ..
+            } => {
+                self.expr(held);
+                self.expr(otherwise);
+            }
             Expr::Tuple { elements, .. } => {
                 for element in elements {
                     self.expr(element);

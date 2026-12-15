@@ -1,6 +1,5 @@
 # TODO
 
-- null coalescing with ??
 - error propagation with ? at the end of something that returns a result.
 - Support closures. Syntax is like this: map(fn (n: i32) -> i32 { return n + 1 }) Similar to the normal fn definition, but without a name. This should also capture local variables.
 - Improve type inference. Types should be optional in many places when they can be infered from function arguments, return values, etc.

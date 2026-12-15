@@ -177,6 +177,8 @@ pub enum Punct {
     RBracket,
     Hash,
     Question,
+    /// `??`: what to stand in when an `Option` holds nothing.
+    QuestionQuestion,
 }
 
 impl Punct {
@@ -231,6 +233,7 @@ impl Punct {
             Punct::RBracket => "]",
             Punct::Hash => "#",
             Punct::Question => "?",
+            Punct::QuestionQuestion => "??",
         }
     }
 
@@ -1010,7 +1013,7 @@ impl<'a> Lexer<'a> {
             ("<<=", Punct::ShlEq),
             (">>=", Punct::ShrEq),
         ];
-        const TWO: [(&str, Punct); 21] = [
+        const TWO: [(&str, Punct); 22] = [
             ("..", Punct::DotDot),
             ("::", Punct::ColonColon),
             (":=", Punct::ColonEq),
@@ -1024,6 +1027,7 @@ impl<'a> Lexer<'a> {
             (">>", Punct::Shr),
             ("&&", Punct::AndAnd),
             ("||", Punct::OrOr),
+            ("??", Punct::QuestionQuestion),
             ("+=", Punct::PlusEq),
             ("-=", Punct::MinusEq),
             ("*=", Punct::StarEq),

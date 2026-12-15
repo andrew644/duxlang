@@ -3623,6 +3623,112 @@ impl Emitter {
         Some(typed_of(phi.as_basic_value(), answer))
     }
 
+    /// `a ?? b`: what `a` holds, or what was written to stand in when it holds
+    /// nothing. The stand-in is read on the path that needs it, so a stand-in
+    /// that does work — making a value, calling a function — happens only then.
+    /// A stand-in written as an `Option` keeps the answer an `Option`, and the
+    /// value taken is put back into one.
+    fn coalesce_expr(
+        &mut self,
+        module: &Module<'static>,
+        held: &Expr,
+        otherwise: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
+        let taken = self.expr(module, held, None)?;
+        if taken.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let ty = taken.ty;
+        let info = self.enum_of(ty);
+        let through_an_option = info.is_some_and(|found| an_option(found.name));
+        if !through_an_option {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`??` stands in for an `Option` that holds nothing, and `{}` is not one",
+                        ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        }
+        let (holds, payload) = info?.variant("Some")?;
+        let place = self.alloca(ty, "coalesce");
+        self.put_in(place, taken, span)?;
+        let flag = self.variant_holds(info?, holds, place)?;
+        let stands = self.new_block("coalesce.stands");
+        let keeps = self.new_block("coalesce.keeps");
+        let end = self.new_block("coalesce.end");
+        let _ = self
+            .builder
+            .build_conditional_branch(flag, keeps, stands)
+            .ok()?;
+        let inner = payload.fields.first()?.1;
+        self.builder.position_at_end(stands);
+        self.dead = false;
+        let stood = self.expr(module, otherwise, None)?;
+        if stood.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        // A stand-in written as an `Option` keeps the answer an `Option`; one
+        // written as the value itself is read at the width that `Option` holds.
+        let stands_for_an_option = self
+            .enum_of(stood.ty)
+            .is_some_and(|made| an_option(made.name));
+        let answer = if stands_for_an_option {
+            stood.ty
+        } else {
+            inner
+        };
+        let stood = if stands_for_an_option {
+            stood
+        } else {
+            self.coerce_implicit(module, stood, inner, span)?
+        };
+        let Some(stood_basic) = stood.basic() else {
+            self.unsupported(span, "standing in with this value");
+            return Some(Typed::error());
+        };
+        let stood_block = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(keeps);
+        self.dead = false;
+        let payload_ty = payload.fields.first()?.1;
+        let offset = *payload.offsets.first()?;
+        let inside = self.load(payload_ty, self.byte_at(place, offset))?;
+        let kept = if stands_for_an_option {
+            self.option_value(module, answer, Some(inside), span)?
+        } else {
+            self.coerce_implicit(module, inside, answer, span)?
+        };
+        let Some(kept_basic) = kept.basic() else {
+            self.unsupported(span, "carrying this value out of an `Option`");
+            return Some(Typed::error());
+        };
+        let kept_block = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(end);
+        self.dead = false;
+        let phi = self
+            .builder
+            .build_phi(answer.llvm(self.context), "coalescetmp")
+            .ok()?;
+        phi.add_incoming(&[
+            (
+                &kept_basic as &dyn inkwell::values::BasicValue<'static>,
+                kept_block,
+            ),
+            (
+                &stood_basic as &dyn inkwell::values::BasicValue<'static>,
+                stood_block,
+            ),
+        ]);
+        Some(typed_of(phi.as_basic_value(), answer))
+    }
+
     /// The value an `Option` may hold, where the rest of a chain stands on it.
     fn held_value(&mut self, span: Span) -> Option<Typed> {
         let Some(name) = self.held.last().cloned() else {
@@ -8778,6 +8884,11 @@ impl Emitter {
             Expr::Try { operand, span } => self.try_expr(module, operand, *span),
             Expr::Chain { source, rest, span } => self.chain_expr(module, source, rest, *span),
             Expr::Held { span } => self.held_value(*span),
+            Expr::Coalesce {
+                held,
+                otherwise,
+                span,
+            } => self.coalesce_expr(module, held, otherwise, *span),
             Expr::RepeatedArray { value, len, span } => {
                 self.repeated_array(module, value, len, expected, *span)
             }
@@ -12570,6 +12681,12 @@ impl Scan {
                 self.expr(rest);
             }
             Expr::Held { .. } => {}
+            Expr::Coalesce {
+                held, otherwise, ..
+            } => {
+                self.expr(held);
+                self.expr(otherwise);
+            }
             Expr::NamedArg { value, .. } => self.expr(value),
             Expr::Call { callee, args, .. } => {
                 // `print`/`println` format their holes where they stand, which

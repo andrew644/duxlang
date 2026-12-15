@@ -1600,6 +1600,57 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What `a ?? b` answers with: what `a` holds, or what `b` answers with
+    /// when there is nothing to take. A stand-in written as an `Option` keeps
+    /// the answer an `Option`, which is what lets a row of them be written one
+    /// after another.
+    fn coalesces(&mut self, held: &Expr, otherwise: &Expr, span: Span) -> Ty {
+        let holds = self.infer(held);
+        let inner = match holds {
+            Ty::Opaque | Ty::Never => return holds,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                args[0].clone()
+            }
+            Ty::Enum { ref name, .. } if a_result(name) => {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`??` stands in for an `Option` that holds nothing; a `{}` owes its failure a word",
+                            name
+                        ),
+                    )
+                    .with_help("hand the failure back with `?`, or `match` what it carries"),
+                );
+                return Ty::Opaque;
+            }
+            other => {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`??` stands in for an `Option` that holds nothing, and `{}` is not one",
+                            other.name()
+                        ),
+                    )
+                    .with_help("write an `Option` before `??`, or take the `??` out"),
+                );
+                return Ty::Opaque;
+            }
+        };
+        let stood = self.infer(otherwise);
+        match stood {
+            Ty::Opaque | Ty::Never => stood,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                self.coerce(args[0].clone(), &inner, span);
+                holds
+            }
+            other => self.coerce(other, &inner, span),
+        }
+    }
+
     /// What stands behind `x?`: the success payload of a `Result` or an
     /// `Option`, after a word about the function it stands in. The failure
     /// walks out of the enclosing function unchanged, so the two failure
@@ -3731,6 +3782,11 @@ impl<'a> Checker<'a> {
             }
             Expr::Chain { source, rest, span } => self.through_chain(source, rest, *span),
             Expr::Held { .. } => self.chains.last().cloned().unwrap_or(Ty::Opaque),
+            Expr::Coalesce {
+                held,
+                otherwise,
+                span,
+            } => self.coalesces(held, otherwise, *span),
             Expr::ArrayLiteral { elements, span } => self.array_literal(elements, *span, expected),
             Expr::RepeatedArray { value, len, span } => {
                 let _ = self.infer(len);
@@ -6557,6 +6613,12 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 /// Whether a sum type spelled this way is the `Option` the universe predeclares.
 fn an_option(name: &str) -> bool {
     name == "Option" || name.ends_with("::Option")
+}
+
+/// Whether a sum type spelled this way is the `Result` the universe
+/// predeclares: a failure with a reason, which is not the same as nothing.
+fn a_result(name: &str) -> bool {
+    name == "Result" || name.ends_with("::Result")
 }
 
 /// Where a place being written to walks through a `.?`, which answers with a

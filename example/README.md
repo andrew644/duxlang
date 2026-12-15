@@ -16,7 +16,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, bytes/runes, `+` allocating |
 | `structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
 | `sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
-| `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?` and the chain written `.?` |
+| `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |
 | `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
 | `memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
 | `control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
@@ -103,10 +103,11 @@ wrong.
 6. **Function pointer type** `fn(i32) -> i32` and taking one with `&f`.
    Alternative: keep Odin's `proc(i32) -> i32` for the *type*, since `fn` now
    declares functions.
-7. **Error sugar, partly written.** `?` walks a failure out of a function
-   and `.?` reaches through an `Option` (both in `option_result.dux`);
-   `or else`, `or_return` and `??` remain unwritten. Which form, and when?
-   (Pattern conditions already cover the single-variant case.)
+7. **Error sugar, partly written.** `?` walks a failure out of a
+   function, `.?` reaches through an `Option`, and `??` stands in for what
+   an `Option` does not hold (all in `option_result.dux`); `or else` and
+   `or_return` remain unwritten. Which form, and when? (Pattern conditions
+   already cover the single-variant case.)
 8. **`loop { }` vs Odin's `for { }`**, and `0..n` / `0..=n` ranges in `for`.
 9. **String interpolation.** `{}` = next trailing argument, `{name}` = read from
    scope, mixing allowed within one literal. Alternative: holes only, no capture.

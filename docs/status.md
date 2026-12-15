@@ -714,6 +714,48 @@ sight. `tests/e2e` avoids it and the rest of the corpus is clean; the shape is
 a sum-type payload holding a `[]T`, which the release pins would not have
 caught until now.
 
+## What changed this session — what an `Option` does not hold may be stood in for (D49)
+
+A chain reaches *through* an `Option`; `?` walks a failure *out*. Neither one
+answers the question a caller asks most often, which is simply "what value do I
+get if there is nothing there". A mark written after a value stands *beside* it
+instead.
+
+- **`found() ?? 0`.** The answer is what the `Option` holds, or what was written
+  after the mark where it holds nothing. The stand-in is read only on the path
+  that needs it, so it may do the work rather than be paid for and thrown away:
+  `picked(1).?total ?? loud()` never calls `loud`, and `picked(2).?total ?? loud()`
+  calls it once.
+- **A stand-in written as an `Option` keeps the answer an `Option`**, which is
+  what lets a row be written: `first() ?? second() ?? 0` stands in for the mark
+  before it, and the last one answers with a value. A row reads from the left,
+  and a statement boundary ends it — the next line is a new statement.
+- **`??` sits below every other operator**, so each side is read as a whole
+  expression: `a ?? b + c` stands in for the sum, and `low() + high() ?? found()`
+  asks about the sum. It is written beside a chain as easily as beside a call:
+  `picked(2).?total ?? 0` is an `i64` and nothing else.
+- **Only an `Option` is stood in for.** A failure is not nothing — it carries a
+  reason — so `tried() ?? 0` is refused where it is written and told to `match`
+  the failure or hand it back with `?`. A record, a number or a slice holds no
+  value apart from itself and is refused the same way. What a `Result` is asked
+  for is `?`, which keeps the reason.
+- **The value taken is read at the width the `Option` holds.** A number written
+  to stand in takes that width rather than the one a bare literal would choose,
+  so `found() ?? 0` on an `Option<i64>` is an `i64` and not a widening problem.
+
+`crates/dux_parser/tests/coalesce.rs` holds the shape: where the mark lands, that
+each side is read whole, that a line break ends the row, that a mark with nothing
+after it is refused by name, and that the formatter writes `a ?? b` back the way
+it was written. `crates/dux_hir/tests/coalesce.rs` holds what is answered with —
+the value, an `Option` stood in for an `Option`, a row ending in a value — and the
+refusals: a left side that holds nothing apart from itself, a stand-in of the wrong
+type, a `Result` where nothing was asked for. The corpus runs
+`what_a_doubled_mark_stands_in_for_is_read_only_when_there_is_nothing_to_take.dux`,
+which prints a line from inside a stand-in and shows it appear once, on the path
+that needed it, and refuses
+`a_doubled_mark_needs_an_option_before_it.dux` and
+`a_doubled_mark_does_not_stand_in_for_a_failure.dux`.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

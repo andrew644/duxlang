@@ -751,6 +751,9 @@ fn dump_expr(expr: &Expr) -> String {
             )
         }
         Expr::Held { .. } => String::new(),
+        Expr::Coalesce {
+            held, otherwise, ..
+        } => format!("{} ?? {}", dump_expr(held), dump_expr(otherwise)),
         Expr::TypeLit { ty, .. } => dump_type(ty),
         Expr::Paren { inner, .. } => dump_expr(inner),
         Expr::Error { .. } => "<error>".to_string(),

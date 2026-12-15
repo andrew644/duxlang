@@ -620,6 +620,14 @@ pub enum Expr {
     Held {
         span: Span,
     },
+    /// `a ?? b`: what `a` holds, or what was written to stand in when it holds
+    /// nothing. The stand-in is read only when there is nothing to take, so it
+    /// may do the work a plain argument would have done for nothing.
+    Coalesce {
+        held: Box<Expr>,
+        otherwise: Box<Expr>,
+        span: Span,
+    },
     /// A type written where a value goes, and only `new` and `make` read
     /// it: `make(Option<rawptr>, 4)` names a type, and the parser says so.
     TypeLit {
@@ -666,6 +674,7 @@ impl Expr {
             | Expr::Try { span, .. }
             | Expr::Chain { span, .. }
             | Expr::Held { span, .. }
+            | Expr::Coalesce { span, .. }
             | Expr::TypeLit { span, .. }
             | Expr::Paren { span, .. }
             | Expr::Error { span } => *span,

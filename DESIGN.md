@@ -164,6 +164,7 @@ Summary of the surface (details and rationale in `example/README.md`):
 | pointers | `&x` address-of, `*p` load/store, `p.field` auto-deref, `p + 1` arithmetic, `rawptr` untyped |
 | optionality | `*T` never null; `Option<*T>` is the only nullable pointer; `None` is the only null |
 | reaching through | `found().?name` · `found().?deep.?value` — what follows `.?` is walked only when the `Option` holds something, and the chain answers with an `Option` (D48) |
+| standing in | `total := found().?value ?? 0` · `first() ?? second() ?? 0` — what was written after `??` stands in for an `Option` that holds nothing, and is read only then (D49) |
 | propagation | `x?` unwraps an `Option`/`Result` where it stands and hands the failure back out of the function; `or else` and friends remain unwritten |
 | patterns | condition position takes a pattern: `if Some(x) := opt { }`, `for Some(node) := cursor { }` — runs on match, binds the payload, else falls through |
 | aggregates | `[T; N]` array (value), `[]T` slice `{ ptr, len }`, `&arr`, `&arr[a..b]`, `(A, B)` tuple |
@@ -327,12 +328,14 @@ enum Result<T, E> { Ok(T), Err(E) }
 - Predeclared in universe scope as *ordinary* enums: same layout rules, same `match` rules, no
   codegen special case beyond the niche in §4.3. `List`, `String` and `HashMap` arrive via the
   prelude (§3.1) and are plain stdlib code.
-- **Two ways of walking an `Option` are written, and only two.** `?` unwraps where it stands and
-  hands the failure back out of the enclosing function (D11 reversed: the spelling is the one
+- **Three ways of walking an `Option` are written, and only three.** `?` unwraps where it stands
+  and hands the failure back out of the enclosing function (D11 reversed: the spelling is the one
   that was always meant to be additive). `.?` (D48) reaches *through* instead of out:
   `found().?name` walks what follows the mark only when something is held, and answers with an
-  `Option` wherever it stands. `or else`, `or_return`, `or_break`, `or_continue` remain a
-  deliberate later step — `[OPEN-5]` which spelling, which milestone.
+  `Option` wherever it stands. `??` (D49) stands *beside* it: `found() ?? 0` answers with what is
+  held, or with what was written to stand in, and reads the stand-in only when there is nothing to
+  take. `or else`, `or_return`, `or_break`, `or_continue` remain a deliberate later step —
+  `[OPEN-5]` which spelling, which milestone.
 - `Result<T, E>` may carry `E = ()` for fallible-but-stateless operations; no global error set
   exists, so a function that cannot fail never lies about its return type.
 - Unused `Result` / `Option` result = **warning** by default, error under `-D unused-result`.
@@ -823,6 +826,7 @@ registry, hot reload.
 | D47 | **A parameter may be written with what it stands for.** `fn log(message: string, times: i64 = 1)` answers `log("hi")`, `log("hi", 2)` and `log("hi", 2, true)`. A default is written where the function was written, so what stands in it names a constant, a global or a call — never a parameter of the same function, which no call has supplied yet. Defaults go last in the parameter list, because a call leaves out the *end* of its argument list and nothing else; a parameter written without a default after one written with a default is refused where it is written. What a default holds is made again for every call, at the place the call stands, so nothing written there is shared between two calls, and a name inside it is read as the function wrote it rather than as the caller happens to name things. A default needs a body to stand in for: a trait's method declaration, an `impl` of a trait, and a C declaration take none, because there it is the interface rather than the body that says what a call owes; a function written with type parameters takes none either. A call that leaves out an argument with nothing to stand in for it is told which one it owes, by name and type | decided |
 
 | D48 | **A chain may be written through an `Option`.** `found().?name` walks whatever follows `.?` only when the `Option` holds something: where it holds nothing the chain holds nothing, and nothing past the mark is reached. A chain answers with an `Option` of whatever its last step reached — and when that is itself an `Option`, with that one rather than a box around it, which is what lets `.?` be written again in the same expression. Nothing walks out of the enclosing function, which is the whole difference from `?`: a chain is worth writing where nothing returns an `Option`, `main` included. What follows the mark is read exactly as the same steps written plainly are, so a field that is not there is said where it was written. `.?` needs an `Option` to reach through — a `Result` hands its failure back with `?`, and nothing else holds a value to reach for. A chain answers with a value rather than a place, so nothing is written *through* it; a statement boundary ends a chain, and a mark with nothing after it is refused where it stands | decided |
+| D49 | **What an `Option` does not hold may be stood in for.** `found() ?? 0` answers with what the `Option` holds, or with what was written after the mark when it holds nothing. The stand-in is read only on the path that needs it, which is what makes it worth writing where standing in does work — making a value, calling something that prints or allocates — rather than paying for a value that is thrown away. A stand-in written as an `Option` keeps the answer an `Option`, which is what lets `first() ?? second() ?? 0` be written as one row: each mark stands in for the one before it, and the last answers with a value. Only an `Option` is stood in for. A `Result` failure is not nothing, it carries a reason, so `tried() ?? 0` is refused where it is written and told to `match` the failure or hand it back with `?` — a language that warns when a `Result` is dropped silently would contradict itself otherwise. `??` sits below every other operator, so each side reads as a whole expression, and a statement boundary ends the row: what comes on the next line is a new statement, not more standing in | decided |
 
 ---
 
@@ -836,7 +840,7 @@ registry, hot reload.
 2. `[OPEN-2]` Sum-type tag: default `u16` vs smallest fitting width.
 3. `[OPEN-3]` Checked/unchecked variant access naming (`v.to(Variant)`, `v.as(Variant)`).
 4. `[OPEN-4]` Integer-backed `enum` (discriminants, bitflags) — when does it come back?
-5. `[OPEN-5]` Which error sugar remains, and in which milestone (`or else` / `or_return` / `??`); `?` and `.?` (D48) are written.
+5. `[OPEN-5]` Which error sugar remains, and in which milestone (`or else` / `or_return`); `?`, `.?` (D48) and `??` (D49) are written.
 6. `[OPEN-6]` Receiver spelling: `self: *T` vs `&mut self` vs `^T`; and auto-`&` at call sites.
 7. `[OPEN-7]` Function pointer type spelling `fn(i32) -> i32` vs Odin's `proc(…)`; closures ever?
 8. `[OPEN-8]` `loop { }` vs `for { }`; ranges `0..n` / `0..=n` in `for`.
