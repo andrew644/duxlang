@@ -239,14 +239,7 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
     let params = function
         .params
         .iter()
-        .map(|p| {
-            if p.name.name == "self" && matches!(&p.ty, Type::Named { name, .. } if name == "Self")
-            {
-                "self".to_string()
-            } else {
-                format!("{}: {}", p.name.name, dump_type(&p.ty))
-            }
-        })
+        .map(dump_param)
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -263,6 +256,20 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
             .unwrap_or_default(),
         dump_block(&function.body, level + 1)
     )
+}
+
+fn dump_param(param: &Param) -> String {
+    let written = if param.name.name == "self"
+        && matches!(&param.ty, Type::Named { name, .. } if name == "Self")
+    {
+        "self".to_string()
+    } else {
+        format!("{}: {}", param.name.name, dump_type(&param.ty))
+    };
+    match &param.default {
+        Some(value) => format!("{written} = {}", dump_expr(value)),
+        None => written,
+    }
 }
 
 fn dump_type_params(params: &[TypeParam]) -> String {
@@ -302,14 +309,7 @@ fn dump_signature(function: &FnDecl, level: usize) -> String {
     let params = function
         .params
         .iter()
-        .map(|p| {
-            if p.name.name == "self" && matches!(&p.ty, Type::Named { name, .. } if name == "Self")
-            {
-                "self".to_string()
-            } else {
-                format!("{}: {}", p.name.name, dump_type(&p.ty))
-            }
-        })
+        .map(dump_param)
         .collect::<Vec<_>>()
         .join(", ");
     format!(

@@ -1,6 +1,5 @@
 # TODO
 
-- Support default arguments to functions  fn test(a: i32 = 5, s: string = "") can be called with test() test(2) or test(1, "string here")
 - option chaining with .?
 - null coalescing with ??
 - error propagation with ? at the end of something that returns a result.

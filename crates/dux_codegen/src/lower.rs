@@ -779,6 +779,10 @@ struct Instance {
 #[derive(Clone)]
 struct Signature {
     params: Vec<DuxType>,
+    /// What each parameter stands for when the call leaves its argument out.
+    /// Written in the same order as `params`, so a method's receiver is in
+    /// neither list.
+    defaults: Vec<Option<dux_ast::Expr>>,
     return_ty: Option<DuxType>,
     /// The receiver of a method, which the call site passes first and the
     /// argument list never mentions.
@@ -1003,6 +1007,9 @@ pub(crate) struct Emitter {
     /// Names already reported as not lowerable by this build; calls to them
     /// stay quiet so the user sees one diagnostic, not a cascade.
     skipped: HashSet<String>,
+    /// Lowering what a parameter was written with, where the call left the
+    /// argument out: names there mean the function's own, not the caller's.
+    making_a_default: bool,
     scopes: Vec<HashMap<String, (DuxType, PointerValue<'static>)>>,
     consts: HashMap<String, Const>,
     /// Aggregate `const` values live in constant global storage; the name is
@@ -1106,6 +1113,7 @@ impl Emitter {
             pointer_depth: 0,
             struct_errors: HashSet::new(),
             skipped: HashSet::new(),
+            making_a_default: false,
             scopes: Vec::new(),
             consts: HashMap::new(),
             const_names: HashSet::new(),
@@ -3115,6 +3123,7 @@ impl Emitter {
                 key,
                 Signature {
                     params: Vec::new(),
+                    defaults: Vec::new(),
                     return_ty: Some(DuxType::I32),
                     receiver: None,
                     hidden_context: false,
@@ -3131,6 +3140,7 @@ impl Emitter {
             return;
         }
         let mut params = Vec::new();
+        let mut defaults = Vec::new();
         let mut receiver = None;
         for (index, param) in function.params.iter().enumerate() {
             let ty = match self.parameter_type(unit, param, index == 0) {
@@ -3149,6 +3159,12 @@ impl Emitter {
                 return;
             }
             params.push(ty);
+            defaults.push(
+                param
+                    .default
+                    .as_ref()
+                    .map(|written| written.as_ref().clone()),
+            );
         }
         let return_ty = match &function.return_ty {
             None => None,
@@ -3227,6 +3243,7 @@ impl Emitter {
             key,
             Signature {
                 params,
+                defaults,
                 return_ty,
                 receiver,
                 hidden_context,
@@ -5174,6 +5191,9 @@ impl Emitter {
             );
             return;
         };
+        let written = args.len();
+        let filled = self.filled(name, args);
+        let args = filled.as_deref().unwrap_or(args);
         if args.len() != signature.params.len() {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -5190,9 +5210,11 @@ impl Emitter {
         }
         let mut slots = Vec::new();
         for (index, (parameter, arg)) in signature.params.iter().zip(args.iter()).enumerate() {
+            self.making_a_default = index >= written;
             let Some(value) = self.expr(module, arg, Some(*parameter)) else {
                 return;
             };
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return;
             }
@@ -5323,6 +5345,9 @@ impl Emitter {
         let Some(receiver_slot) = self.capture(module, receiver, "deferrecv", base.span()) else {
             return;
         };
+        let written = args.len();
+        let filled = self.filled(&key, args);
+        let args = filled.as_deref().unwrap_or(args);
         if args.len() != signature.params.len() {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -5339,9 +5364,11 @@ impl Emitter {
         }
         let mut slots = vec![receiver_slot];
         for (index, (parameter, arg)) in signature.params.iter().zip(args).enumerate() {
+            self.making_a_default = index >= written;
             let Some(value) = self.expr(module, arg, Some(*parameter)) else {
                 return;
             };
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return;
             }
@@ -10342,6 +10369,21 @@ impl Emitter {
         self.invoke_pointer(function, fn_type, arguments, return_ty)
     }
 
+    /// The arguments a call left out, made from what its parameters were
+    /// written with. A default is made where the call stands, and every call
+    /// makes its own, so nothing written there is shared between two calls.
+    fn filled(&self, name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+        let signature = self.signatures.get(name)?;
+        if args.len() >= signature.params.len() || args.len() > signature.defaults.len() {
+            return None;
+        }
+        let mut filled: Vec<Expr> = args.to_vec();
+        for default in &signature.defaults[args.len()..] {
+            filled.push(default.clone()?);
+        }
+        Some(filled)
+    }
+
     fn call_named(
         &mut self,
         module: &Module<'static>,
@@ -10390,6 +10432,9 @@ impl Emitter {
                 return self.variant_value(module, &owner, name, args, &[], span, expected);
             }
         }
+        let written = args.len();
+        let filled = self.filled(name, args);
+        let args = filled.as_deref().unwrap_or(args);
         let Some(function) = self.functions.get(name).copied() else {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -10434,7 +10479,9 @@ impl Emitter {
         let mut vector_registers = 0;
         for (index, arg) in args.iter().enumerate() {
             let parameter = params.get(index).copied();
+            self.making_a_default = index >= written;
             let value = self.expr(module, arg, parameter)?;
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return None;
             }
@@ -10705,6 +10752,9 @@ impl Emitter {
             );
             return None;
         };
+        let written = args.len();
+        let filled = self.filled(&key, args);
+        let args = filled.as_deref().unwrap_or(args);
         let signature = self
             .signatures
             .get(&key)
@@ -10743,8 +10793,10 @@ impl Emitter {
             }
             None => Vec::new(),
         };
-        for (parameter, arg) in params.iter().zip(args) {
+        for (index, (parameter, arg)) in params.iter().zip(args.iter()).enumerate() {
+            self.making_a_default = index >= written;
             let value = self.expr(module, arg, Some(*parameter))?;
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return None;
             }
@@ -12002,8 +12054,13 @@ impl Emitter {
     }
 
     fn slot_of(&self, name: &str) -> Option<(DuxType, PointerValue<'static>)> {
-        if let Some(&(ty, slot)) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
-            return Some((ty, slot));
+        // A default written with a parameter is made where the call stands,
+        // but its names were read where the function was written: a local of
+        // the same name where the call stands is not what it meant.
+        if !self.making_a_default {
+            if let Some(&(ty, slot)) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+                return Some((ty, slot));
+            }
         }
         if let Some(found) = self.globals.get(name) {
             return Some((found.0, found.1.as_pointer_value()));

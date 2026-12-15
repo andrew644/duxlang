@@ -1,0 +1,22 @@
+//@expect-error E0115
+//@stderr `Shape.area` takes every argument its list names
+package main
+
+trait Shape {
+    fn area(self, scale: i64 = 2) -> i64
+}
+
+struct Square {
+    side: i64,
+}
+
+impl Shape for Square {
+    fn area(self, scale: i64) -> i64 {
+        return self.side * scale
+    }
+}
+
+fn main() {
+    s := Square { side: 3 }
+    println($"{s.area(2)}")
+}

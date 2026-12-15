@@ -622,6 +622,50 @@ that matter most. The checker's tests hold methods, generics, traits, built-ins,
 function pointers and variant payloads beside them, and the parser's hold the
 name through the formatter.
 
+## What changed this session — a parameter may be written with what it stands for (D47)
+
+A call that writes every argument says what the caller already knew. The
+frequent call and the obvious default end up written out over and over, and a
+program of any size carries the same `false` in the same place a hundred times.
+A parameter written with a value can be left out, and the call reads as the
+question rather than as the whole setting.
+
+- **`fn log(message: string, times: i64 = 1)`.** `log("hi")`, `log("hi", 2)`
+  and `log("hi", 2, true)` are all the same function called three ways. An
+  argument that a parameter was written to stand in for may be left out, and
+  one that was not may not: a call leaving out too much is told which it owes,
+  by name and type (`provide the argument `times: i64``).
+- **Defaults go last.** A call leaves out the end of its argument list and
+  nothing else, so a parameter written without a default after one written with
+  a default is refused where it was written. A default cannot name a parameter
+  of the same function either — the call has not supplied it — but it may name
+  a constant, a global, or a call: `fn laid_out(inner: Box = default_box(),
+  margin: i64 = WIDTH)`.
+- **The value is made at the call, for that call.** Nothing written in a
+  default is shared between two calls, and a name inside one is read as the
+  function wrote it: a caller with a local of the same name as a global the
+  default names does not steer it.
+- **A default needs a body to stand in for.** A trait's method declaration, an
+  `impl` of a trait, and a declaration imported from C take none, because there
+  it is the interface rather than the body that says what a call owes; a
+  function written with type parameters takes none either. A method of an
+  `impl` written against the type's own shape takes them, receiver included —
+  and the receiver is never left out, since it was written before the dot.
+- **Names and defaults fit together.** `spaced(word="z")` names the argument it
+  writes and leaves the one written with a default out; the name is still a
+  check on the place, not a way of reaching past it.
+
+`arguments_left_out_stand_for_what_the_parameter_was_written_with.dux` runs
+functions, a method, a named argument, a `defer` and defaults built from a
+constant, a call and a record; the refusals pinned at the end of the parameter
+list, naming a parameter, and owing an argument are in
+`a_default_written_before_a_parameter_without_one.dux`,
+`a_default_that_names_a_parameter_of_its_own_function.dux`,
+`an_argument_that_owes_itself_cannot_be_left_out.dux` and
+`a_trait_writes_no_default_for_a_method.dux`. The checker's tests hold the
+shapes a declaration may take; the parser's hold a default through the
+formatter and the dump.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

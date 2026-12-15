@@ -767,6 +767,10 @@ pub struct Block {
 pub struct Param {
     pub name: Ident,
     pub ty: Type,
+    /// What the parameter stands for when the call leaves its argument out:
+    /// `fn log(message: string, level: Level = Level::Info)`. Only the last
+    /// parameters are written this way, and only they may be left out.
+    pub default: Option<Box<Expr>>,
     pub span: Span,
 }
 

@@ -1,0 +1,55 @@
+//@stderr_empty
+// A parameter may be written with what it stands for when the call leaves its
+// argument out: `fn spaced(word: string, gap: i64 = 1)`. Only the last
+// parameters are written that way, and only they may be left out. What stands
+// in a default was written where the function was, so it names a constant, a
+// global, or a call — never a parameter, which the call has not supplied. The
+// value is made again for every call, so nothing written there is shared.
+package main
+
+const WIDTH: i64 = 8
+
+struct Banner {
+    width: i64,
+}
+
+fn wide() -> Banner {
+    return Banner { width: WIDTH }
+}
+
+fn ruled(times: i64, banner: Banner = wide(), last: i64 = 1) -> i64 {
+    return times * banner.width + last
+}
+
+fn spaced(word: string, gap: i64 = 1) {
+    print($"[{word}")
+    for step in 0..gap {
+        print(" ")
+    }
+    print("]\n")
+}
+
+struct Tally {
+    total: i64,
+}
+
+impl Tally {
+    fn shown(self, lead: string, tail: string = "!") {
+        print($"{lead}{self.total}")
+        print(tail)
+        print("\n")
+    }
+}
+
+fn main() {
+    println($"{ruled(1)}")
+    println($"{ruled(2, Banner { width: 3 })}")
+    println($"{ruled(2, wide(), 5)}")
+    spaced("x")
+    spaced("y", 3)
+    spaced(word="z")
+    defer spaced("d")
+    t := Tally { total: 10 }
+    t.shown("n=")
+    t.shown("n=", "?")
+}

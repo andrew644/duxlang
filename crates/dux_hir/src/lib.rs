@@ -24,8 +24,23 @@ pub use ty::check;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callable {
-    Function { params: usize },
+    /// A `fn` written out: how many parameters it was written with, and how
+    /// many of them a call must answer — the rest were written with a default.
+    Function {
+        params: usize,
+        required: usize,
+    },
     Opaque,
+}
+
+/// How many of a function's parameters a call must write: the ones before the
+/// first written with a default, since a default is only written last.
+pub fn needed(function: &FnDecl) -> usize {
+    function
+        .params
+        .iter()
+        .take_while(|param| param.default.is_none())
+        .count()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +101,9 @@ struct Resolver<'a> {
     /// it. Inside `mod math` a name means the module's own first, which is how
     /// `sqrt` gets to be `math.sqrt` without the file saying so every time.
     home: String,
+    /// The parameters of the function being read, while its defaults are read.
+    /// A default cannot name one: the call has not supplied it yet.
+    owed: Vec<String>,
 }
 
 impl<'a> Resolver<'a> {
@@ -98,6 +116,7 @@ impl<'a> Resolver<'a> {
             scopes: Vec::new(),
             diagnostics: Vec::new(),
             home: String::new(),
+            owed: Vec::new(),
         }
     }
 
@@ -107,13 +126,39 @@ impl<'a> Resolver<'a> {
         for scoped in self.program.scoped() {
             self.home = scoped.home.clone();
             match scoped.decl {
-                Decl::Fn(function) => self.function(function),
+                Decl::Fn(function) => {
+                    self.shape_of_defaults(
+                        function,
+                        true,
+                        &function.name.name,
+                        "leave the default out",
+                    );
+                    self.function(function);
+                }
                 Decl::Impl(impl_block) => {
                     self.scopes.push(Vec::new());
                     for parameter in &impl_block.type_params {
                         self.bind(&parameter.name.name);
                     }
                     for method in &impl_block.methods {
+                        // A method of `impl Trait for Type` answers to the
+                        // trait, and it is the trait that says what a call
+                        // owes; a default written here would be invisible to
+                        // a call made through the trait.
+                        let may_default = impl_block.trait_name.is_none()
+                            && impl_block.type_params.is_empty()
+                            && method.type_params.is_empty();
+                        let place = format!(
+                            "{}.{name}",
+                            impl_block.type_name.name,
+                            name = method.name.name
+                        );
+                        self.shape_of_defaults(
+                            method,
+                            may_default,
+                            &place,
+                            "leave the default out: the trait says what a call owes",
+                        );
                         self.function(method);
                     }
                     self.scopes.pop();
@@ -124,9 +169,27 @@ impl<'a> Resolver<'a> {
                         self.bind(&parameter.name.name);
                     }
                     for method in &definition.methods {
+                        let place =
+                            format!("{}.{name}", definition.name.name, name = method.name.name);
+                        self.shape_of_defaults(
+                            method,
+                            false,
+                            &place,
+                            "leave the default out: a trait writes no body, which is where what a call leaves out comes from",
+                        );
                         self.function(method);
                     }
                     self.scopes.pop();
+                }
+                Decl::Extern(block) => {
+                    for function in &block.functions {
+                        self.shape_of_defaults(
+                            function,
+                            false,
+                            &function.name.name,
+                            "leave the default out: a C function takes the arguments C wrote it to take",
+                        );
+                    }
                 }
                 Decl::Const(decl) => self.expr(&decl.value),
                 Decl::Global(decl) => {
@@ -166,6 +229,7 @@ impl<'a> Resolver<'a> {
                         &named(&function.name.name),
                         Item::Callable(Callable::Function {
                             params: function.params.len(),
+                            required: needed(function),
                         }),
                         function.name.span,
                     )
@@ -288,11 +352,113 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// A default is written where the function is written, and a call leaves
+    /// out the end of its argument list. That fixes where a default may go:
+    /// last in the list, and only where a body is written to make the value.
+    fn shape_of_defaults(
+        &mut self,
+        function: &FnDecl,
+        may_default: bool,
+        place: &str,
+        reason: &str,
+    ) {
+        let written = function
+            .params
+            .iter()
+            .find(|parameter| parameter.default.is_some());
+        if !may_default {
+            let Some(parameter) = written else { return };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::DEFAULT_ARGUMENT,
+                    format!("`{place}` takes every argument its list names"),
+                )
+                .with_span(parameter.span)
+                .with_label("no default may be written here")
+                .with_help(reason),
+            );
+            return;
+        }
+        if !function.type_params.is_empty() && written.is_some() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::DEFAULT_ARGUMENT,
+                    format!("`{place}` is written with type parameters and a default argument",),
+                )
+                .with_span(function.name.span)
+                .with_label("a function written this way takes every argument its list names")
+                .with_help("leave the default out, or write the function without type parameters"),
+            );
+            return;
+        }
+        if let Some(first) = function.params.first() {
+            if first.name.name == "self" && first.default.is_some() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        code::DEFAULT_ARGUMENT,
+                        format!("`{place}` is a receiver, which is never left out"),
+                    )
+                    .with_span(first.span)
+                    .with_label("a receiver is written before the dot")
+                    .with_help("leave the default out"),
+                );
+            }
+        }
+        let mut earlier: Option<&dux_ast::Param> = None;
+        for parameter in &function.params {
+            match &parameter.default {
+                Some(_) => earlier = Some(parameter),
+                None => {
+                    let Some(written) = earlier else { continue };
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            code::DEFAULT_ARGUMENT,
+                            format!(
+                                "`{place}` has `{}` written without a default after `{}`",
+                                parameter.name.name, written.name.name
+                            ),
+                        )
+                        .with_span(parameter.span)
+                        .with_label("this parameter has nothing to stand in for it")
+                        .with_related(
+                            written.span,
+                            format!("`{}` was written with a default here", written.name.name),
+                        )
+                        .with_help(
+                            "a call leaves out the end of its argument list, so a default is only written on the last parameters",
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn function(&mut self, function: &FnDecl) {
         self.scopes.push(Vec::new());
         for parameter in &function.type_params {
             self.bind(&parameter.name.name);
         }
+        // A default stands where the function was written, before any call has
+        // supplied anything: what is written in it is named from outside the
+        // parameter list, not from inside it.
+        let owed = std::mem::take(&mut self.owed);
+        if function
+            .params
+            .iter()
+            .any(|parameter| parameter.default.is_some())
+        {
+            self.owed = function
+                .params
+                .iter()
+                .map(|parameter| parameter.name.name.clone())
+                .collect();
+            for parameter in &function.params {
+                if let Some(value) = &parameter.default {
+                    self.expr(value);
+                }
+            }
+        }
+        self.owed = owed;
         for (index, parameter) in function.params.iter().enumerate() {
             if function.params[..index]
                 .iter()
@@ -476,13 +642,15 @@ impl<'a> Resolver<'a> {
                 for arg in args {
                     self.expr(arg);
                 }
-                if let Callable::Function { params } = arity {
+                if let Callable::Function { params, required } = arity {
                     let written = callee_name(callee.as_ref());
-                    if params != args.len() && !args.iter().any(|a| matches!(a, Expr::Error { .. }))
+                    if (args.len() < required || args.len() > params)
+                        && !args.iter().any(|a| matches!(a, Expr::Error { .. }))
                     {
                         self.diagnostics.push(self.arity_mismatch(
                             written.clone(),
                             params,
+                            required,
                             args,
                             expr.span(),
                         ));
@@ -585,6 +753,18 @@ impl<'a> Resolver<'a> {
     }
 
     fn use_name(&mut self, name: &str, span: Span) {
+        if self.owed.iter().any(|owed| owed == name) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::DEFAULT_ARGUMENT,
+                    format!("`{name}` is a parameter of the same function"),
+                )
+                .with_span(span)
+                .with_label("the call has not supplied this parameter yet")
+                .with_help("a default stands for what the call left out; it may name a constant, a global, or a call, but not another parameter"),
+            );
+            return;
+        }
         if name == "_" || self.find(name).is_some() {
             return;
         }
@@ -643,6 +823,7 @@ impl<'a> Resolver<'a> {
         &self,
         written: String,
         params: usize,
+        required: usize,
         args: &[Expr],
         span: Span,
     ) -> Diagnostic {
@@ -652,19 +833,27 @@ impl<'a> Resolver<'a> {
             if given == 1 { "" } else { "s" },
             if given == 1 { "was" } else { "were" }
         );
-        let mut diagnostic = Diagnostic::error(
-            code::WRONG_ARITY,
+        // Parameters written with a default may be left out, so a call owes
+        // the ones written without one and may fill up to the whole list.
+        let room = if required == params {
+            format!("takes {}", dux_diag::counted(params, "argument"))
+        } else if given > params {
+            format!("takes at most {}", dux_diag::counted(params, "argument"))
+        } else {
             format!(
-                "`{written}` takes {}, but {said}",
+                "needs {}, and takes at most {}",
+                dux_diag::counted(required, "argument"),
                 dux_diag::counted(params, "argument")
-            ),
-        )
-        .with_span(span);
+            )
+        };
+        let mut diagnostic =
+            Diagnostic::error(code::WRONG_ARITY, format!("`{written}` {room}, but {said}"))
+                .with_span(span);
         let signature = self.signature(&written);
-        if given < params {
+        if given < required {
             let asked: Vec<String> = signature
                 .map(|function| {
-                    function.params[given..]
+                    function.params[given..required]
                         .iter()
                         .map(|parameter| {
                             format!("{}: {}", parameter.name.name, parameter.ty.spelled())

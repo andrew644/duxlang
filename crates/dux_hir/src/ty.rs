@@ -747,6 +747,9 @@ struct Signature {
     /// of them (`pow(base=5)`). A receiver is no argument's to name, so it is
     /// not in here.
     names: Vec<String>,
+    /// How many arguments a call must write. A parameter written with a
+    /// default may be left out, and only the last ones are written that way.
+    required: usize,
     /// How the callee is known at the call site, in the words of a complaint.
     spelled: String,
     result: Ty,
@@ -1059,6 +1062,7 @@ impl<'a> Checker<'a> {
         Signature {
             params,
             names,
+            required: crate::needed(function),
             spelled: function.name.name.clone(),
             result,
             // A C declaration checks the arguments it declares; only what
@@ -4387,29 +4391,50 @@ impl<'a> Checker<'a> {
                     .get(&(owner.clone(), name.name.clone()))
                     .cloned()
                 {
-                    if signature.check_arguments && signature.params.len() != args.len() {
+                    let Signature {
+                        params,
+                        required,
+                        spelled,
+                        ..
+                    } = &signature;
+                    if signature.check_arguments
+                        && (args.len() < *required || args.len() > params.len())
+                    {
+                        let room = if *required == params.len() {
+                            format!("takes {}", dux_diag::counted(params.len(), "argument"))
+                        } else if args.len() > params.len() {
+                            format!(
+                                "takes at most {}",
+                                dux_diag::counted(params.len(), "argument")
+                            )
+                        } else {
+                            format!(
+                                "needs {}, and takes at most {}",
+                                dux_diag::counted(*required, "argument"),
+                                dux_diag::counted(params.len(), "argument")
+                            )
+                        };
                         let mut arity = Diagnostic::error(
                             code::WRONG_ARITY,
                             format!(
-                                "`{owner}.{}` takes {}, but {} {} supplied",
+                                "`{owner}.{}` {room}, but {} {} supplied",
                                 name.name,
-                                dux_diag::counted(signature.params.len(), "argument"),
                                 dux_diag::counted(args.len(), "argument"),
                                 if args.len() == 1 { "was" } else { "were" }
                             ),
                         )
                         .with_label("a method's receiver is written before the dot, not inside it");
-                        if args.len() > signature.params.len() {
+                        if args.len() > params.len() {
                             arity = arity.with_help(format!(
                                 "leave the extra arguments out: `{}` takes {}",
-                                name.name,
-                                dux_diag::counted(signature.params.len(), "argument")
+                                spelled,
+                                dux_diag::counted(params.len(), "argument")
                             ));
                         } else {
                             arity = arity.with_help(format!(
                                 "give `{}` the {} it takes",
-                                name.name,
-                                dux_diag::counted(signature.params.len(), "argument")
+                                spelled,
+                                dux_diag::counted(*required, "argument")
                             ));
                         }
                         self.report(name.span, arity);
@@ -4558,6 +4583,7 @@ impl<'a> Checker<'a> {
             .unwrap_or(Ty::Unit);
         let outcome = self.call_signature(
             &Signature {
+                required: params.len(),
                 params,
                 names,
                 spelled: key.1.clone(),
@@ -4711,6 +4737,19 @@ impl<'a> Checker<'a> {
                 self.resolve_type(&parameter.ty)
             };
             self.define(&parameter.name.name, ty, false);
+        }
+        // A default is read where the function was written: what stands in it
+        // must be what its parameter asks for, since that is what a call that
+        // leaves the argument out hands over.
+        for parameter in &function.params {
+            let Some(written) = &parameter.default else {
+                continue;
+            };
+            let Some(held) = self.lookup(&parameter.name.name) else {
+                continue;
+            };
+            let asked = held.ty.clone();
+            self.expect(written, &asked);
         }
         for statement in &function.body.stmts {
             self.statement(statement);
@@ -5280,11 +5319,13 @@ impl<'a> Checker<'a> {
             params.push(self.resolve_type(&param.ty));
             names.push(param.name.name.clone());
         }
+        let mut required = crate::needed(decl);
         if decl.params.first().is_some_and(|p| p.name.name == "self")
             && params.len() == args.len() + 1
         {
             params.remove(0);
             names.remove(0);
+            required = required.saturating_sub(1);
         }
         let result = decl
             .return_ty
@@ -5295,6 +5336,7 @@ impl<'a> Checker<'a> {
             &Signature {
                 params,
                 names,
+                required,
                 spelled: decl.name.name.clone(),
                 result,
                 check_arguments: true,
@@ -6193,6 +6235,7 @@ impl<'a> Checker<'a> {
                     let receiver = if !written.is_empty() && written[0].name.name == "self" {
                         signature.params.remove(0);
                         signature.names.remove(0);
+                        signature.required = signature.required.saturating_sub(1);
                         Some(written.remove(0))
                     } else {
                         None

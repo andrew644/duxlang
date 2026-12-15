@@ -1218,6 +1218,7 @@ impl<'a> Parser<'a> {
                         args: Vec::new(),
                         span,
                     },
+                    default: None,
                     span,
                 });
                 if self.at_punct(Punct::Comma) {
@@ -1234,10 +1235,21 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
             let ty = self.ty();
-            let param_span = span.merge(ty.span());
+            // A parameter may be written with what it stands for when the call
+            // leaves the argument out: `fn log(m: string, n: i64 = 1)`.
+            let mut param_span = span.merge(ty.span());
+            let default = if self.at_punct(Punct::Assign) {
+                self.bump();
+                let written = self.expr();
+                param_span = param_span.merge(written.span());
+                Some(Box::new(written))
+            } else {
+                None
+            };
             params.push(Param {
                 name,
                 ty,
+                default,
                 span: param_span,
             });
             if self.at_punct(Punct::Comma) {

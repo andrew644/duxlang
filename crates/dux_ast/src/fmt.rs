@@ -637,7 +637,11 @@ impl Printer {
         {
             return "self".to_string();
         }
-        format!("{}: {}", param.name.name, self.ty(&param.ty))
+        let written = format!("{}: {}", param.name.name, self.ty(&param.ty));
+        match &param.default {
+            Some(value) => format!("{written} = {}", self.expr(value, 0)),
+            None => written,
+        }
     }
 
     fn ty_annotation(&self, ty: Option<&Type>) -> String {

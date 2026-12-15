@@ -1,0 +1,12 @@
+//@expect-error E0115
+//@stderr `first` is a parameter of the same function
+//@stderr it may name a constant, a global, or a call, but not another parameter
+package main
+
+fn add(first: i64, second: i64 = first) -> i64 {
+    return first + second
+}
+
+fn main() {
+    println($"{add(1)}")
+}

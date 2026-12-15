@@ -23,6 +23,21 @@ fn repeated(text: string, times: usize) -> usize {
     return text.len() * times
 }
 
+// A parameter may be written with what it stands for when the call leaves its
+// argument out. Only the last parameters are written that way, since a call
+// leaves out the end of its argument list and nothing else.
+const INDENT: i64 = 2
+
+fn framed(word: string, times: i64 = 1, indent: i64 = INDENT) -> i64 {
+    print($"[{word}")
+    for step in 0..times {
+        print(" ")
+    }
+    print($"] x{times} i{indent}")
+    print("\n")
+    return times * indent
+}
+
 fn main() {
     // Every argument named, and the call reads like the declaration.
     println($"{lerp(from=0.0, to=10.0, part=0.25)}")
@@ -44,5 +59,15 @@ fn main() {
     // A hole that wears three marks holds a quote, so a named call fits inside
     // one. A hole written `$"{..}"` would end at that quote.
     print($"""{repeated(text="hi", times=3)} bytes again""")
+    println("")
+    // A call leaves out the end of the list, and only what was written with a
+    // default may be left out.
+    framed("one")
+    framed("two", 4)
+    framed("three", 4, 0)
+    // A name and a default together: the name checks the place, the default
+    // stands for the argument the call left out.
+    owed := framed(word="four", times=2)
+    println($"""{owed} is what the call owed""")
     println("")
 }

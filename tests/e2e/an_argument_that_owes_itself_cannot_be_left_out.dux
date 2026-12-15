@@ -1,0 +1,12 @@
+//@expect-error E0112
+//@stderr `log` needs 2 arguments, and takes at most 3 arguments, but 1 argument was supplied
+//@stderr provide the argument `times: i64`
+package main
+
+fn log(message: string, times: i64, loud: bool = false) -> i64 {
+    return times
+}
+
+fn main() {
+    log("hi")
+}

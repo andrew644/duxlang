@@ -16,6 +16,9 @@ pub mod code {
     pub const PRIVATE: &str = "E0113";
     /// An argument written with a name that no parameter of the callee answers to.
     pub const ARGUMENT_NAME: &str = "E0114";
+    /// A default argument written where it cannot stand, or a call that leaves
+    /// out an argument with nothing to stand in for it.
+    pub const DEFAULT_ARGUMENT: &str = "E0115";
     pub const DUPLICATE_DEFINITION: &str = "E0111";
     pub const WRONG_ARITY: &str = "E0112";
     pub const NON_EXHAUSTIVE: &str = "E0133";
