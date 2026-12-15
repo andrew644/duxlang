@@ -338,7 +338,9 @@ pub fn internal_shorthand(text: &str) -> Option<String> {
     }
     for word in text.split(|c: char| !c.is_ascii_alphanumeric()) {
         let mut letters = word.chars();
-        let Some(first) = letters.next() else { continue };
+        let Some(first) = letters.next() else {
+            continue;
+        };
         if !first.is_ascii_uppercase() || first == 'E' || first == 'O' {
             continue;
         }

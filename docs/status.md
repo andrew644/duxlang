@@ -465,6 +465,33 @@ comments that block already carries.
 `a_block_comment_holds_the_lines_it_wraps.dux` pins a program full of both
 spellings compiling, running and printing what it should.
 
+## What changed this session — a variant's payload is owed in full (D42)
+
+`match` was already required to reach every variant, but a variant named
+with a payload was counted as covered as soon as it was named at all:
+`Status::Warn(1) => ..` closed `Warn(i32)` entirely, so every other number
+fell through to nothing.
+
+- **A pattern reaches only as far as it is written.** Testing a value
+  inside a payload — a number, a range, one field of a record payload —
+  reaches part of that variant, and the rest is owed: `Status::Warn(_)`,
+  `Status::Fail(false)`, `Shape::Rect { w: _, .. }`. A hole is spelled as
+  the arm that would close it, so the help line writes code that compiles.
+- **A `bool` carried by a variant is counted both ways.** `Flag(true)`
+  alone owes `Flag(false)`, named exactly.
+- **A hole inside a hole is spelled through.** `Option<Option<i32>>`
+  matched with `Some(Some(x))` and `None` is told as
+  `Option::Some(None) is not covered`; a variant nobody named is told as
+  the pattern that names it and everything it holds — `Shape::Rect { .. }`,
+  `Boxed::Number(_)`.
+- **Combinations are not walked.** A variant carrying more than one thing,
+  tested in more than one of them at once, is taken to be reached whole.
+  The checker says nothing rather than claiming a hole it did not find.
+
+`a_match_that_owes_what_a_variant_carries.dux` pins the refusals, and
+`a_match_may_test_what_a_variant_carries.dux` pins the program that names
+every value running and printing what it should.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

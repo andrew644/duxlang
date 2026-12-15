@@ -425,21 +425,44 @@ fn payload_arity(payload: &Payload) -> usize {
 
 /// How far one arm's pattern reaches into a value. A variant is reached by
 /// naming it, and reaches no further than its own payload patterns go, which
-/// is what makes `Some(None)` one arm's worth of evidence about `Option<Option<T>>`
-/// rather than two.
+/// is what makes `Some(None)` one arm's worth of evidence about
+/// `Option<Option<T>>` rather than two.
 #[derive(Clone)]
 enum Cover {
     /// Nothing at all. The starting point, and the identity of a union.
     Nothing,
     /// Every value of the type: a binder, a wildcard, an `else`.
     Whole,
+    /// Some values the checker cannot name: a number matched against a
+    /// literal, a range. It is never every value of anything the language can
+    /// write a pattern for, which is why `Num(1.0)` alone leaves `Num(_)`
+    /// uncovered.
+    Some,
     /// These variants, each as far as the pattern written for it reaches.
     Parts(Vec<(String, Cover)>),
+    /// What one arm reaches of the several things one variant carries, in the
+    /// order the variant lists them.
+    Slots(Vec<Cover>),
+    /// The arms that each reached one variant part way, kept apart rather than
+    /// merged: `Pair(Color::Red, _)` and `Pair(_, Color::Green)` together reach
+    /// less than each of them reaches on its own.
+    Arms(Vec<Cover>),
 }
 
 impl Cover {
     fn one(variant: &str, payload: Cover) -> Cover {
         Cover::Parts(vec![(variant_of_name(variant).to_string(), payload)])
+    }
+
+    /// How far the patterns written inside a variant reach into what it
+    /// carries: one thing is reached as far as its own pattern reaches, and
+    /// several things are kept apart until the arms can be compared.
+    fn of_slots(mut reach: Vec<Cover>) -> Cover {
+        match reach.len() {
+            0 => Cover::Whole,
+            1 => reach.remove(0),
+            _ => Cover::Slots(reach),
+        }
     }
 
     /// What two patterns reach between them.
@@ -448,6 +471,25 @@ impl Cover {
             (Cover::Whole, _) | (_, Cover::Whole) => Cover::Whole,
             (Cover::Nothing, other) => other,
             (other, Cover::Nothing) => other,
+            (Cover::Arms(mut mine), Cover::Arms(theirs)) => {
+                mine.extend(theirs);
+                Cover::Arms(mine)
+            }
+            (Cover::Arms(mut mine), other) => {
+                mine.push(other);
+                Cover::Arms(mine)
+            }
+            (other, Cover::Arms(theirs)) => {
+                let mut mine = vec![other];
+                mine.extend(theirs);
+                Cover::Arms(mine)
+            }
+            (Cover::Slots(mine), Cover::Slots(theirs)) => {
+                Cover::Arms(vec![Cover::Slots(mine), Cover::Slots(theirs)])
+            }
+            (Cover::Slots(mine), other) => Cover::Arms(vec![Cover::Slots(mine), other]),
+            (other, Cover::Slots(theirs)) => Cover::Arms(vec![other, Cover::Slots(theirs)]),
+            (Cover::Some, _) | (_, Cover::Some) => Cover::Some,
             (Cover::Parts(mut mine), Cover::Parts(theirs)) => {
                 for (variant, payload) in theirs {
                     match mine.iter_mut().find(|(name, _)| *name == variant) {
@@ -465,9 +507,13 @@ impl Cover {
     fn names(&self) -> Vec<String> {
         match self {
             Cover::Parts(list) => list.iter().map(|(name, _)| name.clone()).collect(),
-            Cover::Whole => Vec::new(),
-            Cover::Nothing => Vec::new(),
+            _ => Vec::new(),
         }
+    }
+
+    /// Whether nothing is left out.
+    fn is_whole(&self) -> bool {
+        matches!(self, Cover::Whole)
     }
 }
 
@@ -518,7 +564,13 @@ impl Coverage {
                 .collect(),
         };
         if missing.is_empty() {
-            if !self.declared.is_empty() || matches!(self.reach, Cover::Parts(_)) {
+            if !self.declared.is_empty() {
+                return;
+            }
+            // An arm that names a variant of a type the checker cannot walk
+            // says nothing about the rest of them. Only when no arm reaches
+            // even part of the value is there something true to say.
+            if !matches!(self.reach, Cover::Nothing | Cover::Some) {
                 return;
             }
             checker.report(
@@ -553,7 +605,7 @@ impl Coverage {
                     .iter()
                     .map(|variant| format!("`{variant}`"))
                     .collect::<Vec<_>>()
-                    .join("`, `")
+                    .join(", ")
             ))
             .with_help(format!(
                 "ensure every value is handled: add {}",
@@ -590,17 +642,33 @@ impl Coverage {
     }
 }
 
-/// The variant half of a `Shape::Rect` spelling, or the name itself when the
-/// enum was left out.
-fn payload_is_empty(shape: &Shape, variant: &str) -> bool {
-    shape
-        .variant(variant)
-        .map(|(_, payload)| payload.is_empty())
-        .unwrap_or(true)
-}
-
 fn variant_of_name(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+/// A pattern for a variant with one of the things it carries left out: the
+/// value nobody reached in its place, and a wildcard in every other.
+fn filled(
+    variant: &str,
+    slots: &[(Option<String>, Ty)],
+    prefix: &str,
+    index: usize,
+    hole: &str,
+) -> String {
+    if let Some((Some(field), _)) = slots.get(index) {
+        let rest = if slots.len() > 1 { ", .." } else { "" };
+        return format!("{prefix}{variant} {{ {field}: {hole}{rest} }}");
+    }
+    let parts = (0..slots.len())
+        .map(|other| {
+            if other == index {
+                hole.to_string()
+            } else {
+                "_".to_string()
+            }
+        })
+        .collect::<Vec<_>>();
+    format!("{prefix}{variant}({})", parts.join(", "))
 }
 
 /// `Option<*T>`, for any pointer: the shape a C `T *` arrives as, and the
@@ -2812,9 +2880,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The values of `owner<args>` that `reach` does not touch, spelled the way
-    /// a pattern spells them: `Shape::Rect` at the top, `Some(None)` one level
-    /// in. A level the checker cannot name has no holes to report, and neither
-    /// has one that every arm reaches.
+    /// a pattern spells them: `Shape::Rect { .. }` at the top, `Some(None)` one
+    /// level in. A level the checker cannot name has no holes to report, and
+    /// neither has one that every arm reaches.
     fn holes(&self, owner: &str, args: &[Ty], reach: &Cover, outer: bool) -> Vec<String> {
         let Cover::Parts(list) = reach else {
             return Vec::new();
@@ -2826,57 +2894,179 @@ impl<'a> Checker<'a> {
             name: owner.to_string(),
             args: args.to_vec(),
         };
+        let prefix = if outer {
+            format!("{owner}::")
+        } else {
+            String::new()
+        };
         let mut holes = Vec::new();
         for (variant, _) in &shape.variants {
             let Some((_, inside)) = list.iter().find(|(name, _)| name == variant) else {
-                holes.push(if outer {
-                    format!("{owner}::{variant}")
-                } else if payload_is_empty(shape, variant) {
-                    variant.clone()
-                } else {
-                    format!("{variant}(..)")
-                });
+                holes.push(self.variant_reached(shape, args, variant, &prefix));
                 continue;
             };
-            let Some(Ty::Enum { name, args }) = self.payload_tree(&subject, variant) else {
-                continue;
-            };
-            for hole in self.holes(&name, &args, inside, false) {
-                holes.push(format!("{variant}({hole})"));
-            }
+            holes.extend(self.payload_holes(&subject, variant, inside, &prefix));
         }
         holes
     }
 
-    /// The one thing a variant carries, when it carries exactly one. That is
-    /// where coverage has somewhere to go: a variant that carries nothing, or
-    /// two things, or one thing that is not a sum type, is reached whole by the
-    /// pattern that names it.
-    fn payload_tree(&self, subject: &Ty, variant: &str) -> Option<Ty> {
-        let (owner, args) = self.sum_of(subject)?;
-        let shape = self.enums.get(owner)?;
-        let (_, payload) = shape.variant(variant_of_name(variant))?;
-        let mut fields = self.payload_of(shape, args, payload);
-        if fields.len() == 1 {
-            fields.pop()
-        } else {
-            None
+    /// The things a variant carries, in the order its declaration lists them,
+    /// named when the declaration gave them names.
+    fn payload_slots(&self, subject: &Ty, variant: &str) -> Vec<(Option<String>, Ty)> {
+        let Some((owner, args)) = self.sum_of(subject) else {
+            return Vec::new();
+        };
+        let Some(shape) = self.enums.get(owner) else {
+            return Vec::new();
+        };
+        let Some((_, payload)) = shape.variant(variant_of_name(variant)) else {
+            return Vec::new();
+        };
+        if matches!(payload, Payload::Named(_)) {
+            return self
+                .payload_fields(shape, args, payload)
+                .into_iter()
+                .map(|(name, ty)| (Some(name), ty))
+                .collect();
+        }
+        self.payload_of(shape, args, payload)
+            .into_iter()
+            .map(|ty| (None, ty))
+            .collect()
+    }
+
+    /// How far the patterns written inside a variant reach into what it
+    /// carries. A thing no pattern was written for is left to a wildcard,
+    /// which reaches all of it.
+    fn reached_inside(&self, slots: &[(Option<String>, Ty)], given: &[Option<&Pattern>]) -> Cover {
+        let reach = slots
+            .iter()
+            .zip(given)
+            .map(|((_, ty), written)| match written {
+                Some(pattern) => self.cover_of(pattern, ty),
+                None => Cover::Whole,
+            })
+            .collect();
+        Cover::of_slots(reach)
+    }
+
+    /// The values a variant holds that its patterns leave out, spelled as the
+    /// pattern that would reach them: `Num(_)` for a variant one arm tested
+    /// against a number, `Pair(Color::Green, _)` for a variant whose first
+    /// field one arm matched against one colour of several.
+    fn payload_holes(
+        &self,
+        subject: &Ty,
+        variant: &str,
+        inside: &Cover,
+        prefix: &str,
+    ) -> Vec<String> {
+        let slots = self.payload_slots(subject, variant);
+        if slots.is_empty() {
+            return if inside.is_whole() {
+                Vec::new()
+            } else {
+                vec![format!("{prefix}{variant}")]
+            };
+        }
+        let arms: &[Cover] = match inside {
+            Cover::Arms(arms) => arms,
+            other => std::slice::from_ref(other),
+        };
+        let reaches: Vec<Vec<Cover>> = arms
+            .iter()
+            .map(|arm| match arm {
+                Cover::Slots(reach) => (0..slots.len())
+                    .map(|index| reach.get(index).cloned().unwrap_or(Cover::Whole))
+                    .collect(),
+                other => vec![(*other).clone(); slots.len()],
+            })
+            .collect();
+        if reaches.iter().any(|arm| arm.iter().all(Cover::is_whole)) {
+            return Vec::new();
+        }
+        // Arms that each test one and the same thing the variant carries add
+        // together. Arms that test different things, or several at once, leave
+        // the checker with a cross product of values, and it does not walk one.
+        let mut tested = None;
+        let mut together = vec![Cover::Nothing; slots.len()];
+        for arm in &reaches {
+            let Some(index) = arm.iter().position(|reach| !reach.is_whole()) else {
+                continue;
+            };
+            let alone = arm
+                .iter()
+                .enumerate()
+                .all(|(other, reach)| other == index || reach.is_whole());
+            let same = tested.is_none_or(|seen| seen == index);
+            if !alone || !same {
+                // Arms that test several of the things at once, or one thing
+                // in one arm and a different thing in the next, leave the
+                // checker with a combination of values, and it does not walk
+                // one. Saying nothing beats saying something untrue.
+                return Vec::new();
+            }
+            tested = Some(index);
+            together[index] = together[index].clone().joined(arm[index].clone());
+        }
+        let Some(index) = tested else {
+            return Vec::new();
+        };
+        self.value_holes(&slots[index].1, &together[index])
+            .into_iter()
+            .map(|hole| filled(variant, &slots, prefix, index, &hole))
+            .collect()
+    }
+
+    /// The values of one thing a variant carries that its patterns leave out.
+    fn value_holes(&self, ty: &Ty, reach: &Cover) -> Vec<String> {
+        if reach.is_whole() {
+            return Vec::new();
+        }
+        match (ty, reach) {
+            // A `bool` has two values and both are spelled in the language.
+            (Ty::Bool, Cover::Parts(list)) => ["true", "false"]
+                .iter()
+                .filter(|value| !list.iter().any(|(name, _)| name == *value))
+                .map(|value| value.to_string())
+                .collect(),
+            (Ty::Enum { name, args }, Cover::Parts(_)) => self.holes(name, args, reach, false),
+            // A number, a range, a string: the checker has no list of the
+            // values left, only the knowing that some are.
+            _ => vec!["_".to_string()],
         }
     }
 
-    /// How far one arm's pattern reaches, which is the one question exhaustive
-    /// checking asks of a pattern. Nothing here reports: a pattern that is not
-    /// a variant — a binder, a literal, a range — is evidence about nothing the
-    /// checker can enumerate, and coverage never claims more than it is given.
+    /// The pattern that reaches a variant and everything it can hold, which is
+    /// what an arm has to say to close it: `Shape::Point` for a variant that
+    /// carries nothing, `Shape::Circle(_)` for one that carries a thing, and
+    /// `Shape::Rect { .. }` for one that carries named fields.
+    fn variant_reached(&self, shape: &Shape, args: &[Ty], variant: &str, prefix: &str) -> String {
+        let Some((_, payload)) = shape.variant(variant) else {
+            return format!("{prefix}{variant}");
+        };
+        if matches!(payload, Payload::Named(_)) {
+            return format!("{prefix}{variant} {{ .. }}");
+        }
+        let held = self.payload_of(shape, args, payload);
+        if held.is_empty() {
+            return format!("{prefix}{variant}");
+        }
+        let blanks = vec!["_"; held.len()];
+        format!("{prefix}{variant}({})", blanks.join(", "))
+    }
+
     fn cover_of(&self, pattern: &Pattern, subject: &Ty) -> Cover {
         match pattern {
             Pattern::Literal { value, .. } => match &**value {
                 Expr::Bool { value, .. } => {
                     Cover::one(if *value { "true" } else { "false" }, Cover::Whole)
                 }
-                _ => Cover::Nothing,
+                // A literal reaches one value of what a variant carries, and
+                // the checker cannot name the rest of them.
+                _ => Cover::Some,
             },
-            Pattern::Range { .. } => Cover::Nothing,
+            Pattern::Range { .. } => Cover::Some,
             Pattern::Or { alternatives, .. } => alternatives
                 .iter()
                 .map(|one| self.cover_of(one, subject))
@@ -2888,22 +3078,25 @@ impl<'a> Checker<'a> {
             },
             Pattern::Path { name, .. } => Cover::one(name, Cover::Whole),
             Pattern::Tuple { name, elements, .. } => {
-                let inside = match (self.payload_tree(subject, name), elements.as_slice()) {
-                    (Some(payload), [one]) => self.cover_of(one, &payload),
-                    _ => Cover::Whole,
-                };
-                Cover::one(name, inside)
+                let slots = self.payload_slots(subject, name);
+                let given: Vec<Option<&Pattern>> =
+                    (0..slots.len()).map(|index| elements.get(index)).collect();
+                Cover::one(name, self.reached_inside(&slots, &given))
             }
-            Pattern::Struct {
-                name, fields, rest, ..
-            } => {
-                let inside = match (self.payload_tree(subject, name), fields.as_slice()) {
-                    (Some(payload), [FieldPattern::Nested { pattern, .. }]) if !*rest => {
-                        self.cover_of(pattern, &payload)
-                    }
-                    _ => Cover::Whole,
-                };
-                Cover::one(name, inside)
+            Pattern::Struct { name, fields, .. } => {
+                let slots = self.payload_slots(subject, name);
+                let given: Vec<Option<&Pattern>> = slots
+                    .iter()
+                    .map(|(field, _)| {
+                        fields.iter().find_map(|written| match written {
+                            FieldPattern::Nested {
+                                name: key, pattern, ..
+                            } if Some(&key.name) == field.as_ref() => Some(&**pattern),
+                            _ => None,
+                        })
+                    })
+                    .collect();
+                Cover::one(name, self.reached_inside(&slots, &given))
             }
         }
     }
@@ -4044,8 +4237,7 @@ impl<'a> Checker<'a> {
                             } else {
                                 Ty::Opaque
                             };
-                            return self
-                                .generic_method(&stood, &key, &generic, args, span);
+                            return self.generic_method(&stood, &key, &generic, args, span);
                         }
                         if let Some(signature) = self.methods.get(&key).cloned() {
                             return self.call_signature(&signature, args, span);
@@ -4236,19 +4428,12 @@ impl<'a> Checker<'a> {
             let mut answered_by = Vec::new();
             for (param, argument) in generic.declared.iter().zip(args) {
                 let seen = self.infer(argument);
-                self.fill(
-                    &generic.method_params,
-                    &param.ty,
-                    &seen,
-                    &mut answered_by,
-                );
+                self.fill(&generic.method_params, &param.ty, &seen, &mut answered_by);
             }
             let missing: Vec<String> = generic
                 .method_params
                 .iter()
-                .filter(|name| {
-                    !answered_by.iter().any(|(known, _)| known == *name)
-                })
+                .filter(|name| !answered_by.iter().any(|(known, _)| known == *name))
                 .cloned()
                 .collect();
             if !missing.is_empty() {
@@ -5776,8 +5961,7 @@ impl<'a> Checker<'a> {
                         None
                     };
                     if !block.type_params.is_empty() || !method.type_params.is_empty() {
-                        let mut written_params: Vec<dux_ast::TypeParam> =
-                            block.type_params.clone();
+                        let mut written_params: Vec<dux_ast::TypeParam> = block.type_params.clone();
                         written_params.extend(method.type_params.iter().cloned());
                         self.generic_methods.insert(
                             (owner.clone(), method.name.name.clone()),

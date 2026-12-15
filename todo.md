@@ -1,7 +1,5 @@
 # TODO
 
-- Multi line comments with /* */
-- Exhaustive match - if not exhaustive it should be a compiler error.
 - iterators
 - Literals for binary 0b11011 is 11011 in binary.
 - Multi line string literal with triple quotes """ multiline string here """

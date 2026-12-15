@@ -3229,10 +3229,7 @@ impl<'a> Parser<'a> {
     }
 
     fn unsupported(&mut self, token: &Token, what: String) {
-        let message = format!(
-            "{} is not supported yet",
-            wrap(what.as_str())
-        );
+        let message = format!("{} is not supported yet", wrap(what.as_str()));
         self.diagnostics.push(
             Diagnostic::error(CODE_UNSUPPORTED_YET, message)
                 .with_span(token.span)

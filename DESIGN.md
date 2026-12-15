@@ -289,8 +289,10 @@ enum Shape { Circle(f32), Rect { w: f32, h: f32 }, Empty }
 - Layout: `{ tag: T, payload: align(N) [max_size]byte }`, tag defaults to `u16`, overridable
   with `#[repr(u8)]` / `#[repr(i32)]`. `[OPEN-2]` default width vs smallest-fitting inference.
 - Variant indices are declaration order, stable per source file.
-- `match` must be exhaustive; `_ =>` or an `else =>` tail makes it total. Non-exhaustive
-  without a wildcard is an error (`E0133`), demotable to a warning by flag only.
+- `match` must be exhaustive; `_ =>` or an `else =>` tail makes it total. A pattern that
+  tests a value inside what a variant carries reaches only part of it, and the rest is owed
+  (D42). Non-exhaustive without a wildcard is an error (`E0133`), demotable to a warning by
+  flag only.
 - Pattern conditions — `if P := e { … }`, `for P := e { … }` — desugar to `match` with a
   non-matching fallthrough arm. They are in v1 because `Option` is the only null, so single
   variant probing is the most common shape in the language. (Owner's syntax, round 2.)
@@ -576,7 +578,7 @@ dux version | --target=<triple> | -I | -L | -l | -D | -D unused-result
 - Manifest `dux.mod`, TOML: `[package] name, version, dux = "0.1"`, `[deps]`, `[cdeps]`.
   Single-file programs need no manifest. `[OPEN-17]`
 - Diagnostics are machine-parseable and stable:
-  `src/app.dux:12:9: error[E0133]: match is not exhaustive: variant \`Shape::Polygon\` is not handled`
+  `src/app.dux:12:9: error[E0133]: non-exhaustive patterns: \`Shape::Rect { .. }\` is not covered`
   with a source snippet and caret spans (`miette` + `codespan-reporting`).
 - Every diagnostic code gets a file in `docs/diagnostics/E0133.md`, which doubles as the
   language spec by example and as the negative-test index.
@@ -798,6 +800,7 @@ registry, hot reload.
 | D38 | **A definition carries its body, and a blank one says do nothing.** A `fn` written in Dux — at the top level or in an `impl` — is written with a block; `{ }` compiles to a function that does nothing and comes back, so every call reaches a symbol of its own. A body that runs out under a declared result is still refused — *not all paths return a value from `value`* — because doing nothing cannot hand over a number. A trait reads the same line: `{ }` is a default that does nothing, no block at all is the requirement every `impl` answers. A function that lives outside Dux is **declared** without a body, and only inside an `extern "C" { }` block: `fn quiet();` is refused outside one, and a body written inside one is refused too, because the block has just said the body is somebody else's. (This row once refused a blank body outright, `E0206`; the owner reopened it and the blank body is a nop now. `E0206` is retired and its number stays unspent.) | decided (owner) |
 | D40 | **An operator reaches its trait on a type of the program's own.** The lattice answers first — D30 is untouched: numbers, text and pointers keep the operators they always had, checked and lowered by the compiler — and a `struct` or `enum` that asks an operator asks its trait: `+ - * / %` of `Add<Rhs, Out>`…`Rem`, `== !=` of `Eq` and the ordering ladder of `Ord.less`, `& | ^ << >>` of `BitAnd`…`Shr` with `~` of `Not`, unary `-` of `Neg`. The traits are **loose**: the right-hand type and the result are parameters, so one type answers one operator several ways — `Mul<f32, Vec3>` scales a vector and `Mul<Vec3, f32>` measures it — and the `impl` is chosen per call by (Self, Rhs). Coherence gives one `impl` per (trait, Self, arguments), so no call is ambiguous; an untyped literal pours into a numeric `Rhs` and *more than one answer here* (`E0403`) refuses the call when two `impl`s could give it, *no `impl` answers it* (`E0401`) when none does. `impl Eq` is how a type says what equal means — there is no structural comparison behind it. Compound forms (`+=` … `>>=`) step through the same door; there are no user-defined operators and no operator `impl` for a built-in. (D39, the traits decision itself, is still the owner's to log; the machinery this decision rides on is built.) | decided (owner) |
 | D41 | **A comment is written two ways, and the formatter keeps both.** `//` runs to the end of its line; `/* */` runs over as many lines as it takes and **holds another `/* */` inside it**, so a block of code may be commented out without editing the comments it already contains. A comment is never a string and a string is never a comment: a quote inside a comment is comment, a slash inside a string is text. A `/*` whose `*/` never arrives is `E0009`, said once at the `/*` that opened it, with the rest of the file read as comment so everything before the mistake is still checked. A newline written inside a `/* */` is still the newline the reader pressed: it ends the statement it sits in, exactly as one written outside a comment does. Neither spelling is discarded — the formatter re-emits every comment, and a `/* */` keeps its lines: the block moves to the indentation of the code around it and the lines beneath it keep the place they had beside the `/*` | decided (owner) |
+| D42 | **A `match` owes every value its subject can hold, and a pattern reaches only as far as it is written.** Naming a variant reaches it whole. Testing a value inside what the variant carries — `Status::Warn(1)`, `Flag(true)`, `Rect { w: 1.0, .. }` — reaches part of it, so the rest is owed (`E0133`), and the hole is spelled as the arm that would close it: `Status::Warn(_)`, `Status::Fail(false)`, `Shape::Rect { .. }`, `Option::Some(None)`. A `bool` a variant carries is enumerated like a sum of two values, so `Flag(true)` alone owes `Flag(false)`. What the checker does not walk is the combination of values a variant that carries more than one thing can hold: an arm that tests two of them at once, or arms that test different ones, is taken to reach the whole variant — saying more than it checked would be a lie | decided |
 
 ---
 

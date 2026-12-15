@@ -6270,13 +6270,7 @@ impl Emitter {
             None => match self.pointee_of(base.ty) {
                 Some(target) => (target, false),
                 None => {
-                    self.unsupported(
-                        base_span,
-                        &format!(
-                            "indexing a `{}`",
-                            base.ty.name()
-                        ),
-                    );
+                    self.unsupported(base_span, &format!("indexing a `{}`", base.ty.name()));
                     return None;
                 }
             },
@@ -10021,13 +10015,25 @@ impl Emitter {
                     // meters of its own, and the call answers them. No
                     // receiver walks off the dot.
                     if self.generic_methods.contains_key(&named) {
-                        return self
-                            .static_generic_method(module, place, &[], &name.name, args, span);
+                        return self.static_generic_method(
+                            module,
+                            place,
+                            &[],
+                            &name.name,
+                            args,
+                            span,
+                        );
                     }
                     if self.generic_methods.contains_key(&at_home) {
                         let owner = format!("{}{place}", self.home);
-                        return self
-                            .static_generic_method(module, &owner, &[], &name.name, args, span);
+                        return self.static_generic_method(
+                            module,
+                            &owner,
+                            &[],
+                            &name.name,
+                            args,
+                            span,
+                        );
                     }
                 }
                 // `mem.Arena.new(4096)`: a module, a type it holds, and a
@@ -10561,15 +10567,7 @@ impl Emitter {
             .is_some_and(|decl| !decl.type_params.is_empty())
         {
             return self.generic_method_on_receiver(
-                module,
-                &owner,
-                base_ty,
-                base_at,
-                &key,
-                &method,
-                name,
-                args,
-                span,
+                module, &owner, base_ty, base_at, &key, &method, name, args, span,
             );
         }
         // A method of a generic `impl` is code that means something once a
@@ -10634,8 +10632,7 @@ impl Emitter {
         // before the dot says only which type's method this is.
         let mut arguments = match signature.receiver {
             Some(want) => {
-                let receiver =
-                    self.receiver(module, base_ty, base_at, want, name, base.span())?;
+                let receiver = self.receiver(module, base_ty, base_at, want, name, base.span())?;
                 match receiver.basic() {
                     Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
                     None => {
@@ -11354,11 +11351,7 @@ impl Emitter {
     /// What a call carries to a parameter. A fixed array lives at an address
     /// but crosses the boundary whole, so it is read out of wherever it was
     /// standing — the same rule `return` keeps on the way out.
-    fn passing(
-        &mut self,
-        value: Typed,
-        span: Span,
-    ) -> Option<BasicValueEnum<'static>> {
+    fn passing(&mut self, value: Typed, span: Span) -> Option<BasicValueEnum<'static>> {
         if let Some(info) = value.ty.array_info() {
             let Core::Ptr(at) = value.core else {
                 self.unsupported(span, "passing this array value");
@@ -13118,7 +13111,11 @@ impl Emitter {
         span: Span,
     ) -> Option<Typed> {
         let decl = self.generic_methods.get(plain).copied()?;
-        let params = self.impl_params.get(owner.name).cloned().unwrap_or_default();
+        let params = self
+            .impl_params
+            .get(owner.name)
+            .cloned()
+            .unwrap_or_default();
         if params.len() != owner.args.len() {
             self.unsupported(
                 span,

@@ -140,14 +140,14 @@ fn main() {
     assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
     let message = &found[0].message;
     assert!(
-        message.contains("non-exhaustive patterns") && message.contains("`Shape::Rect`"),
+        message.contains("non-exhaustive patterns") && message.contains("`Shape::Rect { .. }`"),
         "{message}"
     );
     assert!(
         found[0]
             .help
             .as_deref()
-            .is_some_and(|help| help.contains("`Shape::Rect => todo!()`")),
+            .is_some_and(|help| help.contains("`Shape::Rect { .. } => todo!()`")),
         "the help says which arm to write: {:?}",
         found[0]
     );
@@ -827,7 +827,7 @@ fn a_hole_inside_a_variant_is_spelled_the_way_a_pattern_spells_it() {
     ));
     assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
     assert!(
-        found[0].message.contains("`Some(None)`"),
+        found[0].message.contains("`Option::Some(None)`"),
         "{}",
         found[0].message
     );
@@ -925,5 +925,242 @@ fn or_patterns_and_binders_close_what_a_single_arm_leaves_open() {
 }"
         ),
         CLEAN
+    );
+}
+
+const CARRIED: &str = "enum Colour {
+    Red,
+    Green,
+}
+
+enum Boxed {
+    Number(f64),
+    Flag(bool),
+    Pair(Colour, Colour),
+    Rect { w: f64, h: f64 },
+    Nothing,
+}
+";
+
+fn carried(source: &str) -> Vec<&'static str> {
+    codes(&format!("{CARRIED}{source}"))
+}
+
+fn one_carried(source: &str) -> Vec<Diagnostic> {
+    diagnose(&format!("{CARRIED}{source}"))
+}
+
+#[test]
+fn a_number_tested_inside_a_variant_owes_every_number_it_holds() {
+    let found = one_carried(
+        "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Number(1.0) => { 0 },
+        Boxed::Flag(true) => { 1 },
+        Boxed::Flag(false) => { 2 },
+        Boxed::Pair(_, _) => { 3 },
+        Boxed::Rect { .. } => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}",
+    );
+    assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
+    assert!(
+        found[0].message.contains("`Boxed::Number(_)`"),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        found[0]
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("`Boxed::Number(_) => todo!()`")),
+        "{:?}",
+        found[0].help
+    );
+    assert_eq!(
+        carried(
+            "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Number(1.0) | Boxed::Number(2.0) => { 0 },
+        Boxed::Flag(true) => { 1 },
+        Boxed::Flag(false) => { 2 },
+        Boxed::Pair(_, _) => { 3 },
+        Boxed::Rect { .. } => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}"
+        ),
+        vec![dux_diag::code::NON_EXHAUSTIVE]
+    );
+}
+
+#[test]
+fn a_thing_left_to_a_wildcard_owes_nothing() {
+    assert_eq!(
+        carried(
+            "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Number(_) => { 0 },
+        Boxed::Flag(true) => { 1 },
+        Boxed::Flag(false) => { 2 },
+        Boxed::Pair(_, _) => { 3 },
+        Boxed::Rect { .. } => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}"
+        ),
+        CLEAN
+    );
+}
+
+#[test]
+fn a_bool_a_variant_carries_owes_the_value_nobody_named() {
+    let found = one_carried(
+        "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Flag(true) => { 0 },
+        Boxed::Number(_) => { 1 },
+        Boxed::Pair(_, _) => { 2 },
+        Boxed::Rect { .. } => { 3 },
+        Boxed::Nothing => { 4 },
+    }
+}",
+    );
+    assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
+    assert!(
+        found[0].message.contains("`Boxed::Flag(false)`"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(
+        carried(
+            "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Flag(true) => { 0 },
+        Boxed::Flag(false) => { 1 },
+        Boxed::Number(_) => { 2 },
+        Boxed::Pair(_, _) => { 3 },
+        Boxed::Rect { .. } => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}"
+        ),
+        CLEAN
+    );
+}
+
+#[test]
+fn a_field_tested_by_name_owes_the_values_it_holds() {
+    let found = one_carried(
+        "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Rect { w: 1.0, .. } => { 0 },
+        Boxed::Number(_) => { 1 },
+        Boxed::Flag(true) => { 2 },
+        Boxed::Flag(false) => { 3 },
+        Boxed::Pair(_, _) => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}",
+    );
+    assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
+    assert!(
+        found[0].message.contains("`Boxed::Rect { w: _, .. }`"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(
+        carried(
+            "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Rect { w: _, h: _ } => { 0 },
+        Boxed::Number(_) => { 1 },
+        Boxed::Flag(true) => { 2 },
+        Boxed::Flag(false) => { 3 },
+        Boxed::Pair(_, _) => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}"
+        ),
+        CLEAN
+    );
+}
+
+#[test]
+fn one_value_of_a_field_of_several_owes_the_other() {
+    let found = one_carried(
+        "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Pair(Colour::Red, _) => { 0 },
+        Boxed::Number(_) => { 1 },
+        Boxed::Flag(true) => { 2 },
+        Boxed::Flag(false) => { 3 },
+        Boxed::Rect { .. } => { 4 },
+        Boxed::Nothing => { 5 },
+    }
+}",
+    );
+    assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
+    assert!(
+        found[0].message.contains("`Boxed::Pair(Green, _)`"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(
+        carried(
+            "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Pair(Colour::Red, _) => { 0 },
+        Boxed::Pair(Colour::Green, _) => { 1 },
+        Boxed::Number(_) => { 2 },
+        Boxed::Flag(true) => { 3 },
+        Boxed::Flag(false) => { 4 },
+        Boxed::Rect { .. } => { 5 },
+        Boxed::Nothing => { 6 },
+    }
+}"
+        ),
+        CLEAN
+    );
+}
+
+#[test]
+fn a_combination_of_two_things_is_not_walked() {
+    assert_eq!(
+        carried(
+            "enum Both {
+    Flags(bool, bool),
+}
+
+fn size(b: Both) -> i32 {
+    match b {
+        Both::Flags(true, true) => { 0 },
+        Both::Flags(true, false) => { 1 },
+        Both::Flags(false, true) => { 2 },
+        Both::Flags(false, false) => { 3 },
+    }
+}"
+        ),
+        CLEAN
+    );
+}
+
+#[test]
+fn a_variant_that_carries_things_is_written_as_a_pattern_in_its_own_right() {
+    let found = one_carried(
+        "fn size(b: Boxed) -> i32 {
+    match b {
+        Boxed::Nothing => { 0 },
+    }
+}",
+    );
+    assert_eq!(codes_of(&found), vec![dux_diag::code::NON_EXHAUSTIVE]);
+    assert!(
+        found[0]
+            .message
+            .contains("`Boxed::Number(_)`, `Boxed::Flag(_)`"),
+        "{}",
+        found[0].message
     );
 }

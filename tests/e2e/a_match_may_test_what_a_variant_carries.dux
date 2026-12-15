@@ -1,0 +1,25 @@
+//@stderr_empty
+package main
+
+enum Status {
+    Ok,
+    Warn(i32),
+    Fail(bool),
+}
+
+fn said(s: Status) -> string {
+    return match s {
+        Status::Ok => "ok",
+        Status::Warn(1) => "one code",
+        Status::Warn(_) => "some other code",
+        Status::Fail(true) => "failed",
+        Status::Fail(false) => "nothing failed",
+    }
+}
+
+fn main() {
+    println($"{said(Status::Warn(1))}")
+    println($"{said(Status::Warn(7))}")
+    println($"{said(Status::Ok)}")
+    println($"{said(Status::Fail(false))}")
+}
