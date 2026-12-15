@@ -554,6 +554,39 @@ bits rather than as the bits themselves.
 what they print; `a_digit_the_base_cannot_hold_is_refused.dux` pins the
 refusal, and the lexer's own tests pin the rest of the spellings.
 
+## What changed this session — a text may be written over several lines (D45)
+
+A banner, a template or a block of expected output had to be written as one
+line with a `\n` between the lines it stood for, or stitched together a line
+at a time. Neither spelled the text anyone was reading.
+
+- **`"""…"""` holds a `string` over as many lines as it takes**, and
+  `$"""…"""` does the same with holes in it. What is written between the marks
+  is the text: no escape is read, so `\n` is a backslash and an `n` and a tab
+  is a tab; a quote that comes one or two at a time is text; indentation is
+  text; and the only thing that closes the text is three quotes in a row.
+- **A newline inside the marks does not end the statement.** A call may hold a
+  whole banner between its parentheses, and the statement ends on the line the
+  marks close on. Nothing else about a statement changed: one written after
+  the closing marks still needs its own line, or a `;`.
+- **The plain spelling keeps what it was.** `"…"` still reads escapes and
+  still ends at the first quote on its line — which is why a hole in `$"…"`
+  cannot hold a string literal. Between three marks it can, since nothing
+  there ends the text early: `$"""{said("hi")}"""` is the way to write that.
+- **What the marks were, the formatter gives back.** An interpolation carries
+  the marks it was written between, so `$"""…"""` is not quietly rewritten to
+  `$"…"` (which would drop the lines and cut the hole at its first quote), and
+  `"""…"""` comes back with its lines and its indentation exactly where they
+  were put.
+
+`a_text_written_over_several_lines.dux` prints a constant written between the
+marks, a text with quotes in it, an interpolation whose hole holds a call and
+whose holes land on different lines, and text whose indentation is the point;
+`an_unclosed_three_quote_text_is_named.dux` pins the refusal of marks left
+open. The lexer's tests hold the reading (lines, no escapes, one quote and two
+at a time, where an opening is named when never closed), and the parser's hold
+the marks through the formatter.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

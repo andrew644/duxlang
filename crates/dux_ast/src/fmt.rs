@@ -325,8 +325,10 @@ fn float_literal(value: f64) -> String {
     }
 }
 
-fn interpolation(parts: &[InterpolationPart]) -> String {
-    let mut out = String::from("$\"");
+fn interpolation(parts: &[InterpolationPart], triple: bool) -> String {
+    // The marks the program wrote are the marks it gets back: `$".."` cannot
+    // run over a line, and `$".."` ends at the first quote a hole writes.
+    let mut out = String::from(if triple { "$\"\"\"" } else { "$\"" });
     for part in parts {
         match part {
             InterpolationPart::Text(text) => {
@@ -346,7 +348,7 @@ fn interpolation(parts: &[InterpolationPart]) -> String {
             },
         }
     }
-    out.push('"');
+    out.push_str(if triple { "\"\"\"" } else { "\"" });
     out
 }
 
@@ -1083,6 +1085,7 @@ impl Printer {
             Expr::Float { value, .. } => float_literal(*value),
             Expr::Str { text, kind, .. } => match kind {
                 StrKind::Raw => format!("r\"{text}\""),
+                StrKind::Triple => format!("\"\"\"{text}\"\"\""),
                 StrKind::CString => format!("c{}", quote(text)),
                 _ => quote(text),
             },
@@ -1185,7 +1188,7 @@ impl Printer {
                 arms,
                 span,
             } => self.match_expression(subject, arms, level, span.end()),
-            Expr::InterpString { parts, .. } => interpolation(parts),
+            Expr::InterpString { parts, triple, .. } => interpolation(parts, *triple),
             Expr::If {
                 cond,
                 then_arm,

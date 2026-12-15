@@ -623,6 +623,7 @@ fn dump_expr(expr: &Expr) -> String {
         Expr::Float { value, .. } => format!("{value}"),
         Expr::Str { text, kind, .. } => match kind {
             StrKind::Raw => format!("r\"{text}\""),
+            StrKind::Triple => format!("\"\"\"{text}\"\"\""),
             StrKind::CString => format!("c\"{text}\""),
             _ => format!("\"{text}\""),
         },
@@ -695,7 +696,7 @@ fn dump_expr(expr: &Expr) -> String {
             format!("({} := {})", dump_pattern(pattern), dump_expr(value))
         }
         Expr::Match { subject, arms, .. } => dump_match(subject, arms),
-        Expr::InterpString { parts, .. } => {
+        Expr::InterpString { parts, triple, .. } => {
             let body = parts
                 .iter()
                 .map(|part| match part {
@@ -709,7 +710,11 @@ fn dump_expr(expr: &Expr) -> String {
                     InterpolationPart::Hole { written: None, .. } => "{}".to_string(),
                 })
                 .collect::<String>();
-            format!("$\"{body}\"")
+            if *triple {
+                format!("$\"\"\"{body}\"\"\"")
+            } else {
+                format!("$\"{body}\"")
+            }
         }
         Expr::If {
             cond,

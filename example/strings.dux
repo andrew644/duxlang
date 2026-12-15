@@ -37,5 +37,21 @@ fn main() {
     println("a plain string takes arguments too: n={}", n)
     empty: []u8 = []                       // the annotation names the element
     println("an empty literal knows its type: {} bytes", empty.len())
+
+    // Three quotes hold a text over as many lines as it takes. What is written
+    // between the marks is the text: no escapes, quotes one or two at a time,
+    // and the indentation written is the indentation printed. Only three
+    // quotes in a row close it.
+    banner := """welcome
+  pick a hand: rock, paper, scissors
+best of five, "no takesies backskies" agreed"""
+    println(banner)
+
+    // Three quotes hold an interpolation too, and nothing inside them ends the
+    // text early, so a hole may hold a call with a string of its own.
+    print($"""{describe("three", 5)} takes
+three lines to say it""")
+    println("")
+
     fmt.println("std/fmt also exports println, for when you want the import")
 }

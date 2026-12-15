@@ -261,6 +261,7 @@ pub enum TokenKind {
     RawStr,
     CString,
     InterpStr,
+    TripleStr,
     Char,
     Punct(Punct),
     Eof,
@@ -277,6 +278,7 @@ impl TokenKind {
             TokenKind::RawStr => "raw string literal".to_string(),
             TokenKind::CString => "c-string literal".to_string(),
             TokenKind::InterpStr => "interpolated string literal".to_string(),
+            TokenKind::TripleStr => "multi-line string literal".to_string(),
             TokenKind::Char => "character literal".to_string(),
             TokenKind::Punct(p) => format!("`{}`", p.as_str()),
             TokenKind::Eof => "end of input".to_string(),
@@ -286,7 +288,11 @@ impl TokenKind {
     pub fn is_string(self) -> bool {
         matches!(
             self,
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::InterpStr
+            TokenKind::Str
+                | TokenKind::RawStr
+                | TokenKind::CString
+                | TokenKind::InterpStr
+                | TokenKind::TripleStr
         )
     }
 }
@@ -511,11 +517,21 @@ impl<'a> Lexer<'a> {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.ident_or_prefixed(start),
             b'0'..=b'9' => self.number(start),
             b'"' => {
+                if self.at_triple_quote() {
+                    self.cursor += 3;
+                    self.triple_body(start);
+                    return;
+                }
                 self.cursor += 1;
                 self.string_body(start, TokenKind::Str);
             }
             b'\'' => self.char_literal(start),
             b'$' if self.peek_at(1) == Some(b'"') => {
+                if self.peek_at(2) == Some(b'"') && self.peek_at(3) == Some(b'"') {
+                    self.cursor += 4;
+                    self.triple_interp_body(start);
+                    return;
+                }
                 self.cursor += 2;
                 self.interp_body(start);
             }
@@ -618,6 +634,77 @@ impl<'a> Lexer<'a> {
             }
         }
         self.push(kind, start, Some(Literal::Text(value)));
+    }
+
+    /// Are three quotes in a row written here? That is how a text written over
+    /// several lines opens, and how it closes.
+    fn at_triple_quote(&self) -> bool {
+        self.peek() == Some(b'"') && self.peek_at(1) == Some(b'"') && self.peek_at(2) == Some(b'"')
+    }
+
+    /// `"""` holds a text over as many lines as it takes. What is written
+    /// between the marks is the text, exactly: a backslash is a backslash, a
+    /// quote that comes three at a time is the only thing that closes it, and a
+    /// newline inside the marks is text rather than the end of a statement.
+    fn triple_body(&mut self, start: usize) {
+        let mut value = String::new();
+        loop {
+            if self.at_end() {
+                self.diagnostic_with(
+                    CODE_UNTERMINATED_STRING,
+                    "a `\"\"\"` string is missing its closing `\"\"\"`",
+                    start,
+                    "three quotes open the text and three quotes close it",
+                );
+                break;
+            }
+            if self.at_triple_quote() {
+                self.cursor += 3;
+                break;
+            }
+            value.push_str(self.next_utf8());
+        }
+        self.push(TokenKind::TripleStr, start, Some(Literal::Text(value)));
+    }
+
+    /// `$"""` is the same text with holes in it: `{name}` stands for a value,
+    /// and everything else — newlines, backslashes, single quotes — is written
+    /// as it will be read. Two braces in a row write one brace.
+    fn triple_interp_body(&mut self, start: usize) {
+        let mut value = String::new();
+        loop {
+            if self.at_end() {
+                self.diagnostic_with(
+                    CODE_UNTERMINATED_STRING,
+                    "a `$\"\"\"` string is missing its closing `\"\"\"`",
+                    start,
+                    "the marks are three quotes at each end: `$\"\"\"{name}\"\"\"`",
+                );
+                break;
+            }
+            if self.at_triple_quote() {
+                self.cursor += 3;
+                break;
+            }
+            match self.peek() {
+                Some(b'{') => {
+                    self.cursor += 1;
+                    value.push('{');
+                    if self.peek() == Some(b'{') {
+                        self.cursor += 1;
+                    }
+                }
+                Some(b'}') => {
+                    self.cursor += 1;
+                    value.push('}');
+                    if self.peek() == Some(b'}') {
+                        self.cursor += 1;
+                    }
+                }
+                _ => value.push_str(self.next_utf8()),
+            }
+        }
+        self.push(TokenKind::InterpStr, start, Some(Literal::Text(value)));
     }
 
     fn interp_body(&mut self, start: usize) {
@@ -1389,6 +1476,96 @@ mod tests {
                 .ends_with("does not fit in 128 bits (base 2)"),
             "{}",
             lexed.diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn a_text_between_three_quotes_keeps_every_line_it_was_given() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"one\ntwo\tthree\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].kind, TokenKind::TripleStr);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("one\ntwo\tthree".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_text_between_three_quotes_reads_no_escapes() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"a\\nb\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a\\nb".to_string()))
+        );
+    }
+
+    #[test]
+    fn quotes_that_come_one_or_two_at_a_time_are_text() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"a \"b\" \"\"c\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a \"b\" \"\"c".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_newline_inside_the_three_quotes_is_text_not_the_end_of_a_statement() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\"\"\"\ny := 2");
+        let lexed = lex(&sources, file);
+        let assign = lexed
+            .tokens
+            .iter()
+            .find(|token| token.kind == TokenKind::Punct(Punct::ColonEq))
+            .expect("the assignment");
+        assert!(!assign.newline_before);
+        let at = lexed
+            .tokens
+            .iter()
+            .position(|token| token.kind == TokenKind::TripleStr)
+            .expect("the text");
+        assert!(
+            !lexed.tokens[at].newline_before,
+            "the text opens on the assign's line"
+        );
+        let second = &lexed.tokens[at + 1];
+        assert_eq!(second.kind, TokenKind::Ident);
+        assert!(
+            second.newline_before,
+            "the line the text closed on is the line it ended"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_three_quote_text_is_said_where_it_opened() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\n");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_UNTERMINATED_STRING);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "a `\"\"\"` string is missing its closing `\"\"\"`"
+        );
+    }
+
+    #[test]
+    fn holes_survive_a_text_written_between_three_quotes() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$\"\"\"a {n}\\nb\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].kind, TokenKind::InterpStr);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a {n}\\nb".to_string()))
         );
     }
 

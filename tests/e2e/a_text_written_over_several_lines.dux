@@ -1,0 +1,28 @@
+//@stderr_empty
+package main
+
+// Three quotes hold a text over as many lines as it takes. What is written
+// between the marks is the text: no escape is read, a quote that comes one or
+// two at a time is text, and the only thing that closes it is three quotes.
+const BANNER: string = """== report ==
+ready"""
+
+fn said(text: string) -> string {
+    return text + "!"
+}
+
+fn main() {
+    println(BANNER)
+    note := """one "two" three"""
+    println($"{note.len()} {note}")
+    shouted := said("hi")
+    print($"""said {shouted}
+and again {2 + 2}""")
+    println("")
+    del(shouted)
+    keep := """    the
+    indentation
+    is the text"""
+    print(keep)
+    println("")
+}

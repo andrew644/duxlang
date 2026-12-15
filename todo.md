@@ -1,6 +1,5 @@
 # TODO
 
-- Multi line string literal with triple quotes """ multiline string here """
 - Arguments to a function can optionally match the names. Example: pow(base=5, exponent=2)
 - Support default arguments to functions  fn test(a: i32 = 5, s: string = "") can be called with test() test(2) or test(1, "string here")
 - option chaining with .?

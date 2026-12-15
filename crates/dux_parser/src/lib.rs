@@ -1912,8 +1912,21 @@ impl<'a> Parser<'a> {
     fn interpolation(&mut self, token: &Token) -> Expr {
         let start = token.span;
         let text = self.sources.text_of(start.file);
-        let inner_start = (start.start as usize + 2).min(text.len());
-        let inner_end = (start.end() as usize - 1).clamp(inner_start, text.len());
+        // The marks are read off the source rather than the token, because a
+        // hole holds an expression the parser has to walk. `$"…"` wears one
+        // quote at each end and `$"""…"""` wears three.
+        let written = &text[(start.start as usize).min(text.len())..];
+        let (inner_start, inner_end) = if written.starts_with("$\"\"\"") {
+            (
+                (start.start as usize + 4).min(text.len()),
+                (start.end() as usize - 3).clamp(start.start as usize + 4, text.len()),
+            )
+        } else {
+            (
+                (start.start as usize + 2).min(text.len()),
+                (start.end() as usize - 1).clamp(start.start as usize + 2, text.len()),
+            )
+        };
         let inner = &text[inner_start..inner_end];
         let mut parts = Vec::new();
         let mut plain = String::new();
@@ -1984,6 +1997,7 @@ impl<'a> Parser<'a> {
         }
         Expr::InterpString {
             parts,
+            triple: written.starts_with("$\"\"\""),
             span: token.span,
         }
     }
@@ -2444,11 +2458,12 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.interpolation(&token)
             }
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString => {
+            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::TripleStr => {
                 self.bump();
                 let kind = match token.kind {
                     TokenKind::Str => StrKind::Utf8,
                     TokenKind::RawStr => StrKind::Raw,
+                    TokenKind::TripleStr => StrKind::Triple,
                     _ => StrKind::CString,
                 };
                 match token.literal {
@@ -3052,6 +3067,7 @@ impl<'a> Parser<'a> {
                 text,
                 kind: match token.kind {
                     TokenKind::RawStr => StrKind::Raw,
+                    TokenKind::TripleStr => StrKind::Triple,
                     TokenKind::CString => StrKind::CString,
                     _ => StrKind::Utf8,
                 },

@@ -30,6 +30,8 @@ pub enum InterpolationPart {
 pub enum StrKind {
     Utf8,
     Raw,
+    /// Three quotes at each end: the text between them, exactly as written.
+    Triple,
     CString,
     Interpolated,
 }
@@ -555,6 +557,9 @@ pub enum Expr {
     /// the call it is passed to, in order (README rule 10).
     InterpString {
         parts: Vec<InterpolationPart>,
+        /// Written between three quotes (`$""".."""`), which is how one that runs
+        /// over lines, or holds a quote inside a hole, is written.
+        triple: bool,
         span: Span,
     },
     If {
