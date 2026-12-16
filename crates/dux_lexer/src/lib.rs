@@ -3,7 +3,8 @@ use dux_source::{FileId, SourceMap, Span};
 
 pub use dux_diag::code::{
     BAD_ESCAPE as CODE_BAD_ESCAPE, NUMBER_OUT_OF_RANGE as CODE_NUMBER_OUT_OF_RANGE,
-    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNTERMINATED_STRING as CODE_UNTERMINATED_STRING,
+    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNTERMINATED_COMMENT as CODE_UNTERMINATED_COMMENT,
+    UNTERMINATED_STRING as CODE_UNTERMINATED_STRING,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -176,6 +177,8 @@ pub enum Punct {
     RBracket,
     Hash,
     Question,
+    /// `??`: what to stand in when an `Option` holds nothing.
+    QuestionQuestion,
 }
 
 impl Punct {
@@ -230,6 +233,7 @@ impl Punct {
             Punct::RBracket => "]",
             Punct::Hash => "#",
             Punct::Question => "?",
+            Punct::QuestionQuestion => "??",
         }
     }
 
@@ -260,6 +264,7 @@ pub enum TokenKind {
     RawStr,
     CString,
     InterpStr,
+    TripleStr,
     Char,
     Punct(Punct),
     Eof,
@@ -276,6 +281,7 @@ impl TokenKind {
             TokenKind::RawStr => "raw string literal".to_string(),
             TokenKind::CString => "c-string literal".to_string(),
             TokenKind::InterpStr => "interpolated string literal".to_string(),
+            TokenKind::TripleStr => "multi-line string literal".to_string(),
             TokenKind::Char => "character literal".to_string(),
             TokenKind::Punct(p) => format!("`{}`", p.as_str()),
             TokenKind::Eof => "end of input".to_string(),
@@ -285,7 +291,11 @@ impl TokenKind {
     pub fn is_string(self) -> bool {
         matches!(
             self,
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::InterpStr
+            TokenKind::Str
+                | TokenKind::RawStr
+                | TokenKind::CString
+                | TokenKind::InterpStr
+                | TokenKind::TripleStr
         )
     }
 }
@@ -298,7 +308,8 @@ pub enum Literal {
     Char(char),
 }
 
-/// A run of `//` text the grammar ignores. The formatter is what reads these:
+/// A run of comment text the grammar ignores: `//` to the end of the line, or
+/// `/* */` over as many lines as it takes. The formatter is what reads these:
 /// a comment belongs to the program a person wrote, and a tool that rewrites
 /// the text has no business deciding the comment was worth less than the code
 /// it sat next to.
@@ -311,6 +322,13 @@ pub struct Comment {
 impl Comment {
     pub fn text<'a>(&self, sources: &'a SourceMap) -> &'a str {
         &sources.text_of(self.span.file)[self.span.start as usize..self.span.end() as usize]
+    }
+
+    /// Whether the comment is written with `/* */`. Its own lines are the
+    /// writer's business: a formatter that keeps a block comment keeps every
+    /// line of it as it was written.
+    pub fn is_block(&self) -> bool {
+        self.text.starts_with("/*")
     }
 }
 
@@ -444,9 +462,57 @@ impl<'a> Lexer<'a> {
                         text: self.text[start..self.cursor].to_string(),
                     });
                 }
+                Some(b'/') if self.peek_at(1) == Some(b'*') => self.block_comment(),
                 _ => return,
             }
         }
+    }
+
+    /// `/* */`, which runs over lines and may hold another `/* */` inside it.
+    /// A `*/` that never arrives is reported once, at the `/*` that opened it,
+    /// and everything after is treated as comment so the rest of the file can
+    /// still be read.
+    fn block_comment(&mut self) {
+        let start = self.cursor;
+        self.cursor += 2;
+        let mut depth = 1usize;
+        while depth > 0 {
+            if self.at_end() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        CODE_UNTERMINATED_COMMENT,
+                        "a `/* */` comment is missing its closing `*/`",
+                    )
+                    .with_span(Span::new(self.file, self.base + start as u32, 2))
+                    .with_label("the `/*` opens here")
+                    .with_help("the comment closes with `*/`: `/* a note */`"),
+                );
+                break;
+            }
+            match (self.peek(), self.peek_at(1)) {
+                (Some(b'/'), Some(b'*')) => {
+                    self.cursor += 2;
+                    depth += 1;
+                }
+                (Some(b'*'), Some(b'/')) => {
+                    self.cursor += 2;
+                    depth -= 1;
+                }
+                _ => self.cursor += 1,
+            }
+        }
+        let text = &self.text[start..self.cursor];
+        if text.contains('\n') {
+            self.newline_before = true;
+        }
+        self.comments.push(Comment {
+            span: Span::new(
+                self.file,
+                self.base + start as u32,
+                (self.cursor - start) as u32,
+            ),
+            text: text.to_string(),
+        });
     }
 
     fn token(&mut self, start: usize) {
@@ -454,11 +520,21 @@ impl<'a> Lexer<'a> {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.ident_or_prefixed(start),
             b'0'..=b'9' => self.number(start),
             b'"' => {
+                if self.at_triple_quote() {
+                    self.cursor += 3;
+                    self.triple_body(start);
+                    return;
+                }
                 self.cursor += 1;
                 self.string_body(start, TokenKind::Str);
             }
             b'\'' => self.char_literal(start),
             b'$' if self.peek_at(1) == Some(b'"') => {
+                if self.peek_at(2) == Some(b'"') && self.peek_at(3) == Some(b'"') {
+                    self.cursor += 4;
+                    self.triple_interp_body(start);
+                    return;
+                }
                 self.cursor += 2;
                 self.interp_body(start);
             }
@@ -561,6 +637,77 @@ impl<'a> Lexer<'a> {
             }
         }
         self.push(kind, start, Some(Literal::Text(value)));
+    }
+
+    /// Are three quotes in a row written here? That is how a text written over
+    /// several lines opens, and how it closes.
+    fn at_triple_quote(&self) -> bool {
+        self.peek() == Some(b'"') && self.peek_at(1) == Some(b'"') && self.peek_at(2) == Some(b'"')
+    }
+
+    /// `"""` holds a text over as many lines as it takes. What is written
+    /// between the marks is the text, exactly: a backslash is a backslash, a
+    /// quote that comes three at a time is the only thing that closes it, and a
+    /// newline inside the marks is text rather than the end of a statement.
+    fn triple_body(&mut self, start: usize) {
+        let mut value = String::new();
+        loop {
+            if self.at_end() {
+                self.diagnostic_with(
+                    CODE_UNTERMINATED_STRING,
+                    "a `\"\"\"` string is missing its closing `\"\"\"`",
+                    start,
+                    "three quotes open the text and three quotes close it",
+                );
+                break;
+            }
+            if self.at_triple_quote() {
+                self.cursor += 3;
+                break;
+            }
+            value.push_str(self.next_utf8());
+        }
+        self.push(TokenKind::TripleStr, start, Some(Literal::Text(value)));
+    }
+
+    /// `$"""` is the same text with holes in it: `{name}` stands for a value,
+    /// and everything else — newlines, backslashes, single quotes — is written
+    /// as it will be read. Two braces in a row write one brace.
+    fn triple_interp_body(&mut self, start: usize) {
+        let mut value = String::new();
+        loop {
+            if self.at_end() {
+                self.diagnostic_with(
+                    CODE_UNTERMINATED_STRING,
+                    "a `$\"\"\"` string is missing its closing `\"\"\"`",
+                    start,
+                    "the marks are three quotes at each end: `$\"\"\"{name}\"\"\"`",
+                );
+                break;
+            }
+            if self.at_triple_quote() {
+                self.cursor += 3;
+                break;
+            }
+            match self.peek() {
+                Some(b'{') => {
+                    self.cursor += 1;
+                    value.push('{');
+                    if self.peek() == Some(b'{') {
+                        self.cursor += 1;
+                    }
+                }
+                Some(b'}') => {
+                    self.cursor += 1;
+                    value.push('}');
+                    if self.peek() == Some(b'}') {
+                        self.cursor += 1;
+                    }
+                }
+                _ => value.push_str(self.next_utf8()),
+            }
+        }
+        self.push(TokenKind::InterpStr, start, Some(Literal::Text(value)));
     }
 
     fn interp_body(&mut self, start: usize) {
@@ -682,37 +829,44 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self, start: usize) {
         let hex = self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
-        if hex {
+        let binary =
+            self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'b') | Some(b'B'));
+        if hex || binary {
+            let base = if hex { 16 } else { 2 };
+            let spelled = if hex { "hexadecimal" } else { "binary" };
+            let allowed = if hex {
+                "`0-9` and `a-f`"
+            } else {
+                "`0` and `1`"
+            };
+            let sample = if hex { "0xff" } else { "0b1011" };
+            let accepts: fn(u8) -> bool = if hex {
+                |c| c.is_ascii_hexdigit()
+            } else {
+                |c| c == b'0' || c == b'1'
+            };
             self.cursor += 2;
             let digits_start = self.cursor;
-            self.eat_digits(|c| c.is_ascii_hexdigit());
+            self.eat_digits(accepts);
             let digits = Self::undigits(&self.text[digits_start..self.cursor]);
-            if digits.is_empty() {
-                if matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic()) {
+            if digits.is_empty() && matches!(self.peek(), Some(byte) if byte.is_ascii_alphabetic())
+            {
+                self.cursor += 1;
+                while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric()) {
                     self.cursor += 1;
-                    while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric()) {
-                        self.cursor += 1;
-                    }
-                    self.diagnostic_with(
-                        CODE_NUMBER_OUT_OF_RANGE,
-                        format!(
-                            "`{}` holds no hexadecimal digit",
-                            &self.text[start..self.cursor]
-                        ),
-                        start,
-                        "the digits of a hexadecimal literal are `0-9` and `a-f`: `0xff`",
-                    );
-                } else {
-                    let written = self.text[start..self.cursor].to_string();
-                    self.diagnostic_with(
-                        CODE_NUMBER_OUT_OF_RANGE,
-                        format!("`{written}` holds no digits"),
-                        start,
-                        "a hexadecimal literal names its base and its digits: `0xff`",
-                    );
                 }
+                self.diagnostic_with(
+                    CODE_NUMBER_OUT_OF_RANGE,
+                    format!(
+                        "`{}` holds no {spelled} digit",
+                        &self.text[start..self.cursor]
+                    ),
+                    start,
+                    format!("the digits of a {spelled} literal are {allowed}: `{sample}`"),
+                );
                 return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
             }
+            let written = self.text[start..self.cursor].to_string();
             if matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_') {
                 let stop = self.cursor;
                 while matches!(self.peek(), Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_')
@@ -722,15 +876,26 @@ impl<'a> Lexer<'a> {
                 let tail = self.text[stop..self.cursor].to_string();
                 self.diagnostic_with(
                     CODE_NUMBER_OUT_OF_RANGE,
-                    format!("`{}` is not a hexadecimal number", &self.text[start..self.cursor]),
+                    format!("`{}` is not a {spelled} number", &self.text[start..self.cursor]),
                     start,
-                    format!("the digits of a hexadecimal literal are `0-9` and `a-f`; `{tail}` follows the number"),
+                    format!(
+                        "the digits of a {spelled} literal are {allowed}; `{tail}` follows the number"
+                    ),
                 );
                 return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
             }
-            return match u128::from_str_radix(&digits, 16) {
+            if digits.is_empty() {
+                self.diagnostic_with(
+                    CODE_NUMBER_OUT_OF_RANGE,
+                    format!("`{written}` holds no digits"),
+                    start,
+                    format!("a {spelled} literal names its base and its digits: `{sample}`"),
+                );
+                return self.push(TokenKind::Int, start, Some(Literal::Int(0)));
+            }
+            return match u128::from_str_radix(&digits, base) {
                 Ok(value) => self.push(TokenKind::Int, start, Some(Literal::Int(value))),
-                Err(_) => self.overflow(start, 16),
+                Err(_) => self.overflow(start, base),
             };
         }
 
@@ -848,7 +1013,7 @@ impl<'a> Lexer<'a> {
             ("<<=", Punct::ShlEq),
             (">>=", Punct::ShrEq),
         ];
-        const TWO: [(&str, Punct); 21] = [
+        const TWO: [(&str, Punct); 22] = [
             ("..", Punct::DotDot),
             ("::", Punct::ColonColon),
             (":=", Punct::ColonEq),
@@ -862,6 +1027,7 @@ impl<'a> Lexer<'a> {
             (">>", Punct::Shr),
             ("&&", Punct::AndAnd),
             ("||", Punct::OrOr),
+            ("??", Punct::QuestionQuestion),
             ("+=", Punct::PlusEq),
             ("-=", Punct::MinusEq),
             ("*=", Punct::StarEq),
@@ -1243,6 +1409,171 @@ mod tests {
     }
 
     #[test]
+    fn a_binary_literal_lands_the_number_it_spells() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b11011 0B1010_0101 0b0 0b1");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].literal, Some(Literal::Int(27)));
+        assert_eq!(lexed.tokens[1].literal, Some(Literal::Int(165)));
+        assert_eq!(lexed.tokens[2].literal, Some(Literal::Int(0)));
+        assert_eq!(lexed.tokens[3].literal, Some(Literal::Int(1)));
+    }
+
+    #[test]
+    fn a_digit_the_base_cannot_hold_is_said_where_it_is_written() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b102");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_NUMBER_OUT_OF_RANGE);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "`0b102` is not a binary number"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("the digits of a binary literal are `0` and `1`; `2` follows the number")
+        );
+    }
+
+    #[test]
+    fn a_binary_literal_wants_a_digit_not_a_name() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0bxyz");
+        let lexed = lex(&sources, file);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "`0bxyz` holds no binary digit"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("the digits of a binary literal are `0` and `1`: `0b1011`")
+        );
+    }
+
+    #[test]
+    fn a_base_written_on_its_own_names_the_base_it_left_empty() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "0b 0x");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].message, "`0b` holds no digits");
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("a binary literal names its base and its digits: `0b1011`")
+        );
+        assert_eq!(lexed.diagnostics[1].message, "`0x` holds no digits");
+        assert_eq!(
+            lexed.diagnostics[1].help.as_deref(),
+            Some("a hexadecimal literal names its base and its digits: `0xff`")
+        );
+    }
+
+    #[test]
+    fn a_binary_literal_too_wide_for_the_machine_is_said_in_its_base() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", format!("0b{}1", "1".repeat(128)));
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_NUMBER_OUT_OF_RANGE);
+        assert!(
+            lexed.diagnostics[0]
+                .message
+                .ends_with("does not fit in 128 bits (base 2)"),
+            "{}",
+            lexed.diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn a_text_between_three_quotes_keeps_every_line_it_was_given() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"one\ntwo\tthree\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].kind, TokenKind::TripleStr);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("one\ntwo\tthree".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_text_between_three_quotes_reads_no_escapes() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"a\\nb\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a\\nb".to_string()))
+        );
+    }
+
+    #[test]
+    fn quotes_that_come_one_or_two_at_a_time_are_text() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "\"\"\"a \"b\" \"\"c\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a \"b\" \"\"c".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_newline_inside_the_three_quotes_is_text_not_the_end_of_a_statement() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\"\"\"\ny := 2");
+        let lexed = lex(&sources, file);
+        let assign = lexed
+            .tokens
+            .iter()
+            .find(|token| token.kind == TokenKind::Punct(Punct::ColonEq))
+            .expect("the assignment");
+        assert!(!assign.newline_before);
+        let at = lexed
+            .tokens
+            .iter()
+            .position(|token| token.kind == TokenKind::TripleStr)
+            .expect("the text");
+        assert!(
+            !lexed.tokens[at].newline_before,
+            "the text opens on the assign's line"
+        );
+        let second = &lexed.tokens[at + 1];
+        assert_eq!(second.kind, TokenKind::Ident);
+        assert!(
+            second.newline_before,
+            "the line the text closed on is the line it ended"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_three_quote_text_is_said_where_it_opened() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\n");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_UNTERMINATED_STRING);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "a `\"\"\"` string is missing its closing `\"\"\"`"
+        );
+    }
+
+    #[test]
+    fn holes_survive_a_text_written_between_three_quotes() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$\"\"\"a {n}\\nb\"\"\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].kind, TokenKind::InterpStr);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a {n}\\nb".to_string()))
+        );
+    }
+
+    #[test]
     fn a_digit_run_after_a_dot_is_a_member_not_a_float() {
         let mut sources = SourceMap::new();
         let file = sources.add("t.dux", "t.0.1");
@@ -1385,5 +1716,121 @@ mod tests {
         let lexed = lex(&sources, file);
         assert_eq!(lexed.comments.len(), 1);
         assert_eq!(lexed.comments[0].text, "// but this is");
+    }
+
+    #[test]
+    fn a_block_comment_is_trivia_too() {
+        assert_eq!(
+            kinds("/* hidden */ x /* also hidden */\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_keeps_every_line_it_was_given() {
+        let written = "/* one\n   two */\nx\n";
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", written);
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.comments.len(), 1);
+        assert_eq!(lexed.comments[0].text, "/* one\n   two */");
+        assert_eq!(lexed.comments[0].text(&sources), "/* one\n   two */");
+        assert!(lexed.comments[0].is_block());
+    }
+
+    #[test]
+    fn a_block_comment_holds_another_one() {
+        assert_eq!(
+            kinds("/* one /* and two */ still the same */ x\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_ends_where_its_star_slash_says() {
+        assert_eq!(
+            kinds("/* a */ /* b */ x /* c */ y\n"),
+            vec![TokenKind::Ident, TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_line_comment_hides_a_star_slash_it_never_opened() {
+        assert_eq!(
+            kinds("// /* not a block\nx\n"),
+            vec![TokenKind::Ident, TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn a_slash_star_inside_a_string_is_not_a_comment() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := \"/* in a string */\"\n");
+        let lexed = lex(&sources, file);
+        assert!(lexed.comments.is_empty());
+        assert_eq!(
+            lexed.tokens.iter().map(|t| t.kind).collect::<Vec<_>>(),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ColonEq),
+                TokenKind::Str,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_broken_inside_a_block_comment_ends_the_statement() {
+        let kinds = |text: &str| {
+            let mut sources = SourceMap::new();
+            let file = sources.add("t.dux", text);
+            lex(&sources, file)
+                .tokens
+                .iter()
+                .map(|t| (t.kind, t.newline_before))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds("x := 1 /* one\ntwo */ y\n"),
+            vec![
+                (TokenKind::Ident, false),
+                (TokenKind::Punct(Punct::ColonEq), false),
+                (TokenKind::Int, false),
+                (TokenKind::Ident, true),
+                (TokenKind::Eof, true),
+            ]
+        );
+        assert_eq!(
+            kinds("x := 1 /* one */ y\n"),
+            vec![
+                (TokenKind::Ident, false),
+                (TokenKind::Punct(Punct::ColonEq), false),
+                (TokenKind::Int, false),
+                (TokenKind::Ident, false),
+                (TokenKind::Eof, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_comment_that_never_closes_is_said_out_loud() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := 1 /* and on, and on\n");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics.len(), 1);
+        assert_eq!(lexed.diagnostics[0].code, CODE_UNTERMINATED_COMMENT);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "a `/* */` comment is missing its closing `*/`"
+        );
+        assert_eq!(
+            kinds("x := 1 /* never closed\ny := 2\n"),
+            vec![
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::ColonEq),
+                TokenKind::Int,
+                TokenKind::Eof
+            ]
+        );
     }
 }

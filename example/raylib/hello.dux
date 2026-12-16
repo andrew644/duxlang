@@ -21,7 +21,7 @@ fn main() {
     white := rl.Color { r: 245, g: 245, b: 245, a: 255 }
     maroon := rl.Color { r: 191, g: 26, b: 43, a: 255 }
 
-        // `WindowShouldClose` answers in C's bool, which is its own type (D18);
+    // `WindowShouldClose` answers in C's bool, which is its own type;
     // `as bool` says the one thing that is true about it.
     for !(rl.WindowShouldClose() as bool) {
         mouse := rl.GetMousePosition()

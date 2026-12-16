@@ -2,7 +2,7 @@
 package main
 
 // The hand-written road into C, first class: `extern "C"` declarations with
-// distinct `c_long` and `c_int` (D18), a `#[c_name]` symbol override, varargs
+// distinct `c_long` and `c_int`, a `#[c_name]` symbol override, varargs
 // called directly, a `string` crossing to `char *` as its bytes, a C `NULL`
 // arriving as `Option<*c_char>` and `std/c` turning it back into text.
 

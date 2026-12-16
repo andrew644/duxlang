@@ -1890,33 +1890,28 @@ fn main() {
 }
 
 #[test]
-fn a_blank_body_is_e0206() {
-    assert_eq!(
-        codes("fn quiet() { }\nfn main() { quiet() }"),
-        vec![dux_diag::code::EMPTY_BODY]
+fn a_blank_body_is_a_nop() {
+    for source in [
+        "fn quiet() { }\nfn main() { quiet() }",
+        "struct S { x: i32 }\nimpl S {\n    fn quiet(self) { }\n}\nfn main() { s := S { x: 1 }\n    s.quiet() }",
+        "trait Loud {\n    fn shout(self) { }\n}\nfn main() { return }",
+        "fn quiet() { return }\nfn main() { quiet() }",
+        "extern \"C\" {\n    fn puts(s: *char) -> i32\n}\n\nfn main() { println(\"hi\") }",
+    ] {
+        assert_eq!(
+            codes(source),
+            Vec::<&'static str>::new(),
+            "{source} says nothing to do, which is a thing a body may say"
+        );
+    }
+}
+
+#[test]
+fn a_trait_method_written_with_a_blank_body_is_the_default_it_says() {
+    let diagnostics = codes(
+        "trait Loud {\n    fn shout(self) { }\n    fn name(self) -> string\n}\n\
+         struct Bell { }\nimpl Loud for Bell {\n    fn name(self) -> string {\n        return \"bell\"\n    }\n}\n\
+         fn main() { b := Bell { }\n    b.shout()\n    println($\"{b.name()}\") }",
     );
-    assert_eq!(
-        codes("fn value() -> i32 { }\nfn main() { println($\"{}\", value()) }"),
-        vec![dux_diag::code::EMPTY_BODY],
-        "a body with nothing in it returns nothing either"
-    );
-    assert_eq!(
-        codes("struct S { x: i32 }\nimpl S {\n    fn quiet(self) { }\n}\nfn main() { return }"),
-        vec![dux_diag::code::EMPTY_BODY],
-        "a method is a definition like any other"
-    );
-    assert_eq!(
-        codes("impl Pair<A, B> {\n    fn quiet(self) { }\n}\nfn main() { return }"),
-        vec![dux_diag::code::EMPTY_BODY]
-    );
-    assert_eq!(
-        codes("fn quiet() { return }\nfn main() { quiet() }"),
-        Vec::<&'static str>::new(),
-        "a function that does nothing says so"
-    );
-    assert_eq!(
-        codes("extern \"C\" {\n    fn puts(s: *char) -> i32\n}\n\nfn main() { println(\"hi\") }"),
-        Vec::<&'static str>::new(),
-        "an `extern` block declares, so its functions carry no body"
-    );
+    assert_eq!(diagnostics, Vec::<&'static str>::new(), "{diagnostics:?}");
 }

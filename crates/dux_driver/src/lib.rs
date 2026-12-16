@@ -917,6 +917,7 @@ fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Pro
             },
             span,
         },
+        has_body: true,
         span,
     }));
     Program {
@@ -1248,7 +1249,7 @@ fn link(
             format!("cannot run the linker `{linker}`: {e}"),
         )
         .with_note(
-            "set DUX_LINKER to pick a linker; DESIGN.md 6.3 expects clang",
+            "set DUX_LINKER to pick another linker; clang is the one this compiler asks for",
         )])
     })?;
     if !status.success() {

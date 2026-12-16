@@ -370,7 +370,7 @@ impl Key for f64 {
     }
 }
 
-// The prelude: ordinary Dux, read into every program (DESIGN 3.1). `Option`
+// The prelude: ordinary Dux, read into every program. `Option`
 // and `Result` are the two predeclared enums; everything else the language
 // uses through them is written here, in the language.
 // `HashMap<K, V>` is the prelude's open-addressing table: three parallel
@@ -556,8 +556,7 @@ impl HashMap<K: Key + Eq, V> {
     }
 }
 
-// `List<T>` is a growable array written against the context, as DESIGN D13
-// asks: the storage comes from `make` and goes back with `del`, and nothing
+// `List<T>` is a growable array written against the context: the storage comes from `make` and goes back with `del`, and nothing
 // here is a builtin.
 struct List<T> {
     items: []T,
@@ -608,6 +607,16 @@ impl List<T> {
     // allocation.
     fn slice(self) -> []T {
         return self.items[0..self.count]
+    }
+
+    // The walk over a `List`'s items, in order, without copying it: the short
+    // way to write `for word in names.iter() { }`. The walk holds a view of
+    // the filled prefix, so a `List` grown or destroyed mid-walk leaves the
+    // walk holding memory that is no longer the list's — the standing rule for
+    // views, and the reason the walk is its own value rather than a permanent
+    // hole punched in the `List`.
+    fn iter(self) -> ListWalk<T> {
+        return ListWalk<T> { items: self.slice(), at: 0 }
     }
 
     // The storage is one block from the context; handing it back early is the
@@ -714,6 +723,26 @@ impl List<T> {
         }
         del(self.items)
         self.items = taller
+    }
+}
+
+// Where a walk over a `List` has got to. `list.iter()` makes one at the
+// front, and a `for .. in` walks it by asking `next` for the item after the
+// one it gave last, stopping at the first `None`.
+struct ListWalk<T> {
+    items: []T,
+    at: usize,
+}
+
+impl ListWalk<T> {
+    // The next item, and `None` once the walk has run past the last one.
+    fn next(self: *ListWalk<T>) -> Option<T> {
+        if self.at >= self.items.len() {
+            return None
+        }
+        got := self.items[self.at]
+        self.at += 1
+        return Some(got)
     }
 }
 

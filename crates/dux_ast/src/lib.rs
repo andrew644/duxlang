@@ -30,6 +30,8 @@ pub enum InterpolationPart {
 pub enum StrKind {
     Utf8,
     Raw,
+    /// Three quotes at each end: the text between them, exactly as written.
+    Triple,
     CString,
     Interpolated,
 }
@@ -555,6 +557,17 @@ pub enum Expr {
     /// the call it is passed to, in order (README rule 10).
     InterpString {
         parts: Vec<InterpolationPart>,
+        /// Written between three quotes (`$""".."""`), which is how one that runs
+        /// over lines, or holds a quote inside a hole, is written.
+        triple: bool,
+        span: Span,
+    },
+    /// An argument written with the name of the parameter it stands for
+    /// (`pow(base=5, exponent=2)`). The name is matched where the callee's
+    /// parameters are known; everywhere else this is the value it carries.
+    NamedArg {
+        name: Ident,
+        value: Box<Expr>,
         span: Span,
     },
     If {
@@ -592,6 +605,29 @@ pub enum Expr {
         operand: Box<Expr>,
         span: Span,
     },
+    /// `a.?b.c`: the rest of a chain written through an `Option`. When what
+    /// stands before `.?` holds nothing the chain holds nothing, and the rest
+    /// is never reached; when it holds a value, the rest is written on that
+    /// value. The answer is an `Option` either way, so a chain that ends in an
+    /// `Option` answers with that one rather than a box around it.
+    Chain {
+        source: Box<Expr>,
+        rest: Box<Expr>,
+        span: Span,
+    },
+    /// Where the value an `Option` may hold stands in the rest of a chain:
+    /// written by `.?`, never written by hand.
+    Held {
+        span: Span,
+    },
+    /// `a ?? b`: what `a` holds, or what was written to stand in when it holds
+    /// nothing. The stand-in is read only when there is nothing to take, so it
+    /// may do the work a plain argument would have done for nothing.
+    Coalesce {
+        held: Box<Expr>,
+        otherwise: Box<Expr>,
+        span: Span,
+    },
     /// A type written where a value goes, and only `new` and `make` read
     /// it: `make(Option<rawptr>, 4)` names a type, and the parser says so.
     TypeLit {
@@ -627,6 +663,7 @@ impl Expr {
             | Expr::Path { span, .. }
             | Expr::StructLiteral { span, .. }
             | Expr::InterpString { span, .. }
+            | Expr::NamedArg { span, .. }
             | Expr::CondBinding { span, .. }
             | Expr::Match { span, .. }
             | Expr::If { span, .. }
@@ -635,6 +672,9 @@ impl Expr {
             | Expr::Binary { span, .. }
             | Expr::Cast { span, .. }
             | Expr::Try { span, .. }
+            | Expr::Chain { span, .. }
+            | Expr::Held { span, .. }
+            | Expr::Coalesce { span, .. }
             | Expr::TypeLit { span, .. }
             | Expr::Paren { span, .. }
             | Expr::Error { span } => *span,
@@ -753,6 +793,10 @@ pub struct Block {
 pub struct Param {
     pub name: Ident,
     pub ty: Type,
+    /// What the parameter stands for when the call leaves its argument out:
+    /// `fn log(message: string, level: Level = Level::Info)`. Only the last
+    /// parameters are written this way, and only they may be left out.
+    pub default: Option<Box<Expr>>,
     pub span: Span,
 }
 
@@ -767,6 +811,11 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub return_ty: Option<Type>,
     pub body: Block,
+    /// Whether the declaration wrote a body at all. An `extern` block declares
+    /// a function whose body lives in another library and a trait's bare method
+    /// asks for one, so neither has a body to read; a body written `{ }` is
+    /// there and does nothing.
+    pub has_body: bool,
     pub span: Span,
 }
 

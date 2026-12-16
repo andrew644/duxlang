@@ -1,0 +1,52 @@
+//@stderr_empty
+// `found() ?? stand_in` answers with what `found()` holds, or with `stand_in`
+// when it holds nothing. The stand-in is read only on the path that needs it,
+// so work written there — making a value, calling a function — happens only
+// then. A stand-in written as an `Option` keeps the answer an `Option`, which
+// is what lets a row of them be written one after another.
+package main
+
+struct Counter {
+    total: i64,
+}
+
+fn picked(which: i64) -> Option<Counter> {
+    if which == 1 {
+        return Some(Counter { total: 7 })
+    }
+    return None
+}
+
+fn loud() -> i64 {
+    println("making one")
+    return 9
+}
+
+fn made() -> Option<i64> {
+    println("making an Option")
+    return Some(11)
+}
+
+fn shown(label: string, choice: Option<i64>) {
+    match choice {
+        Some(v) => println($"{label} holds {v}"),
+        None => println($"{label} holds nothing"),
+    }
+}
+
+fn main() {
+    println($"taken={picked(1).?total ?? 0}")
+    println($"stood in={picked(2).?total ?? 0}")
+    println($"no work when taken={picked(1).?total ?? loud()}")
+    println($"work when empty={picked(2).?total ?? loud()}")
+    shown("a row that stops", picked(1).?total ?? made())
+    shown("a row that keeps going", picked(2).?total ?? made())
+    shown("a row that ends empty", picked(2).?total ?? made_none())
+    println($"ends at a value={picked(2).?total ?? made_none() ?? 0 - 1}")
+    total := picked(2).?total ?? loud()
+    println($"bound={total}")
+}
+
+fn made_none() -> Option<i64> {
+    return None
+}

@@ -94,6 +94,16 @@ Consequences, all decided:
 - **Prelude.** `std/prelude` is imported implicitly into every file: `Option`, `Result`, `List`,
   `String`, `HashMap` and the inherent methods on primitives (`len`, `push`, `unwrap`, …). It is
   ordinary Dux source, not compiler magic, apart from the two predeclared enums in §4.5.
+- **Comments are trivia, and both spellings of them.** `//` runs to the end of its line and
+  `/* */` runs over as many lines as it takes, holding another `/* */` inside it, so a block of
+  code may be commented out without editing the comments it contains. Neither is a string: a
+  quote inside a comment is comment, and a slash inside a string is text. A `/*` whose `*/`
+  never arrives is `E0009`, said once at the `/*` that opened it, and the rest of the file is
+  read as comment so everything before the mistake is still checked. A newline written inside a
+  `/* */` is still a newline: it ends the statement it sits in, exactly as one written outside
+  a comment would. The formatter keeps every comment, and keeps a `/* */` line for line — it
+  moves the block to the indentation of the code around it and leaves the lines beneath it where
+  they stood beside the `/*`.
 - **No significant whitespace, and no required semicolons.** A statement ends at a newline, at
   `;`, or at the enclosing `}`; `;` is accepted and is *required* to separate clauses that share a
   line (a `for` header, two statements on one line). The lexer records only "a newline preceded this
@@ -128,7 +138,7 @@ fn area(s: Shape) -> f32 {                     // single return value
 fn load(name: string) -> Result<Shape, string> { // parameterised error, no global error set
     match parse(name) {
         Ok(s)  => return Ok(s),
-        Err(e) => return Err($"cannot load {name}: {e}"),   // no `?` sugar yet: match + return
+        Err(e) => return Err($"cannot load {name}: {e}"),   // match + return says the whole walk
     }
 }
 
@@ -147,18 +157,24 @@ Summary of the surface (details and rationale in `example/README.md`):
 | declaration | `fn name(a: T) -> R { }`, `struct S { }`, `enum E { A, B(T) }`, `type A = B`, `const` (compile time), `global` (storage) |
 | tables | `const WORDS: [u32; 3] = [1, 2, 3]` and `global SCRATCH: [u8; 4] = [0; 4]` — an array is a value, so it is a `const` too (D31) |
 | binding | `x := e` inferred · `x: T = e` explicit · `x: T` zero-initialised · `x = e` assigns (no `let`, no `mut`: bindings are mutable) |
+| arguments | `pow(5, 2)` · `pow(base=5, exponent=2)` — a name says which parameter a value stands for, and stands where that parameter was written (D46) |
+| defaults | `fn log(m: string, n: i64 = 1)` · `log("hi")` — the last parameters may be written with what they stand for, and a call leaves them out (D47) |
 | generics | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `fn zeros<const N: usize>()`, call `zeros<4>()` |
 | methods | `impl S { fn m(self) -> R, fn set(self: *S, …) }`, call site auto-`&` for pointer receivers |
 | pointers | `&x` address-of, `*p` load/store, `p.field` auto-deref, `p + 1` arithmetic, `rawptr` untyped |
 | optionality | `*T` never null; `Option<*T>` is the only nullable pointer; `None` is the only null |
+| reaching through | `found().?name` · `found().?deep.?value` — what follows `.?` is walked only when the `Option` holds something, and the chain answers with an `Option` (D48) |
+| standing in | `total := found().?value ?? 0` · `first() ?? second() ?? 0` — what was written after `??` stands in for an `Option` that holds nothing, and is read only then (D49) |
+| propagation | `x?` unwraps an `Option`/`Result` where it stands and hands the failure back out of the function; `or else` and friends remain unwritten |
 | patterns | condition position takes a pattern: `if Some(x) := opt { }`, `for Some(node) := cursor { }` — runs on match, binds the payload, else falls through |
 | aggregates | `[T; N]` array (value), `[]T` slice `{ ptr, len }`, `&arr`, `&arr[a..b]`, `(A, B)` tuple |
-| control flow | `if`/`else if`, `for cond` (a `bool` loop — there is no `while`), `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for _ in 0..n`, `for _ in 0..=n`, `for { }` / `loop`, `break`, `continue`, `defer` |
+| control flow | `if`/`else if`, `for cond` (a `bool` loop — there is no `while`), `for init, cond, step`, `for v in xs`, `for i, v in xs`, `for item in walk` (anything that hands out one item at a time, D43), `for _ in 0..n`, `for _ in 0..=n`, `for { }` / `loop`, `break`, `continue`, `defer` |
 | expressions | `match` and `if … else` are expressions in value position, statements elsewhere |
 | bitwise | `a & b` meet · `a \| b` join · `a ^ b` differ · `~a` turn over · `a << n` / `a >> n` step — whole numbers only, and tighter than the comparisons (D30) |
 | operators | on the built-in types every operator keeps the rules the lattice gives it (D30); on a `struct` or `enum` it is answered by an `impl` of its trait — `Add<Rhs, Out>` … `Neg`, `Eq.same` for `==`/`!=`, `Ord.less` for the ordering (D40) |
 | sum types | `match v { E::A => …, E::B(x) => …, 1..=3 => …, x if x < 0 => …, _ => … }` |
-| strings | `"…"`, `r"…"`, `c"…"` (NUL-terminated), `$"…{}…{name}…"` interpolation, `+` allocates |
+| numbers | `1_024` decimal · `0xff_00` hexadecimal · `0b11011` binary · `_` spaces the digits — an integer literal is untyped until it meets a type (D44) |
+| strings | `"…"`, `r"…"`, `c"…"` (NUL-terminated), `"""…"""` (several lines, exactly as written), `$"…{}…{name}…"` interpolation, `$"""…"""` the same over lines, `+` allocates |
 | conversion | implicit iff lossless; otherwise `expr as T`, always written |
 | attributes | `#[repr(C)]`, `#[no_context]`, `#[cc("stdcall")]`, `#[link(name = "m")]`, `#[test]` |
 | C import | `#[c_include("h")] #[c_link("…")] #[c_flag("…")] mod ns;` plus `extern "C" { … }` |
@@ -169,8 +185,8 @@ Deliberate deviations from Rust, so nobody is surprised later: no `&`/`&mut` ref
 (one non-null `*T`), no unsized `[T]` (`[]T` is a value), no `impl Trait`/generics-on-traits,
 no `Drop` (use `defer`), no `unsafe`, no `match` ergonomics that require deref patterns.
 
-Deferred, additive, and *not* to be invented by the compiler: error sugar (`?` / `or else` /
-`or_return`), integer-backed `enum` with discriminants for C enums and bitflags, indexed
+Deferred, additive, and *not* to be invented by the compiler: the rest of the error sugar
+(`or else` / `or_return`), integer-backed `enum` with discriminants for C enums and bitflags, indexed
 format holes `{0}`, format specs (`{:>8.2}`), `pub` visibility, bit fields, C `union`.
 
 ### 3.3 Grammar sketch (EBNF-lite, v1 surface)
@@ -234,6 +250,12 @@ backtracking beyond a two-token `peek`. Immutable AST in arenas is a paid-for co
 - Integer literals are untyped constants that unify with any integer type whose range holds
   them, then default to `i32` (float literals default to `f64`). Constants keep their
   untyped-ness through arithmetic, so `KI + 1` adapts to `usize`.
+- A whole number says which base it is written in (D44): decimal, `0x`/`0X` for hexadecimal
+  and `0b`/`0B` for binary — `0b11011` is `27` — and `_` may be written between digits to
+  space them out (`0b1010_0101`). The base is only how the digits are written: what the
+  checker and the machine see is the number, and an untyped literal in any base pours into
+  any integer type whose range holds it. A digit the named base cannot hold (`0b102`) is the
+  program's mistake and is said where it is written.
 - Character literals are untyped integer constants too (`'0'` adapts to `u8` when compared to
   a byte). `[OPEN-13]` confirm `rune` vs `u8` default.
 - **Overflow:** trap in debug (`dux run`, default), wrap in release (`--release`), flag
@@ -279,8 +301,10 @@ enum Shape { Circle(f32), Rect { w: f32, h: f32 }, Empty }
 - Layout: `{ tag: T, payload: align(N) [max_size]byte }`, tag defaults to `u16`, overridable
   with `#[repr(u8)]` / `#[repr(i32)]`. `[OPEN-2]` default width vs smallest-fitting inference.
 - Variant indices are declaration order, stable per source file.
-- `match` must be exhaustive; `_ =>` or an `else =>` tail makes it total. Non-exhaustive
-  without a wildcard is an error (`E0133`), demotable to a warning by flag only.
+- `match` must be exhaustive; `_ =>` or an `else =>` tail makes it total. A pattern that
+  tests a value inside what a variant carries reaches only part of it, and the rest is owed
+  (D42). Non-exhaustive without a wildcard is an error (`E0133`), demotable to a warning by
+  flag only.
 - Pattern conditions — `if P := e { … }`, `for P := e { … }` — desugar to `match` with a
   non-matching fallthrough arm. They are in v1 because `Option` is the only null, so single
   variant probing is the most common shape in the language. (Owner's syntax, round 2.)
@@ -304,10 +328,21 @@ enum Result<T, E> { Ok(T), Err(E) }
 - Predeclared in universe scope as *ordinary* enums: same layout rules, same `match` rules, no
   codegen special case beyond the niche in §4.3. `List`, `String` and `HashMap` arrive via the
   prelude (§3.1) and are plain stdlib code.
-- **No error sugar in v1** (D11): propagation is `match … { Err(e) => return Err(…), … }`, and
-  `return` type-checks as `never` so it fits an arm. `?`, `or else`, `or_return`, `or_break`,
-  `or_continue` are a deliberate later, additive step — `[OPEN-5]` which spelling, which
-  milestone.
+- **Three ways of walking an `Option` are written, and only three.** `?` unwraps where it stands
+  and hands the failure back out of the enclosing function (D11 reversed: the spelling is the one
+  that was always meant to be additive). `.?` (D48) reaches *through* instead of out:
+  `found().?name` walks what follows the mark only when something is held, and answers with an
+  `Option` wherever it stands. `??` (D49) stands *beside* it: `found() ?? 0` answers with what is
+  held, or with what was written to stand in, and reads the stand-in only when there is nothing to
+  take. `or else`, `or_return`, `or_break`, `or_continue` remain a deliberate later step —
+  `[OPEN-5]` which spelling, which milestone.
+- **The marks do not cross (D50).** `?` hands back the failure it was handed, so it is written only
+  where the enclosing function answers with that same failure — or with one a written `impl From`
+  teaches it to become. `?` on an `Option` in a function that owes a failure is refused: a `None`
+  carries no reason to hand over. `?` on a `Result` in a function answering with an `Option` is
+  refused too, because the reason would be dropped on the way out. Each says so where it is
+  written, and names the way out: `??` or a written `match` for the first, a `match` or a `Result`
+  answer for the second.
 - `Result<T, E>` may carry `E = ()` for fallible-but-stateless operations; no global error set
   exists, so a function that cannot fail never lies about its return type.
 - Unused `Result` / `Option` result = **warning** by default, error under `-D unused-result`.
@@ -330,11 +365,14 @@ enum Result<T, E> { Ok(T), Err(E) }
 
 ### 4.7 Functions, methods, contexts
 
-- `fn name(a: T, b: U) -> R`; no function overloading, no default arguments; `_` parameter means unused. Operators are overloaded on a type of the program's own by implementing its operator trait (D40); `fn` names are not overloaded at all.
-- **A definition carries its body.** A `fn` written in Dux — at the top level or in an `impl` —
-  has a block with at least one statement. A body with nothing in it compiles to nothing and
-  leaves every call to it without a symbol, so the checker refuses it (`E0206`) and a function
-  that does nothing says `return`. A function that lives outside Dux is *declared* without a
+- `fn name(a: T, b: U) -> R`; no function overloading; the last parameters may be written with what they stand for, which a call may then leave out (D47); `_` parameter means unused. Operators are overloaded on a type of the program's own by implementing its operator trait (D40); `fn` names are not overloaded at all.
+- **A definition carries its body, and a blank body says do nothing.** A `fn` written in Dux —
+  at the top level or in an `impl` — is written with a block, and a block with nothing in it
+  compiles to a function that does nothing and comes back: every call reaches a real symbol.
+  A function that promises a value still owes one, so a blank body under `-> i32` is refused
+  where the paths run out. A trait reads the same distinction: `fn shout(self) { }` is a
+  default that does nothing, `fn shout(self)` with no block at all is the requirement every
+  `impl` answers. A function that lives outside Dux is *declared* without a
   body, and only inside an `extern "C" { }` block — a body written in one is refused too, since
   the block has just disclaimed it.
 - Methods in `impl` blocks. Receivers: `self` (by value copy) and `self: *T` (pointer). A call
@@ -563,7 +601,7 @@ dux version | --target=<triple> | -I | -L | -l | -D | -D unused-result
 - Manifest `dux.mod`, TOML: `[package] name, version, dux = "0.1"`, `[deps]`, `[cdeps]`.
   Single-file programs need no manifest. `[OPEN-17]`
 - Diagnostics are machine-parseable and stable:
-  `src/app.dux:12:9: error[E0133]: match is not exhaustive: variant \`Shape::Polygon\` is not handled`
+  `src/app.dux:12:9: error[E0133]: non-exhaustive patterns: \`Shape::Rect { .. }\` is not covered`
   with a source snippet and caret spans (`miette` + `codespan-reporting`).
 - Every diagnostic code gets a file in `docs/diagnostics/E0133.md`, which doubles as the
   language spec by example and as the negative-test index.
@@ -618,12 +656,15 @@ tests/e2e/
 | `E0006` | unexpected end of input | parser |
 | `E0007` | syntax is valid but this build cannot compile it yet — *milestone* limitation, never a language verdict | parser/codegen |
 | `E0008` | statement not terminated (`;` or newline required) | parser |
+| `E0009` | a `/* */` comment is missing its closing `*/` | lexer |
 | `E0100` | no `main` | program shape |
 | `E0101` | `main` has the wrong signature | program shape |
 | `E0110` | name is not declared in this scope | resolver |
 | `E0111` | duplicate definition (top level or parameter) | resolver |
 | `E0112` | call supplies the wrong number of arguments | resolver |
 | `E0113` | the name belongs to another module and is not `pub` | resolver |
+| `E0114` | an argument wears a name no parameter of the callee answers to | resolver/checker |
+| `E0115` | a default is written where it cannot stand, or an argument with nothing to stand in for it is left out | resolver/checker |
 | `E0133` | a `match` leaves a value unhandled | checker |
 | `E0200` | implicit conversion would lose information; write `as` | checker |
 | `E0201` | type mismatch (argument, return, operand, arms) | checker |
@@ -631,7 +672,6 @@ tests/e2e/
 | `E0203` | assignment to a `const` | checker |
 | `E0204` | literal or constant does not fit its target integer type | checker |
 | `E0205` | `#[align]` did not name one power-of-two byte count | codegen |
-| `E0206` | the body of a function is blank; a function that lives elsewhere is declared in an `extern` block | checker |
 | `E0207` | a record value leaves one of its fields unwritten | checker |
 | `E0300` | a bound asks a type for a trait it does not stand behind | checker |
 | `E0301` | an `impl` does not answer what its trait asks | checker |
@@ -782,8 +822,19 @@ registry, hot reload.
 | D35 | **The standard library's rules are stated once.** A result is either a **view** — borrowed, allocated by nothing, never `del`'d — or **owned**, and the function's comment says which in its first word. Every collection belongs to the caller; a function that would only append takes `into: *List<T>` and returns nothing. A function that allocates nothing is `#[no_context]`, which is what gives it an address, and the address is what a comparator or predicate is passed as — so an algorithm comes in whichever of two shapes fits: **operator-driven** (`min<T>`, `sort_ascending<T>`), reading `<` and `==` straight, or **callback-driven** (`find_if<T>`, `sort<T>`), taking a named `#[no_context]` function, which is the shape text and records use. Failure is a value — `Option` where the answer may be missing, `bool` for a question, `panic` only through `unwrap`/`expect`/`assert`. Byte classes are ASCII and total; rune walks decode in place and allocate nothing. Sorts are stable; searches state their precondition in one line | decided |
 | D36 | **`duxc run` gives the program its stdin, and the harness names the surroundings.** The child inherits the parent's stdin, so `duxc run solution.dux --release < input.txt` works — which is how a program that reads its input from a pipe is compiled, run and tested by the compiler driver at all. The e2e fixtures gained `//@stdin <file>` and `//@cwd <dir>` (both resolved under `tests/e2e/`), and the release road honours them the way it honours `//@args`, so "the file, as lines" and "all of stdin" are pinned behaviour, not aspirational ones | decided |
 | D37 | **`for` is the only loop keyword that tests anything.** A loop over a condition is `for cond { }` — the head is a `bool`, or a pattern that binds (`for Some(node) := cursor { }`) — and `while` is gone. One keyword now owns the whole family, read the same way each time: what is written before the `{` is what the loop runs on, whether that is a condition (`for full(bag)`), a counter (`for i := 0, i < 3, i += 1`), or what the collection gives up (`for v in xs`); `for { }` tests nothing and runs until its body says stop. `while` stays **reserved** so an old program is refused by name — *there is no `while`: a loop over a condition is written `for cond { }`* — rather than read as an identifier it has never seen | decided (owner) |
-| D38 | **A definition carries its body.** A `fn` written in Dux — at the top level or in an `impl` — has a block with at least one statement. A body with nothing in it compiled to nothing, so a call to it was a promise the object file never kept and the link was where a program found out; the checker says it instead — *the body of `quiet` is blank* (`E0206`) — and a function that does nothing says `return`. A function that lives outside Dux is **declared** without a body, and only inside an `extern "C" { }` block: `fn quiet();` is refused outside one, and a body written inside one is refused too, because the block has just said the body is somebody else's | decided (owner) |
+| D38 | **A definition carries its body, and a blank one says do nothing.** A `fn` written in Dux — at the top level or in an `impl` — is written with a block; `{ }` compiles to a function that does nothing and comes back, so every call reaches a symbol of its own. A body that runs out under a declared result is still refused — *not all paths return a value from `value`* — because doing nothing cannot hand over a number. A trait reads the same line: `{ }` is a default that does nothing, no block at all is the requirement every `impl` answers. A function that lives outside Dux is **declared** without a body, and only inside an `extern "C" { }` block: `fn quiet();` is refused outside one, and a body written inside one is refused too, because the block has just said the body is somebody else's. (This row once refused a blank body outright, `E0206`; the owner reopened it and the blank body is a nop now. `E0206` is retired and its number stays unspent.) | decided (owner) |
 | D40 | **An operator reaches its trait on a type of the program's own.** The lattice answers first — D30 is untouched: numbers, text and pointers keep the operators they always had, checked and lowered by the compiler — and a `struct` or `enum` that asks an operator asks its trait: `+ - * / %` of `Add<Rhs, Out>`…`Rem`, `== !=` of `Eq` and the ordering ladder of `Ord.less`, `& | ^ << >>` of `BitAnd`…`Shr` with `~` of `Not`, unary `-` of `Neg`. The traits are **loose**: the right-hand type and the result are parameters, so one type answers one operator several ways — `Mul<f32, Vec3>` scales a vector and `Mul<Vec3, f32>` measures it — and the `impl` is chosen per call by (Self, Rhs). Coherence gives one `impl` per (trait, Self, arguments), so no call is ambiguous; an untyped literal pours into a numeric `Rhs` and *more than one answer here* (`E0403`) refuses the call when two `impl`s could give it, *no `impl` answers it* (`E0401`) when none does. `impl Eq` is how a type says what equal means — there is no structural comparison behind it. Compound forms (`+=` … `>>=`) step through the same door; there are no user-defined operators and no operator `impl` for a built-in. (D39, the traits decision itself, is still the owner's to log; the machinery this decision rides on is built.) | decided (owner) |
+| D41 | **A comment is written two ways, and the formatter keeps both.** `//` runs to the end of its line; `/* */` runs over as many lines as it takes and **holds another `/* */` inside it**, so a block of code may be commented out without editing the comments it already contains. A comment is never a string and a string is never a comment: a quote inside a comment is comment, a slash inside a string is text. A `/*` whose `*/` never arrives is `E0009`, said once at the `/*` that opened it, with the rest of the file read as comment so everything before the mistake is still checked. A newline written inside a `/* */` is still the newline the reader pressed: it ends the statement it sits in, exactly as one written outside a comment does. Neither spelling is discarded — the formatter re-emits every comment, and a `/* */` keeps its lines: the block moves to the indentation of the code around it and the lines beneath it keep the place they had beside the `/*` | decided (owner) |
+| D42 | **A `match` owes every value its subject can hold, and a pattern reaches only as far as it is written.** Naming a variant reaches it whole. Testing a value inside what the variant carries — `Status::Warn(1)`, `Flag(true)`, `Rect { w: 1.0, .. }` — reaches part of it, so the rest is owed (`E0133`), and the hole is spelled as the arm that would close it: `Status::Warn(_)`, `Status::Fail(false)`, `Shape::Rect { .. }`, `Option::Some(None)`. A `bool` a variant carries is enumerated like a sum of two values, so `Flag(true)` alone owes `Flag(false)`. What the checker does not walk is the combination of values a variant that carries more than one thing can hold: an arm that tests two of them at once, or arms that test different ones, is taken to reach the whole variant — saying more than it checked would be a lie | decided |
+| D43 | **A `for .. in` walks a value that hands out its items one at a time.** A range, an array, a slice and a string are made of places and are walked as they always were. Anything else is walked by asking it: the loop holds the value in a place of its own and asks it for the next item until the answer comes back `None`, binding the loop variable to whatever each `Some` carried. So a walk is any value with a `next` that answers `Option<T>` and takes `self` **by pointer** — one that took `self` by value would be handed a fresh copy every round and never get past the first item, which is a loop that never ends, and the checker refuses to compile it. `for i, v in walk` is refused too: a walk has no places to count. What the loop turns into is the loop and the `match` a program would write by hand, so `break`, `continue` and `defer` keep the rules they already had. `List.iter()` is the standard library's walk; it holds a view of the filled prefix, so a `List` grown or destroyed mid-walk leaves the walk holding memory that is no longer the list's — the standing rule for views, not a new hole | decided |
+| D44 | **A whole number says which base it is written in.** Decimal keeps no prefix; `0x`/`0X` writes hexadecimal and `0b`/`0B` writes binary, so `0b11011` and `27` are two spellings of one value, and `_` may be written between any two digits to space them out (`0b1010_0101`, `0xff_00`, `1_024`). The base is only how the digits are written: what the checker sees is the number, which stays untyped and pours into any integer type that holds it (D17), and a number that reaches past `u128` is refused whichever base it was written in. A digit the named base cannot hold — the `2` of `0b102` — is refused where it is written, with the part that is not the number named: the compiler does not read `0b102` as `0b1` and leave the `2` to be someone else's problem | decided |
+| D46 | **An argument may be written with the name of the parameter it stands for.** `pow(base=5, exponent=2)` says out loud which value is which, which is worth the syntax whenever two parameters share a type. The name is checked where the callee is known — a function, a method (whose receiver was written before the dot and is never named), a generic, a trait method, a C declaration — and a name that no parameter answers to, or one standing where another parameter was written, is refused where it is written. Nothing else changes about a call: the arguments keep the order the parameters were written, because that is the order their values are computed in, and a name is a check on that order rather than a way of shuffling it. Names are optional, and any argument may wear one beside arguments that wear none. Three things are refused rather than guessed at: a call through a value (a function pointer carries no parameter names), a built-in word, and a variant constructor (a payload is a type, and a payload written with fields is written with braces). Nothing is offered for skipping a parameter by name: a name stands where its parameter was written, and D47 lets a call leave out only the last arguments | decided |
+| D45 | **A text may be written over several lines.** `"""…"""` holds a `string` across as many lines as it takes, and `$"""…"""` does the same with holes in it. What is written between the marks *is* the text: no escape is read (`\n` is a backslash and an `n`), a quote that comes one or two at a time is text, indentation is text, and the only thing that closes the text is three quotes in a row. A newline inside the marks is therefore text and not the end of the statement, which is what makes the spelling legible at all: one call may hold a whole banner, template, or expected output. The plain `"…"` keeps escaping and keeps ending at the first quote on its line, so a hole in `$"…"` still cannot hold a string literal — between three marks it can, because nothing there ends the text early. Two things are deliberately not offered: no way to end the text with a quote written flush against the closing marks (a space, or a concatenation, says it), and no triple single quotes, which would be a second spelling of the first with nothing to answer for | decided |
+| D47 | **A parameter may be written with what it stands for.** `fn log(message: string, times: i64 = 1)` answers `log("hi")`, `log("hi", 2)` and `log("hi", 2, true)`. A default is written where the function was written, so what stands in it names a constant, a global or a call — never a parameter of the same function, which no call has supplied yet. Defaults go last in the parameter list, because a call leaves out the *end* of its argument list and nothing else; a parameter written without a default after one written with a default is refused where it is written. What a default holds is made again for every call, at the place the call stands, so nothing written there is shared between two calls, and a name inside it is read as the function wrote it rather than as the caller happens to name things. A default needs a body to stand in for: a trait's method declaration, an `impl` of a trait, and a C declaration take none, because there it is the interface rather than the body that says what a call owes; a function written with type parameters takes none either. A call that leaves out an argument with nothing to stand in for it is told which one it owes, by name and type | decided |
+
+| D48 | **A chain may be written through an `Option`.** `found().?name` walks whatever follows `.?` only when the `Option` holds something: where it holds nothing the chain holds nothing, and nothing past the mark is reached. A chain answers with an `Option` of whatever its last step reached — and when that is itself an `Option`, with that one rather than a box around it, which is what lets `.?` be written again in the same expression. Nothing walks out of the enclosing function, which is the whole difference from `?`: a chain is worth writing where nothing returns an `Option`, `main` included. What follows the mark is read exactly as the same steps written plainly are, so a field that is not there is said where it was written. `.?` needs an `Option` to reach through — a `Result` hands its failure back with `?`, and nothing else holds a value to reach for. A chain answers with a value rather than a place, so nothing is written *through* it; a statement boundary ends a chain, and a mark with nothing after it is refused where it stands | decided |
+| D49 | **What an `Option` does not hold may be stood in for.** `found() ?? 0` answers with what the `Option` holds, or with what was written after the mark when it holds nothing. The stand-in is read only on the path that needs it, which is what makes it worth writing where standing in does work — making a value, calling something that prints or allocates — rather than paying for a value that is thrown away. A stand-in written as an `Option` keeps the answer an `Option`, which is what lets `first() ?? second() ?? 0` be written as one row: each mark stands in for the one before it, and the last answers with a value. Only an `Option` is stood in for. A `Result` failure is not nothing, it carries a reason, so `tried() ?? 0` is refused where it is written and told to `match` the failure or hand it back with `?` — a language that warns when a `Result` is dropped silently would contradict itself otherwise. `??` sits below every other operator, so each side reads as a whole expression, and a statement boundary ends the row: what comes on the next line is a new statement, not more standing in | decided |
+| D50 | **`?` walks a failure out, and nothing more.** The mark takes what stands behind it — the payload of a `Result`, the value of an `Option` — and hands the failure out of the enclosing function unchanged: the same failure type, or one a written `impl From` teaches it to become. It is written wherever a failure is worth handing back: in a binding, as a statement of its own, inside a loop, inside a nested block, inside a hole of an interpolated text. A `defer` written in that function runs on the way the mark walks out, as it does on every other way out. Two crossings are refused rather than guessed at. An `Option` walked out by `?` from a function that owes a failure has no reason to hand back, and an error saying nothing is worse than no error; a `Result` walked out by `?` into a function answering with an `Option` would have to drop the reason it carries, which is the one thing this language warns about elsewhere. Both are said where they are written, with the way out named — `??` (D49) or a written `match` for the first, a `match` or a `Result` answer for the second | decided |
 
 ---
 
@@ -797,7 +848,7 @@ registry, hot reload.
 2. `[OPEN-2]` Sum-type tag: default `u16` vs smallest fitting width.
 3. `[OPEN-3]` Checked/unchecked variant access naming (`v.to(Variant)`, `v.as(Variant)`).
 4. `[OPEN-4]` Integer-backed `enum` (discriminants, bitflags) — when does it come back?
-5. `[OPEN-5]` Which error sugar, and in which milestone (`?` / `or else` / `or_return` / `??`).
+5. `[OPEN-5]` Which error sugar remains, and in which milestone (`or else` / `or_return`); `?`, `.?` (D48) and `??` (D49) are written.
 6. `[OPEN-6]` Receiver spelling: `self: *T` vs `&mut self` vs `^T`; and auto-`&` at call sites.
 7. `[OPEN-7]` Function pointer type spelling `fn(i32) -> i32` vs Odin's `proc(…)`; closures ever?
 8. `[OPEN-8]` `loop { }` vs `for { }`; ranges `0..n` / `0..=n` in `for`.

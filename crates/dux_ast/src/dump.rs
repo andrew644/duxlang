@@ -150,7 +150,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 dump_type_params(&decl.type_params)
             );
             for method in &decl.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     out.push_str(&dump_signature(method, level + 1));
                 } else {
                     out.push_str(&dump_fn(method, level + 1));
@@ -239,14 +239,7 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
     let params = function
         .params
         .iter()
-        .map(|p| {
-            if p.name.name == "self" && matches!(&p.ty, Type::Named { name, .. } if name == "Self")
-            {
-                "self".to_string()
-            } else {
-                format!("{}: {}", p.name.name, dump_type(&p.ty))
-            }
-        })
+        .map(dump_param)
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -263,6 +256,20 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
             .unwrap_or_default(),
         dump_block(&function.body, level + 1)
     )
+}
+
+fn dump_param(param: &Param) -> String {
+    let written = if param.name.name == "self"
+        && matches!(&param.ty, Type::Named { name, .. } if name == "Self")
+    {
+        "self".to_string()
+    } else {
+        format!("{}: {}", param.name.name, dump_type(&param.ty))
+    };
+    match &param.default {
+        Some(value) => format!("{written} = {}", dump_expr(value)),
+        None => written,
+    }
 }
 
 fn dump_type_params(params: &[TypeParam]) -> String {
@@ -302,14 +309,7 @@ fn dump_signature(function: &FnDecl, level: usize) -> String {
     let params = function
         .params
         .iter()
-        .map(|p| {
-            if p.name.name == "self" && matches!(&p.ty, Type::Named { name, .. } if name == "Self")
-            {
-                "self".to_string()
-            } else {
-                format!("{}: {}", p.name.name, dump_type(&p.ty))
-            }
-        })
+        .map(dump_param)
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -623,6 +623,7 @@ fn dump_expr(expr: &Expr) -> String {
         Expr::Float { value, .. } => format!("{value}"),
         Expr::Str { text, kind, .. } => match kind {
             StrKind::Raw => format!("r\"{text}\""),
+            StrKind::Triple => format!("\"\"\"{text}\"\"\""),
             StrKind::CString => format!("c\"{text}\""),
             _ => format!("\"{text}\""),
         },
@@ -695,7 +696,7 @@ fn dump_expr(expr: &Expr) -> String {
             format!("({} := {})", dump_pattern(pattern), dump_expr(value))
         }
         Expr::Match { subject, arms, .. } => dump_match(subject, arms),
-        Expr::InterpString { parts, .. } => {
+        Expr::InterpString { parts, triple, .. } => {
             let body = parts
                 .iter()
                 .map(|part| match part {
@@ -709,7 +710,11 @@ fn dump_expr(expr: &Expr) -> String {
                     InterpolationPart::Hole { written: None, .. } => "{}".to_string(),
                 })
                 .collect::<String>();
-            format!("$\"{body}\"")
+            if *triple {
+                format!("$\"\"\"{body}\"\"\"")
+            } else {
+                format!("$\"{body}\"")
+            }
         }
         Expr::If {
             cond,
@@ -733,7 +738,22 @@ fn dump_expr(expr: &Expr) -> String {
         Expr::Cast { value, target, .. } => {
             format!("({} as {})", dump_expr(value), dump_type(target))
         }
+        Expr::NamedArg { name, value, .. } => {
+            format!("{}={}", name.name, dump_expr(value))
+        }
         Expr::Try { operand, .. } => format!("{}?", dump_expr(operand)),
+        Expr::Chain { source, rest, .. } => {
+            let reached = dump_expr(rest);
+            format!(
+                "{}.?{}",
+                dump_expr(source),
+                reached.strip_prefix('.').unwrap_or(reached.as_str())
+            )
+        }
+        Expr::Held { .. } => String::new(),
+        Expr::Coalesce {
+            held, otherwise, ..
+        } => format!("{} ?? {}", dump_expr(held), dump_expr(otherwise)),
         Expr::TypeLit { ty, .. } => dump_type(ty),
         Expr::Paren { inner, .. } => dump_expr(inner),
         Expr::Error { .. } => "<error>".to_string(),

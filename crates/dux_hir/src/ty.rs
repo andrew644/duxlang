@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::names::{argument_names, no_names_written, nothing_to_name};
 use crate::sums::{self, Payload, Shape};
 use dux_ast::{
     AssignOp, BinaryOp, Block, Decl, Expr, FieldPattern, ForKind, ImplDecl, MatchArm, Param,
@@ -425,21 +426,44 @@ fn payload_arity(payload: &Payload) -> usize {
 
 /// How far one arm's pattern reaches into a value. A variant is reached by
 /// naming it, and reaches no further than its own payload patterns go, which
-/// is what makes `Some(None)` one arm's worth of evidence about `Option<Option<T>>`
-/// rather than two.
+/// is what makes `Some(None)` one arm's worth of evidence about
+/// `Option<Option<T>>` rather than two.
 #[derive(Clone)]
 enum Cover {
     /// Nothing at all. The starting point, and the identity of a union.
     Nothing,
     /// Every value of the type: a binder, a wildcard, an `else`.
     Whole,
+    /// Some values the checker cannot name: a number matched against a
+    /// literal, a range. It is never every value of anything the language can
+    /// write a pattern for, which is why `Num(1.0)` alone leaves `Num(_)`
+    /// uncovered.
+    Some,
     /// These variants, each as far as the pattern written for it reaches.
     Parts(Vec<(String, Cover)>),
+    /// What one arm reaches of the several things one variant carries, in the
+    /// order the variant lists them.
+    Slots(Vec<Cover>),
+    /// The arms that each reached one variant part way, kept apart rather than
+    /// merged: `Pair(Color::Red, _)` and `Pair(_, Color::Green)` together reach
+    /// less than each of them reaches on its own.
+    Arms(Vec<Cover>),
 }
 
 impl Cover {
     fn one(variant: &str, payload: Cover) -> Cover {
         Cover::Parts(vec![(variant_of_name(variant).to_string(), payload)])
+    }
+
+    /// How far the patterns written inside a variant reach into what it
+    /// carries: one thing is reached as far as its own pattern reaches, and
+    /// several things are kept apart until the arms can be compared.
+    fn of_slots(mut reach: Vec<Cover>) -> Cover {
+        match reach.len() {
+            0 => Cover::Whole,
+            1 => reach.remove(0),
+            _ => Cover::Slots(reach),
+        }
     }
 
     /// What two patterns reach between them.
@@ -448,6 +472,25 @@ impl Cover {
             (Cover::Whole, _) | (_, Cover::Whole) => Cover::Whole,
             (Cover::Nothing, other) => other,
             (other, Cover::Nothing) => other,
+            (Cover::Arms(mut mine), Cover::Arms(theirs)) => {
+                mine.extend(theirs);
+                Cover::Arms(mine)
+            }
+            (Cover::Arms(mut mine), other) => {
+                mine.push(other);
+                Cover::Arms(mine)
+            }
+            (other, Cover::Arms(theirs)) => {
+                let mut mine = vec![other];
+                mine.extend(theirs);
+                Cover::Arms(mine)
+            }
+            (Cover::Slots(mine), Cover::Slots(theirs)) => {
+                Cover::Arms(vec![Cover::Slots(mine), Cover::Slots(theirs)])
+            }
+            (Cover::Slots(mine), other) => Cover::Arms(vec![Cover::Slots(mine), other]),
+            (other, Cover::Slots(theirs)) => Cover::Arms(vec![other, Cover::Slots(theirs)]),
+            (Cover::Some, _) | (_, Cover::Some) => Cover::Some,
             (Cover::Parts(mut mine), Cover::Parts(theirs)) => {
                 for (variant, payload) in theirs {
                     match mine.iter_mut().find(|(name, _)| *name == variant) {
@@ -465,9 +508,13 @@ impl Cover {
     fn names(&self) -> Vec<String> {
         match self {
             Cover::Parts(list) => list.iter().map(|(name, _)| name.clone()).collect(),
-            Cover::Whole => Vec::new(),
-            Cover::Nothing => Vec::new(),
+            _ => Vec::new(),
         }
+    }
+
+    /// Whether nothing is left out.
+    fn is_whole(&self) -> bool {
+        matches!(self, Cover::Whole)
     }
 }
 
@@ -518,7 +565,13 @@ impl Coverage {
                 .collect(),
         };
         if missing.is_empty() {
-            if !self.declared.is_empty() || matches!(self.reach, Cover::Parts(_)) {
+            if !self.declared.is_empty() {
+                return;
+            }
+            // An arm that names a variant of a type the checker cannot walk
+            // says nothing about the rest of them. Only when no arm reaches
+            // even part of the value is there something true to say.
+            if !matches!(self.reach, Cover::Nothing | Cover::Some) {
                 return;
             }
             checker.report(
@@ -553,7 +606,7 @@ impl Coverage {
                     .iter()
                     .map(|variant| format!("`{variant}`"))
                     .collect::<Vec<_>>()
-                    .join("`, `")
+                    .join(", ")
             ))
             .with_help(format!(
                 "ensure every value is handled: add {}",
@@ -590,17 +643,33 @@ impl Coverage {
     }
 }
 
-/// The variant half of a `Shape::Rect` spelling, or the name itself when the
-/// enum was left out.
-fn payload_is_empty(shape: &Shape, variant: &str) -> bool {
-    shape
-        .variant(variant)
-        .map(|(_, payload)| payload.is_empty())
-        .unwrap_or(true)
-}
-
 fn variant_of_name(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+/// A pattern for a variant with one of the things it carries left out: the
+/// value nobody reached in its place, and a wildcard in every other.
+fn filled(
+    variant: &str,
+    slots: &[(Option<String>, Ty)],
+    prefix: &str,
+    index: usize,
+    hole: &str,
+) -> String {
+    if let Some((Some(field), _)) = slots.get(index) {
+        let rest = if slots.len() > 1 { ", .." } else { "" };
+        return format!("{prefix}{variant} {{ {field}: {hole}{rest} }}");
+    }
+    let parts = (0..slots.len())
+        .map(|other| {
+            if other == index {
+                hole.to_string()
+            } else {
+                "_".to_string()
+            }
+        })
+        .collect::<Vec<_>>();
+    format!("{prefix}{variant}({})", parts.join(", "))
 }
 
 /// `Option<*T>`, for any pointer: the shape a C `T *` arrives as, and the
@@ -674,6 +743,15 @@ fn builtin_result(name: &str) -> Option<Ty> {
 #[derive(Clone)]
 struct Signature {
     params: Vec<Ty>,
+    /// The names the parameters were written with, so an argument may carry one
+    /// of them (`pow(base=5)`). A receiver is no argument's to name, so it is
+    /// not in here.
+    names: Vec<String>,
+    /// How many arguments a call must write. A parameter written with a
+    /// default may be left out, and only the last ones are written that way.
+    required: usize,
+    /// How the callee is known at the call site, in the words of a complaint.
+    spelled: String,
     result: Ty,
     /// An extern or generic function: the arguments are not checkable yet,
     /// but the call still has a result type.
@@ -762,6 +840,9 @@ struct GenericFunction {
     type_params: Vec<String>,
     const_params: Vec<String>,
     params: Vec<Type>,
+    /// The names the parameters were written with, for an argument that wears
+    /// one of them (`first(a=1)`).
+    names: Vec<String>,
     result: Option<Type>,
     /// What each type parameter must stand behind, by the name it is known
     /// by. A call that says what the parameter stands for answers for it.
@@ -818,6 +899,9 @@ pub(crate) struct Checker<'a> {
     /// hands back.
     coercions: Vec<(Ty, Ty)>,
     scopes: Vec<Vec<Context>>,
+    /// What the rest of a chain written with `.?` stands on: the value an
+    /// `Option` may hold, innermost first.
+    chains: Vec<Ty>,
     result: Ty,
     in_main: bool,
     /// The place an assignment is being read, so a value that does not fit it
@@ -831,6 +915,7 @@ impl<'a> Checker<'a> {
             program,
             home: String::new(),
             diagnostics: Vec::new(),
+            chains: Vec::new(),
             functions: HashMap::new(),
             methods: HashMap::new(),
             structs: HashMap::new(),
@@ -1005,6 +1090,11 @@ impl<'a> Checker<'a> {
                         type_params,
                         const_params,
                         params: function.params.iter().map(|p| p.ty.clone()).collect(),
+                        names: function
+                            .params
+                            .iter()
+                            .map(|p| p.name.name.clone())
+                            .collect(),
                         result: function.return_ty.clone(),
                     },
                 );
@@ -1036,8 +1126,16 @@ impl<'a> Checker<'a> {
             Some(ty) => self.resolve_type(ty),
             None => Ty::Unit,
         };
+        let names = function
+            .params
+            .iter()
+            .map(|param| param.name.name.clone())
+            .collect();
         Signature {
             params,
+            names,
+            required: crate::needed(function),
+            spelled: function.name.name.clone(),
             result,
             // A C declaration checks the arguments it declares; only what
             // comes past the written list — the `...` of it — goes unchecked.
@@ -1234,6 +1332,10 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         span: Span,
     ) -> Ty {
+        let named: Vec<&str> = generic.names.iter().map(|name| name.as_str()).collect();
+        for complaint in argument_names(name, &named, args) {
+            self.diagnostics.push(complaint);
+        }
         if generic.params.len() != args.len() {
             // The resolver counts the arguments of a call by name and says so;
             // the checker reads what it can and says nothing twice.
@@ -1529,18 +1631,148 @@ impl<'a> Checker<'a> {
         self.report(span, Diagnostic::error(c, message));
     }
 
+    /// What a chain written through an `Option` answers with. The thing before
+    /// `.?` must hold something for the rest to stand on; the rest is read on
+    /// the value it holds; and the answer is an `Option` of that — unless the
+    /// rest answered with an `Option` itself, which the chain hands along
+    /// rather than boxing twice.
+    fn through_chain(&mut self, source: &Expr, rest: &Expr, span: Span) -> Ty {
+        let held = self.infer(source);
+        let inner = match held {
+            Ty::Opaque | Ty::Never => return held,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                args[0].clone()
+            }
+            other => {
+                self.error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`.?` reaches through an `Option`, and `{}` is not one",
+                        other.name()
+                    ),
+                    span,
+                );
+                return Ty::Opaque;
+            }
+        };
+        self.chains.push(inner);
+        let reached = self.infer(rest);
+        self.chains.pop();
+        match reached {
+            Ty::Opaque | Ty::Never => reached,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => reached,
+            other => Ty::Enum {
+                name: "Option".to_string(),
+                args: vec![other],
+            },
+        }
+    }
+
+    /// What `a ?? b` answers with: what `a` holds, or what `b` answers with
+    /// when there is nothing to take. A stand-in written as an `Option` keeps
+    /// the answer an `Option`, which is what lets a row of them be written one
+    /// after another.
+    fn coalesces(&mut self, held: &Expr, otherwise: &Expr, span: Span) -> Ty {
+        let holds = self.infer(held);
+        let inner = match holds {
+            Ty::Opaque | Ty::Never => return holds,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                args[0].clone()
+            }
+            Ty::Enum { ref name, .. } if a_result(name) => {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`??` stands in for an `Option` that holds nothing; a `{}` owes its failure a word",
+                            name
+                        ),
+                    )
+                    .with_help("hand the failure back with `?`, or `match` what it carries"),
+                );
+                return Ty::Opaque;
+            }
+            other => {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`??` stands in for an `Option` that holds nothing, and `{}` is not one",
+                            other.name()
+                        ),
+                    )
+                    .with_help("write an `Option` before `??`, or take the `??` out"),
+                );
+                return Ty::Opaque;
+            }
+        };
+        let stood = self.infer(otherwise);
+        match stood {
+            Ty::Opaque | Ty::Never => stood,
+            Ty::Enum { ref name, ref args } if an_option(name) && args.len() == 1 => {
+                self.coerce(args[0].clone(), &inner, span);
+                holds
+            }
+            other => self.coerce(other, &inner, span),
+        }
+    }
+
+    /// What to say where `?` stands in a function that cannot take the failure
+    /// it hands back. A `Result` failure carries a reason, which an `Option`
+    /// answer has nowhere to keep; an `Option` that holds nothing carries
+    /// nothing, which is no answer at all for a function that owes a reason.
+    fn nowhere_to_hand(&mut self, outcome: &Ty, carries: FailureKind, span: Span) {
+        let message = match (carries, outcome) {
+            (FailureKind::Carries, Ty::Enum { name, .. })
+                if name == "Option" || name.ends_with("::Option") =>
+            {
+                format!(
+                    "`?` hands out a failure that carries a reason, and `{}` has nowhere to keep it",
+                    outcome.name()
+                )
+            }
+            (FailureKind::Silent, Ty::Enum { name, args })
+                if (name == "Result" || name.ends_with("::Result")) && args.len() == 2 =>
+            {
+                format!(
+                    "`?` on an `Option` has no reason to hand back, and this function owes a `{}` for the way out",
+                    args[1].name()
+                )
+            }
+            (_, _) => format!(
+                "`?` hands a failure out of the function it stands in, and this one answers with `{}`",
+                outcome.name()
+            ),
+        };
+        let help = match carries {
+            FailureKind::Carries => {
+                "`match` what the failure carries, or answer with a `Result`"
+            }
+            FailureKind::Silent => {
+                "say what a missing value is worth with `??`, or `match` it and return the failure yourself"
+            }
+        };
+        self.report(
+            span,
+            Diagnostic::error(code::TYPE_MISMATCH, message).with_help(help),
+        );
+    }
+
     /// What stands behind `x?`: the success payload of a `Result` or an
     /// `Option`, after a word about the function it stands in. The failure
     /// walks out of the enclosing function unchanged, so the two failure
     /// types must already be one — there is no conversion to invent.
     fn propagates(&mut self, inner: Ty, span: Span) -> Ty {
+        let outcome = self.result.clone();
         match inner {
             Ty::Opaque | Ty::Never => inner,
             Ty::Enum { ref name, ref args }
                 if (name.as_str() == "Result" || name.ends_with("::Result")) && args.len() == 2 =>
             {
                 let (error, answer) = (&args[1], &args[0]);
-                match &self.result {
+                match &outcome {
                     Ty::Enum {
                         name: outer,
                         args: outer_args,
@@ -1575,12 +1807,8 @@ impl<'a> Checker<'a> {
                         }
                         answer.clone()
                     }
-                    _ => {
-                        self.error(
-                            code::TYPE_MISMATCH,
-                            "`?` needs an enclosing function that returns `Result`".to_string(),
-                            span,
-                        );
+                    other => {
+                        self.nowhere_to_hand(other, FailureKind::Carries, span);
                         Ty::Opaque
                     }
                 }
@@ -1588,7 +1816,7 @@ impl<'a> Checker<'a> {
             Ty::Enum { ref name, ref args }
                 if (name.as_str() == "Option" || name.ends_with("::Option")) && args.len() == 1 =>
             {
-                match &self.result {
+                match &outcome {
                     Ty::Enum {
                         name: outer,
                         args: outer_args,
@@ -1597,12 +1825,8 @@ impl<'a> Checker<'a> {
                     {
                         args[0].clone()
                     }
-                    _ => {
-                        self.error(
-                            code::TYPE_MISMATCH,
-                            "`?` needs an enclosing function that returns `Option`".to_string(),
-                            span,
-                        );
+                    other => {
+                        self.nowhere_to_hand(other, FailureKind::Silent, span);
                         Ty::Opaque
                     }
                 }
@@ -1731,7 +1955,9 @@ impl<'a> Checker<'a> {
                             "state the conversion you mean: `value as {}`",
                             to.name()
                         ))
-                        .with_note("D25: implicit conversion is allowed only when the destination is lossless"),
+                        .with_note(
+                            "an implicit conversion is allowed only when the destination loses nothing",
+                        ),
                     );
                     to.clone()
                 }
@@ -2631,6 +2857,39 @@ impl<'a> Checker<'a> {
         let Some(shape) = self.enums.get(owner).cloned() else {
             return Ty::Opaque;
         };
+        // A variant hands out a value. A payload is a type, which no argument
+        // can be named for, and a payload written with fields is written with
+        // braces around those fields rather than with a name in front of each.
+        if let Some((_, payload)) = shape.variant(variant) {
+            let written = format!("{owner}::{variant}");
+            let complaints = match payload {
+                Payload::Named(fields) => {
+                    let stood = fields
+                        .iter()
+                        .map(|(name, _)| format!("{name}: .."))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    args.iter()
+                        .filter_map(|arg| match arg {
+                            Expr::NamedArg { name, .. } => Some(
+                                Diagnostic::error(
+                                    code::ARGUMENT_NAME,
+                                    format!("`{written}` was written with fields, not parameters"),
+                                )
+                                .with_span(name.span)
+                                .with_label("a field is written inside braces")
+                                .with_help(format!("`{written} {{ {stood} }}`")),
+                            ),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                }
+                _ => nothing_to_name(&written, args),
+            };
+            for complaint in complaints {
+                self.diagnostics.push(complaint);
+            }
+        }
         let Some((_, payload)) = shape.variant(variant).map(|(i, p)| (i, p.clone())) else {
             let names: Vec<&str> = shape
                 .variants
@@ -2897,9 +3156,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The values of `owner<args>` that `reach` does not touch, spelled the way
-    /// a pattern spells them: `Shape::Rect` at the top, `Some(None)` one level
-    /// in. A level the checker cannot name has no holes to report, and neither
-    /// has one that every arm reaches.
+    /// a pattern spells them: `Shape::Rect { .. }` at the top, `Some(None)` one
+    /// level in. A level the checker cannot name has no holes to report, and
+    /// neither has one that every arm reaches.
     fn holes(&self, owner: &str, args: &[Ty], reach: &Cover, outer: bool) -> Vec<String> {
         let Cover::Parts(list) = reach else {
             return Vec::new();
@@ -2911,57 +3170,179 @@ impl<'a> Checker<'a> {
             name: owner.to_string(),
             args: args.to_vec(),
         };
+        let prefix = if outer {
+            format!("{owner}::")
+        } else {
+            String::new()
+        };
         let mut holes = Vec::new();
         for (variant, _) in &shape.variants {
             let Some((_, inside)) = list.iter().find(|(name, _)| name == variant) else {
-                holes.push(if outer {
-                    format!("{owner}::{variant}")
-                } else if payload_is_empty(shape, variant) {
-                    variant.clone()
-                } else {
-                    format!("{variant}(..)")
-                });
+                holes.push(self.variant_reached(shape, args, variant, &prefix));
                 continue;
             };
-            let Some(Ty::Enum { name, args }) = self.payload_tree(&subject, variant) else {
-                continue;
-            };
-            for hole in self.holes(&name, &args, inside, false) {
-                holes.push(format!("{variant}({hole})"));
-            }
+            holes.extend(self.payload_holes(&subject, variant, inside, &prefix));
         }
         holes
     }
 
-    /// The one thing a variant carries, when it carries exactly one. That is
-    /// where coverage has somewhere to go: a variant that carries nothing, or
-    /// two things, or one thing that is not a sum type, is reached whole by the
-    /// pattern that names it.
-    fn payload_tree(&self, subject: &Ty, variant: &str) -> Option<Ty> {
-        let (owner, args) = self.sum_of(subject)?;
-        let shape = self.enums.get(owner)?;
-        let (_, payload) = shape.variant(variant_of_name(variant))?;
-        let mut fields = self.payload_of(shape, args, payload);
-        if fields.len() == 1 {
-            fields.pop()
-        } else {
-            None
+    /// The things a variant carries, in the order its declaration lists them,
+    /// named when the declaration gave them names.
+    fn payload_slots(&self, subject: &Ty, variant: &str) -> Vec<(Option<String>, Ty)> {
+        let Some((owner, args)) = self.sum_of(subject) else {
+            return Vec::new();
+        };
+        let Some(shape) = self.enums.get(owner) else {
+            return Vec::new();
+        };
+        let Some((_, payload)) = shape.variant(variant_of_name(variant)) else {
+            return Vec::new();
+        };
+        if matches!(payload, Payload::Named(_)) {
+            return self
+                .payload_fields(shape, args, payload)
+                .into_iter()
+                .map(|(name, ty)| (Some(name), ty))
+                .collect();
+        }
+        self.payload_of(shape, args, payload)
+            .into_iter()
+            .map(|ty| (None, ty))
+            .collect()
+    }
+
+    /// How far the patterns written inside a variant reach into what it
+    /// carries. A thing no pattern was written for is left to a wildcard,
+    /// which reaches all of it.
+    fn reached_inside(&self, slots: &[(Option<String>, Ty)], given: &[Option<&Pattern>]) -> Cover {
+        let reach = slots
+            .iter()
+            .zip(given)
+            .map(|((_, ty), written)| match written {
+                Some(pattern) => self.cover_of(pattern, ty),
+                None => Cover::Whole,
+            })
+            .collect();
+        Cover::of_slots(reach)
+    }
+
+    /// The values a variant holds that its patterns leave out, spelled as the
+    /// pattern that would reach them: `Num(_)` for a variant one arm tested
+    /// against a number, `Pair(Color::Green, _)` for a variant whose first
+    /// field one arm matched against one colour of several.
+    fn payload_holes(
+        &self,
+        subject: &Ty,
+        variant: &str,
+        inside: &Cover,
+        prefix: &str,
+    ) -> Vec<String> {
+        let slots = self.payload_slots(subject, variant);
+        if slots.is_empty() {
+            return if inside.is_whole() {
+                Vec::new()
+            } else {
+                vec![format!("{prefix}{variant}")]
+            };
+        }
+        let arms: &[Cover] = match inside {
+            Cover::Arms(arms) => arms,
+            other => std::slice::from_ref(other),
+        };
+        let reaches: Vec<Vec<Cover>> = arms
+            .iter()
+            .map(|arm| match arm {
+                Cover::Slots(reach) => (0..slots.len())
+                    .map(|index| reach.get(index).cloned().unwrap_or(Cover::Whole))
+                    .collect(),
+                other => vec![(*other).clone(); slots.len()],
+            })
+            .collect();
+        if reaches.iter().any(|arm| arm.iter().all(Cover::is_whole)) {
+            return Vec::new();
+        }
+        // Arms that each test one and the same thing the variant carries add
+        // together. Arms that test different things, or several at once, leave
+        // the checker with a cross product of values, and it does not walk one.
+        let mut tested = None;
+        let mut together = vec![Cover::Nothing; slots.len()];
+        for arm in &reaches {
+            let Some(index) = arm.iter().position(|reach| !reach.is_whole()) else {
+                continue;
+            };
+            let alone = arm
+                .iter()
+                .enumerate()
+                .all(|(other, reach)| other == index || reach.is_whole());
+            let same = tested.is_none_or(|seen| seen == index);
+            if !alone || !same {
+                // Arms that test several of the things at once, or one thing
+                // in one arm and a different thing in the next, leave the
+                // checker with a combination of values, and it does not walk
+                // one. Saying nothing beats saying something untrue.
+                return Vec::new();
+            }
+            tested = Some(index);
+            together[index] = together[index].clone().joined(arm[index].clone());
+        }
+        let Some(index) = tested else {
+            return Vec::new();
+        };
+        self.value_holes(&slots[index].1, &together[index])
+            .into_iter()
+            .map(|hole| filled(variant, &slots, prefix, index, &hole))
+            .collect()
+    }
+
+    /// The values of one thing a variant carries that its patterns leave out.
+    fn value_holes(&self, ty: &Ty, reach: &Cover) -> Vec<String> {
+        if reach.is_whole() {
+            return Vec::new();
+        }
+        match (ty, reach) {
+            // A `bool` has two values and both are spelled in the language.
+            (Ty::Bool, Cover::Parts(list)) => ["true", "false"]
+                .iter()
+                .filter(|value| !list.iter().any(|(name, _)| name == *value))
+                .map(|value| value.to_string())
+                .collect(),
+            (Ty::Enum { name, args }, Cover::Parts(_)) => self.holes(name, args, reach, false),
+            // A number, a range, a string: the checker has no list of the
+            // values left, only the knowing that some are.
+            _ => vec!["_".to_string()],
         }
     }
 
-    /// How far one arm's pattern reaches, which is the one question exhaustive
-    /// checking asks of a pattern. Nothing here reports: a pattern that is not
-    /// a variant — a binder, a literal, a range — is evidence about nothing the
-    /// checker can enumerate, and coverage never claims more than it is given.
+    /// The pattern that reaches a variant and everything it can hold, which is
+    /// what an arm has to say to close it: `Shape::Point` for a variant that
+    /// carries nothing, `Shape::Circle(_)` for one that carries a thing, and
+    /// `Shape::Rect { .. }` for one that carries named fields.
+    fn variant_reached(&self, shape: &Shape, args: &[Ty], variant: &str, prefix: &str) -> String {
+        let Some((_, payload)) = shape.variant(variant) else {
+            return format!("{prefix}{variant}");
+        };
+        if matches!(payload, Payload::Named(_)) {
+            return format!("{prefix}{variant} {{ .. }}");
+        }
+        let held = self.payload_of(shape, args, payload);
+        if held.is_empty() {
+            return format!("{prefix}{variant}");
+        }
+        let blanks = vec!["_"; held.len()];
+        format!("{prefix}{variant}({})", blanks.join(", "))
+    }
+
     fn cover_of(&self, pattern: &Pattern, subject: &Ty) -> Cover {
         match pattern {
             Pattern::Literal { value, .. } => match &**value {
                 Expr::Bool { value, .. } => {
                     Cover::one(if *value { "true" } else { "false" }, Cover::Whole)
                 }
-                _ => Cover::Nothing,
+                // A literal reaches one value of what a variant carries, and
+                // the checker cannot name the rest of them.
+                _ => Cover::Some,
             },
-            Pattern::Range { .. } => Cover::Nothing,
+            Pattern::Range { .. } => Cover::Some,
             Pattern::Or { alternatives, .. } => alternatives
                 .iter()
                 .map(|one| self.cover_of(one, subject))
@@ -2973,22 +3354,25 @@ impl<'a> Checker<'a> {
             },
             Pattern::Path { name, .. } => Cover::one(name, Cover::Whole),
             Pattern::Tuple { name, elements, .. } => {
-                let inside = match (self.payload_tree(subject, name), elements.as_slice()) {
-                    (Some(payload), [one]) => self.cover_of(one, &payload),
-                    _ => Cover::Whole,
-                };
-                Cover::one(name, inside)
+                let slots = self.payload_slots(subject, name);
+                let given: Vec<Option<&Pattern>> =
+                    (0..slots.len()).map(|index| elements.get(index)).collect();
+                Cover::one(name, self.reached_inside(&slots, &given))
             }
-            Pattern::Struct {
-                name, fields, rest, ..
-            } => {
-                let inside = match (self.payload_tree(subject, name), fields.as_slice()) {
-                    (Some(payload), [FieldPattern::Nested { pattern, .. }]) if !*rest => {
-                        self.cover_of(pattern, &payload)
-                    }
-                    _ => Cover::Whole,
-                };
-                Cover::one(name, inside)
+            Pattern::Struct { name, fields, .. } => {
+                let slots = self.payload_slots(subject, name);
+                let given: Vec<Option<&Pattern>> = slots
+                    .iter()
+                    .map(|(field, _)| {
+                        fields.iter().find_map(|written| match written {
+                            FieldPattern::Nested {
+                                name: key, pattern, ..
+                            } if Some(&key.name) == field.as_ref() => Some(&**pattern),
+                            _ => None,
+                        })
+                    })
+                    .collect();
+                Cover::one(name, self.reached_inside(&slots, &given))
             }
         }
     }
@@ -3366,6 +3750,9 @@ impl<'a> Checker<'a> {
                 None => self.nullary_variant(name, *span, expected),
             },
             Expr::Paren { inner, .. } => self.typed(inner, expected),
+            // The name is matched where the callee's parameters are known;
+            // what the checker measures is the value written after it.
+            Expr::NamedArg { value, .. } => self.typed(value, expected),
             Expr::Unary { op, operand, span } => self.unary(*op, operand, *span),
             Expr::Binary { op, lhs, rhs, span } => {
                 let _ = expected;
@@ -3514,6 +3901,13 @@ impl<'a> Checker<'a> {
                 let inner = self.infer(operand);
                 self.propagates(inner, *span)
             }
+            Expr::Chain { source, rest, span } => self.through_chain(source, rest, *span),
+            Expr::Held { .. } => self.chains.last().cloned().unwrap_or(Ty::Opaque),
+            Expr::Coalesce {
+                held,
+                otherwise,
+                span,
+            } => self.coalesces(held, otherwise, *span),
             Expr::ArrayLiteral { elements, span } => self.array_literal(elements, *span, expected),
             Expr::RepeatedArray { value, len, span } => {
                 let _ = self.infer(len);
@@ -4010,6 +4404,9 @@ impl<'a> Checker<'a> {
             }
             if !self.functions.contains_key(name) {
                 if let Some(result) = builtin_result(name) {
+                    for complaint in nothing_to_name(name, args) {
+                        self.diagnostics.push(complaint);
+                    }
                     for arg in args {
                         let _ = self.infer(arg);
                     }
@@ -4129,8 +4526,7 @@ impl<'a> Checker<'a> {
                             } else {
                                 Ty::Opaque
                             };
-                            return self
-                                .generic_method(&stood, &key, &generic, args, span);
+                            return self.generic_method(&stood, &key, &generic, args, span);
                         }
                         if let Some(signature) = self.methods.get(&key).cloned() {
                             return self.call_signature(&signature, args, span);
@@ -4215,29 +4611,50 @@ impl<'a> Checker<'a> {
                     .get(&(owner.clone(), name.name.clone()))
                     .cloned()
                 {
-                    if signature.check_arguments && signature.params.len() != args.len() {
+                    let Signature {
+                        params,
+                        required,
+                        spelled,
+                        ..
+                    } = &signature;
+                    if signature.check_arguments
+                        && (args.len() < *required || args.len() > params.len())
+                    {
+                        let room = if *required == params.len() {
+                            format!("takes {}", dux_diag::counted(params.len(), "argument"))
+                        } else if args.len() > params.len() {
+                            format!(
+                                "takes at most {}",
+                                dux_diag::counted(params.len(), "argument")
+                            )
+                        } else {
+                            format!(
+                                "needs {}, and takes at most {}",
+                                dux_diag::counted(*required, "argument"),
+                                dux_diag::counted(params.len(), "argument")
+                            )
+                        };
                         let mut arity = Diagnostic::error(
                             code::WRONG_ARITY,
                             format!(
-                                "`{owner}.{}` takes {}, but {} {} supplied",
+                                "`{owner}.{}` {room}, but {} {} supplied",
                                 name.name,
-                                dux_diag::counted(signature.params.len(), "argument"),
                                 dux_diag::counted(args.len(), "argument"),
                                 if args.len() == 1 { "was" } else { "were" }
                             ),
                         )
                         .with_label("a method's receiver is written before the dot, not inside it");
-                        if args.len() > signature.params.len() {
+                        if args.len() > params.len() {
                             arity = arity.with_help(format!(
                                 "leave the extra arguments out: `{}` takes {}",
-                                name.name,
-                                dux_diag::counted(signature.params.len(), "argument")
+                                spelled,
+                                dux_diag::counted(params.len(), "argument")
                             ));
                         } else {
                             arity = arity.with_help(format!(
                                 "give `{}` the {} it takes",
-                                name.name,
-                                dux_diag::counted(signature.params.len(), "argument")
+                                spelled,
+                                dux_diag::counted(*required, "argument")
                             ));
                         }
                         self.report(name.span, arity);
@@ -4276,6 +4693,9 @@ impl<'a> Checker<'a> {
             // silent until the milestone that owns it arrives.
             let _ = span;
             return Ty::Opaque;
+        }
+        for complaint in no_names_written(args) {
+            self.diagnostics.push(complaint);
         }
         let _ = self.infer(callee);
         for arg in args {
@@ -4321,19 +4741,12 @@ impl<'a> Checker<'a> {
             let mut answered_by = Vec::new();
             for (param, argument) in generic.declared.iter().zip(args) {
                 let seen = self.infer(argument);
-                self.fill(
-                    &generic.method_params,
-                    &param.ty,
-                    &seen,
-                    &mut answered_by,
-                );
+                self.fill(&generic.method_params, &param.ty, &seen, &mut answered_by);
             }
             let missing: Vec<String> = generic
                 .method_params
                 .iter()
-                .filter(|name| {
-                    !answered_by.iter().any(|(known, _)| known == *name)
-                })
+                .filter(|name| !answered_by.iter().any(|(known, _)| known == *name))
                 .cloned()
                 .collect();
             if !missing.is_empty() {
@@ -4378,8 +4791,10 @@ impl<'a> Checker<'a> {
             asked = format!("{asked}<{said}>");
         }
         let mut params = Vec::new();
+        let mut names = Vec::new();
         for param in &generic.declared {
             params.push(self.resolve_type(&param.ty));
+            names.push(param.name.name.clone());
         }
         let result = generic
             .result
@@ -4388,7 +4803,10 @@ impl<'a> Checker<'a> {
             .unwrap_or(Ty::Unit);
         let outcome = self.call_signature(
             &Signature {
+                required: params.len(),
                 params,
+                names,
+                spelled: key.1.clone(),
                 result: result.clone(),
                 check_arguments: true,
                 external: false,
@@ -4468,6 +4886,10 @@ impl<'a> Checker<'a> {
     }
 
     fn call_signature(&mut self, signature: &Signature, args: &[Expr], span: Span) -> Ty {
+        let named: Vec<&str> = signature.names.iter().map(|name| name.as_str()).collect();
+        for complaint in argument_names(&signature.spelled, &named, args) {
+            self.diagnostics.push(complaint);
+        }
         if signature.check_arguments {
             // The zip stops at the shorter side: an arity miss is reported
             // where the arity lives, and arguments past a C declaration's
@@ -4508,21 +4930,6 @@ impl<'a> Checker<'a> {
     // ----------------------------------------------------------- statements
 
     fn function(&mut self, function: &dux_ast::FnDecl, receiver: Option<&str>, owner: &Ty) {
-        if function.body.stmts.is_empty() {
-            // An empty body is not a body that does nothing; it is nothing to
-            // compile, and every call to it would be left without a symbol.
-            self.report(
-                function.name.span,
-                Diagnostic::error(
-                    code::EMPTY_BODY,
-                    format!("the body of `{}` is blank", function.name.name),
-                )
-                .with_help(
-                    "a body says what to do, and doing nothing says `return`; a function that \
-                     lives outside Dux is declared in an `extern \"C\" { }` block",
-                ),
-            );
-        }
         self.result = match &function.return_ty {
             Some(ty) => self.resolve_type(ty),
             None => Ty::Unit,
@@ -4550,6 +4957,19 @@ impl<'a> Checker<'a> {
                 self.resolve_type(&parameter.ty)
             };
             self.define(&parameter.name.name, ty, false);
+        }
+        // A default is read where the function was written: what stands in it
+        // must be what its parameter asks for, since that is what a call that
+        // leaves the argument out hands over.
+        for parameter in &function.params {
+            let Some(written) = &parameter.default else {
+                continue;
+            };
+            let Some(held) = self.lookup(&parameter.name.name) else {
+                continue;
+            };
+            let asked = held.ty.clone();
+            self.expect(written, &asked);
         }
         for statement in &function.body.stmts {
             self.statement(statement);
@@ -4699,7 +5119,7 @@ impl<'a> Checker<'a> {
         );
         self.instantiation = stood_by;
         for method in &definition.methods {
-            if !method.body.stmts.is_empty() {
+            if method.has_body {
                 self.function(method, Some("Self"), &stood);
             }
         }
@@ -4844,7 +5264,7 @@ impl<'a> Checker<'a> {
             let written = imp.methods.iter().find(|decl| decl.name.name == method);
             let answer = match written {
                 Some(decl) => Some(decl.clone()),
-                None if !asked.decl.body.stmts.is_empty() => Some(asked.decl.clone()),
+                None if asked.decl.has_body => Some(asked.decl.clone()),
                 None => None,
             };
             let Some(decl) = answer else { continue };
@@ -4955,7 +5375,7 @@ impl<'a> Checker<'a> {
         let written = imp.methods.iter().find(|decl| decl.name.name == method);
         let answer = match written {
             Some(decl) => Some(decl.clone()),
-            None if !asked.decl.body.stmts.is_empty() => Some(asked.decl.clone()),
+            None if asked.decl.has_body => Some(asked.decl.clone()),
             None => None,
         };
         let Some(decl) = answer else {
@@ -5114,13 +5534,18 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let saved = self.receiver.replace(stood.clone());
         let mut params = Vec::new();
+        let mut names = Vec::new();
         for param in &decl.params {
             params.push(self.resolve_type(&param.ty));
+            names.push(param.name.name.clone());
         }
+        let mut required = crate::needed(decl);
         if decl.params.first().is_some_and(|p| p.name.name == "self")
             && params.len() == args.len() + 1
         {
             params.remove(0);
+            names.remove(0);
+            required = required.saturating_sub(1);
         }
         let result = decl
             .return_ty
@@ -5130,6 +5555,9 @@ impl<'a> Checker<'a> {
         let outcome = self.call_signature(
             &Signature {
                 params,
+                names,
+                required,
+                spelled: decl.name.name.clone(),
                 result,
                 check_arguments: true,
                 external: false,
@@ -5168,7 +5596,7 @@ impl<'a> Checker<'a> {
             .as_ref()
             .is_some_and(|imp| !imp.params.is_empty())
             || reached.imp.is_none();
-        if again && answered && !reached.decl.body.stmts.is_empty() {
+        if again && answered && reached.decl.has_body {
             let asked = format!("{}.{}", stood.name(), reached.decl.name.name);
             self.read_body(
                 &reached.decl.params,
@@ -5419,19 +5847,42 @@ impl<'a> Checker<'a> {
                         iterable,
                     } => {
                         let is_range = matches!(iterable, Expr::Range { .. });
-                        let iterable = self.infer(iterable);
-                        let element = match &iterable {
+                        let stood = self.infer(iterable);
+                        let element = match &stood {
                             Ty::Array(inner) | Ty::Slice(inner) => Some((**inner).clone()),
                             Ty::Str => Some(Ty::U8),
                             _ => None,
                         };
+                        let walked = element.is_none() && !is_range;
                         if let Some(index) = index {
-                            let ty = if is_range { Ty::Opaque } else { Ty::I64 };
+                            if walked {
+                                self.report(
+                                    index.span,
+                                    Diagnostic::error(
+                                        code::TYPE_MISMATCH,
+                                        format!(
+                                            "`for i, v in` counts places, and a `{}` walks no places",
+                                            stood.name()
+                                        ),
+                                    )
+                                    .with_label("this has nothing to count")
+                                    .with_help(
+                                        "walk the value for its items alone: `for v in value { }`,",
+                                    ),
+                                );
+                            }
+                            let ty = if is_range || walked {
+                                Ty::Opaque
+                            } else {
+                                Ty::I64
+                            };
                             self.define(&index.name, ty, false);
                         }
-                        let value_ty = element
-                            .or(if is_range { Some(Ty::I64) } else { None })
-                            .unwrap_or(Ty::Opaque);
+                        let value_ty = match element.or(if is_range { Some(Ty::I64) } else { None })
+                        {
+                            Some(ty) => ty,
+                            None => self.walked_by(&stood, iterable).unwrap_or(Ty::Opaque),
+                        };
                         self.define(&value.name, value_ty, false);
                         for statement in &body.stmts {
                             self.statement(statement);
@@ -5507,6 +5958,138 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a `for .. in` hands the loop for every step of a value that is not
+    /// a range, an array, a slice or a string. The loop asks the value for its
+    /// next item until the answer comes back `None`, so the value has to answer
+    /// `next`, that answer has to be an `Option`, and the walk has to move the
+    /// value along: a `next` that takes `self` by value is handed a fresh copy
+    /// every time and never gets past the first item.
+    fn walked_by(&mut self, stood: &Ty, iterable: &Expr) -> Option<Ty> {
+        let owner = match stood {
+            Ty::Struct(name) | Ty::Instance { name, .. } | Ty::Enum { name, .. } => name.clone(),
+            // A value whose type the checker never learned: what was wrong with
+            // it has been said once already.
+            Ty::Opaque => return None,
+            _ => {
+                self.cannot_walk(stood, iterable);
+                return None;
+            }
+        };
+        let answer = self.next_answer_of(&owner, stood, iterable)?;
+        if !self.steps_forward(&owner) {
+            self.report(
+                iterable.span(),
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`{}` walks with a `next` that takes `self` by value",
+                        stood.name()
+                    ),
+                )
+                .with_label("a walk that starts from a copy never gets further")
+                .with_help("take the walk's own place: `fn next(self: *Self) -> Option<T>`"),
+            );
+        }
+        match answer {
+            Ty::Enum { name, args } if variant_of_name(&name) == "Option" && args.len() == 1 => {
+                Some(args[0].clone())
+            }
+            // The call was refused where it was read, and what it answers is
+            // nobody's business now.
+            Ty::Opaque => None,
+            other => {
+                self.report(
+                    iterable.span(),
+                    Diagnostic::error(
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "`for .. in` walks a value whose `next()` answers `Option<T>`; this one answers `{}`",
+                            other.name()
+                        ),
+                    )
+                    .with_label("the walk ends when the answer is `None`")
+                    .with_help("answer `Some(item)` for the next item, and `None` when there is none"),
+                );
+                None
+            }
+        }
+    }
+
+    /// What `next()` answers for this value, read the way a call reads it. A
+    /// name the type's own `impl` brings is asked of the call itself; a name a
+    /// trait brings is read off the `impl` that brought it, because which item
+    /// type a trait carries is written there and not on the trait.
+    fn next_answer_of(&mut self, owner: &str, stood: &Ty, iterable: &Expr) -> Option<Ty> {
+        let key = (owner.to_string(), "next".to_string());
+        if self.methods.contains_key(&key) || self.generic_methods.contains_key(&key) {
+            let asked = Expr::Call {
+                callee: Box::new(Expr::Field {
+                    base: Box::new(iterable.clone()),
+                    name: dux_ast::Ident::new("next", iterable.span()),
+                    span: iterable.span(),
+                }),
+                args: Vec::new(),
+                span: iterable.span(),
+            };
+            return Some(self.infer(&asked));
+        }
+        let mut reached = self.through_traits(stood, "next");
+        let Some(reached) = reached.pop() else {
+            self.cannot_walk(stood, iterable);
+            return None;
+        };
+        let Some(written) = reached.decl.return_ty.as_ref() else {
+            return Some(Ty::Unit);
+        };
+        let saved = std::mem::take(&mut self.instantiation);
+        self.instantiation = vec![("Self".to_string(), stood.clone())];
+        let answered = self.resolve_type(written);
+        self.instantiation = saved;
+        Some(answered)
+    }
+
+    /// Does the `next` this type walks with move the value along? Only a
+    /// `self` taken by pointer does, and the walk is over one value.
+    fn steps_forward(&self, owner: &str) -> bool {
+        for entry in self.program.scoped() {
+            let Decl::Impl(block) = entry.decl else {
+                continue;
+            };
+            if !same_name(&format!("{}{}", entry.home, block.type_name.name), owner) {
+                continue;
+            }
+            let Some(next) = block
+                .methods
+                .iter()
+                .find(|method| method.name.name == "next")
+            else {
+                continue;
+            };
+            let Some(receiver) = next.params.first() else {
+                return false;
+            };
+            return matches!(receiver.ty, dux_ast::Type::Pointer { .. });
+        }
+        true
+    }
+
+    /// Say that a value has no way to walk a step at a time (nothing else in
+    /// the language does, so this is the program's mistake to fix).
+    fn cannot_walk(&mut self, stood: &Ty, iterable: &Expr) {
+        self.report(
+            iterable.span(),
+            Diagnostic::error(
+                code::TYPE_MISMATCH,
+                format!("`for .. in` cannot walk a `{}`", stood.name()),
+            )
+            .with_label("nothing here walks a step at a time")
+            .with_help(
+                "a `for .. in` walks a range, an array, a slice, a string, or a value \
+                 whose `next()` answers `Option<T>`",
+            ),
+        );
+    }
+
     /// A block in arm position: its statements run, its last expression is its value.
     fn block_value(&mut self, block: &Block, expected: Option<&Ty>) -> Ty {
         self.scopes.push(Vec::new());
@@ -5564,6 +6147,15 @@ impl<'a> Checker<'a> {
     }
 
     fn assignment(&mut self, target: &Expr, op: AssignOp, value: &Expr, span: Span) {
+        if let Some(marked) = walks_a_chain(target) {
+            self.error(
+                code::TYPE_MISMATCH,
+                "`.?` answers with a value, not a place to write into".to_string(),
+                marked,
+            );
+            let _ = self.infer(value);
+            return;
+        }
         if let Expr::Ident {
             name,
             span: name_span,
@@ -5871,13 +6463,14 @@ impl<'a> Checker<'a> {
                     let mut written = method.params.clone();
                     let receiver = if !written.is_empty() && written[0].name.name == "self" {
                         signature.params.remove(0);
+                        signature.names.remove(0);
+                        signature.required = signature.required.saturating_sub(1);
                         Some(written.remove(0))
                     } else {
                         None
                     };
                     if !block.type_params.is_empty() || !method.type_params.is_empty() {
-                        let mut written_params: Vec<dux_ast::TypeParam> =
-                            block.type_params.clone();
+                        let mut written_params: Vec<dux_ast::TypeParam> = block.type_params.clone();
                         written_params.extend(method.type_params.iter().cloned());
                         self.generic_methods.insert(
                             (owner.clone(), method.name.name.clone()),
@@ -6082,6 +6675,7 @@ fn place_said(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident { name, .. } => Some(name.clone()),
         Expr::Paren { inner, .. } => place_said(inner),
+        Expr::NamedArg { value, .. } => place_said(value),
         Expr::Field { base, name, .. } => Some(format!("{}.{}", place_said(base)?, name.name)),
         Expr::Index { base, .. } => Some(format!("{}[..]", place_said(base)?)),
         Expr::Unary {
@@ -6097,6 +6691,7 @@ fn place_root(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident { name, .. } => Some(name.clone()),
         Expr::Paren { inner, .. } => place_root(inner),
+        Expr::NamedArg { value, .. } => place_root(value),
         Expr::Field { base, .. } | Expr::Index { base, .. } => place_root(base),
         _ => None,
     }
@@ -6134,4 +6729,36 @@ fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
 /// correct output for anything the checker cannot prove wrong yet.
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     Checker::new(program).run()
+}
+
+/// Whether the failure `?` holds carries a reason of its own.
+#[derive(Clone, Copy)]
+enum FailureKind {
+    Carries,
+    Silent,
+}
+
+/// Whether a sum type spelled this way is the `Option` the universe predeclares.
+fn an_option(name: &str) -> bool {
+    name == "Option" || name.ends_with("::Option")
+}
+
+/// Whether a sum type spelled this way is the `Result` the universe
+/// predeclares: a failure with a reason, which is not the same as nothing.
+fn a_result(name: &str) -> bool {
+    name == "Result" || name.ends_with("::Result")
+}
+
+/// Where a place being written to walks through a `.?`, which answers with a
+/// value: the mark is said, because that is where the place was lost.
+fn walks_a_chain(target: &Expr) -> Option<Span> {
+    match target {
+        Expr::Chain { span, .. } => Some(*span),
+        Expr::Field { base, .. } | Expr::Member { base, .. } | Expr::Index { base, .. } => {
+            walks_a_chain(base)
+        }
+        Expr::Paren { inner, .. } => walks_a_chain(inner),
+        Expr::Unary { operand, .. } => walks_a_chain(operand),
+        _ => None,
+    }
 }

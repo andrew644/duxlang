@@ -95,7 +95,7 @@ impl Lines {
         }
     }
 
-    /// Whether the `//` written here follows code on its own line, which is
+    /// Whether the comment written here follows code on its own line, which is
     /// what makes a comment belong beside that line rather than above the
     /// next one.
     fn trails_code(&self, offset: u32) -> bool {
@@ -110,6 +110,38 @@ impl Lines {
             .partition_point(|start| *start <= offset as usize)
             - 1
     }
+
+    /// How far into its line the offset sits, in bytes.
+    fn column_of(&self, offset: u32) -> usize {
+        let start = self.starts[self.line_of(offset)];
+        offset as usize - start
+    }
+}
+
+/// A `/* */` keeps every line it was given. The block is moved so its first
+/// line sits at the indentation of the code around it, and the lines beneath
+/// it keep the place they had beside the `/*` that opened it.
+fn set_block_down(text: &str, at: u32, flush: usize, lines: &Lines, out: &mut Vec<String>) {
+    let written = lines.column_of(at);
+    let wants = pad(flush).len();
+    for (index, line) in text.lines().enumerate() {
+        let body = line.trim_start();
+        if body.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        if index == 0 {
+            out.push(format!("{}{body}", pad(flush)));
+            continue;
+        }
+        let beside =
+            (wants as isize + body_start(line) as isize - written as isize).max(0) as usize;
+        out.push(format!("{}{body}", " ".repeat(beside)));
+    }
+}
+
+fn body_start(line: &str) -> usize {
+    line.len() - line.trim_start().len()
 }
 
 fn set_down(
@@ -128,6 +160,10 @@ fn set_down(
         });
     if buried {
         lost.push(comment.span);
+        return;
+    }
+    if comment.is_block() && text.contains('\n') {
+        set_block_down(text, comment.span.start, flush, lines, out);
         return;
     }
     if lines.trails_code(comment.span.start) {
@@ -289,8 +325,10 @@ fn float_literal(value: f64) -> String {
     }
 }
 
-fn interpolation(parts: &[InterpolationPart]) -> String {
-    let mut out = String::from("$\"");
+fn interpolation(parts: &[InterpolationPart], triple: bool) -> String {
+    // The marks the program wrote are the marks it gets back: `$".."` cannot
+    // run over a line, and `$".."` ends at the first quote a hole writes.
+    let mut out = String::from(if triple { "$\"\"\"" } else { "$\"" });
     for part in parts {
         match part {
             InterpolationPart::Text(text) => {
@@ -310,7 +348,7 @@ fn interpolation(parts: &[InterpolationPart]) -> String {
             },
         }
     }
-    out.push('"');
+    out.push_str(if triple { "\"\"\"" } else { "\"" });
     out
 }
 
@@ -459,7 +497,7 @@ impl Printer {
                 let body = decl
                     .methods
                     .iter()
-                    .map(|method| self.function(method, level + 1, method.body.stmts.is_empty()))
+                    .map(|method| self.function(method, level + 1, !method.has_body))
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 if decl.methods.is_empty() {
@@ -577,7 +615,7 @@ impl Printer {
         // grammar separates declarations with newlines, not semicolons: what
         // the printer writes must be what the parser reads.
         let mark = opener(function.span, level);
-        if signature_only && function.body.stmts.is_empty() {
+        if signature_only && !function.has_body {
             return format!("{mark}{head}");
         }
         if function.body.stmts.is_empty() {
@@ -599,7 +637,11 @@ impl Printer {
         {
             return "self".to_string();
         }
-        format!("{}: {}", param.name.name, self.ty(&param.ty))
+        let written = format!("{}: {}", param.name.name, self.ty(&param.ty));
+        match &param.default {
+            Some(value) => format!("{written} = {}", self.expr(value, 0)),
+            None => written,
+        }
     }
 
     fn ty_annotation(&self, ty: Option<&Type>) -> String {
@@ -1047,6 +1089,7 @@ impl Printer {
             Expr::Float { value, .. } => float_literal(*value),
             Expr::Str { text, kind, .. } => match kind {
                 StrKind::Raw => format!("r\"{text}\""),
+                StrKind::Triple => format!("\"\"\"{text}\"\"\""),
                 StrKind::CString => format!("c{}", quote(text)),
                 _ => quote(text),
             },
@@ -1061,6 +1104,9 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Expr::NamedArg { name, value, .. } => {
+                format!("{}={}", name.name, self.expr(value, level))
+            }
             Expr::Field { base, name, .. } => {
                 format!("{}.{}", self.expr(base, level), name.name)
             }
@@ -1149,7 +1195,7 @@ impl Printer {
                 arms,
                 span,
             } => self.match_expression(subject, arms, level, span.end()),
-            Expr::InterpString { parts, .. } => interpolation(parts),
+            Expr::InterpString { parts, triple, .. } => interpolation(parts, *triple),
             Expr::If {
                 cond,
                 then_arm,
@@ -1170,6 +1216,24 @@ impl Printer {
                 format!("{} as {}", self.expr(value, level), self.ty(target))
             }
             Expr::Try { operand, .. } => format!("{}?", self.expr(operand, level)),
+            Expr::Chain { source, rest, .. } => {
+                let reached = self.expr(rest, level);
+                // The value `.?` reaches for renders as nothing, so the rest
+                // of the chain begins with the `.` or `[` that follows it.
+                format!(
+                    "{}.?{}",
+                    self.expr(source, level),
+                    reached.strip_prefix('.').unwrap_or(reached.as_str())
+                )
+            }
+            Expr::Held { .. } => String::new(),
+            Expr::Coalesce {
+                held, otherwise, ..
+            } => format!(
+                "{} ?? {}",
+                self.expr(held, level),
+                self.expr(otherwise, level)
+            ),
             Expr::TypeLit { ty, .. } => self.ty(ty),
             Expr::Paren { inner, .. } => format!("({})", self.expr(inner, level)),
             Expr::Error { .. } => "<error>".to_string(),

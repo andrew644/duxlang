@@ -5,10 +5,12 @@ package main
 // rather than in a library of `or`/`and` functions.
 
 // `const` is a value with no storage, and a `const` may be built out of
-// another one — which is how a flag set is written down.
+// another one — which is how a flag set is written down. A bit is written in
+// whichever base shows it best: `0b1_0000` is the bit four places over, and
+// the `_` only spaces the digits out for whoever reads it next.
 const TRANSFER_SRC: u32 = 1 << 0
 const TRANSFER_DST: u32 = 1 << 1
-const SAMPLED: u32 = 1 << 4
+const SAMPLED: u32 = 0b1_0000
 const COLOR_ATTACHMENT: u32 = 1 << 5
 const INPUT_ATTACHMENT: u32 = 1 << 9
 const READBACK: u32 = TRANSFER_SRC | SAMPLED
@@ -61,8 +63,8 @@ fn main() {
     // A struct value takes whatever expression it likes: a named flag set, or
     // the shift written at the field itself. A field keeps the width the
     // record declared, and two flags of that width meet there. An untyped
-    // number beside a `u32` meets it at `i64`, like any other arithmetic
-    // (D25), which is why a flag worth having is worth naming.
+    // number beside a `u32` meets it at `i64`, like any other arithmetic,
+    // which is why a flag worth having is worth naming.
     info := ImageInfo {
         width: 640,
         height: 480,

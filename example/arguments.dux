@@ -1,0 +1,73 @@
+package main
+
+// An argument may be written with the name of the parameter it stands for.
+// The name is checked against the parameter written there, so a call that
+// means the second parameter says so out loud — and cannot quietly mean the
+// first.
+fn lerp(from: f64, to: f64, part: f64) -> f64 {
+    return from + (to - from) * part
+}
+
+struct Window {
+    width: i64,
+    height: i64,
+}
+
+impl Window {
+    fn sized(self: Window, width: i64, height: i64) -> Window {
+        return Window { width: width, height: height }
+    }
+}
+
+fn repeated(text: string, times: usize) -> usize {
+    return text.len() * times
+}
+
+// A parameter may be written with what it stands for when the call leaves its
+// argument out. Only the last parameters are written that way, since a call
+// leaves out the end of its argument list and nothing else.
+const INDENT: i64 = 2
+
+fn framed(word: string, times: i64 = 1, indent: i64 = INDENT) -> i64 {
+    print($"[{word}")
+    for step in 0..times {
+        print(" ")
+    }
+    print($"] x{times} i{indent}")
+    print("\n")
+    return times * indent
+}
+
+fn main() {
+    // Every argument named, and the call reads like the declaration.
+    println($"{lerp(from=0.0, to=10.0, part=0.25)}")
+    // Names are optional, and may be mixed with plain arguments: a name says
+    // which parameter its value stands for, nothing more.
+    println($"{lerp(from=1.0, 2.0, 0.5)}")
+    // Written without names, exactly the same call.
+    println($"{lerp(0.0, 10.0, 0.75)}")
+    // A method's receiver is written before the dot, so it is never named:
+    // the arguments answer the parameters that come after it.
+    win := Window { width: 1, height: 1 }
+    big := win.sized(width=640, height=480)
+    println($"{big.width}x{big.height}")
+    // A name belongs to the parameter in that place: writing `times` first is
+    // refused, because `text` stands first, and so is a name the callee was
+    // never written with.
+    said := repeated(text="hi", times=3)
+    println($"{said} bytes")
+    // A hole that wears three marks holds a quote, so a named call fits inside
+    // one. A hole written `$"{..}"` would end at that quote.
+    print($"""{repeated(text="hi", times=3)} bytes again""")
+    println("")
+    // A call leaves out the end of the list, and only what was written with a
+    // default may be left out.
+    framed("one")
+    framed("two", 4)
+    framed("three", 4, 0)
+    // A name and a default together: the name checks the place, the default
+    // stands for the argument the call left out.
+    owed := framed(word="four", times=2)
+    println($"""{owed} is what the call owed""")
+    println("")
+}

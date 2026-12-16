@@ -29,9 +29,11 @@ probed against the current compiler — nothing here promises a construct `duxc`
 
 `HashSet`, `Deque`, `Grid`, `graph` (BFS/Dijkstra), `path`, `rand`, `time` beyond
 `std/time`, serialisation, and any general iterator/"lazy adapter" machinery. Each is a
-milestone of its own (§16). Iterators are no longer blocked on the language — the traits they
-would be built from are in (`docs/traits.md`) — but on a loop form and a decision about what
-an iterator borrows from whom. A `List` you fill and a `for` that walks it is the v1 idiom.
+milestone of its own (§16). Walking a collection is no longer one of them: `for item in walk`
+walks anything whose `next()` answers `Option<T>` (D43), and `List.iter()` is the standard
+library's walk over a `List`. The lazy adapters — `map`, `filter`, `take` — still are, because
+each is a generic record holding the walk it wraps and a bound cannot yet carry a type
+(`docs/traits.md` §6.8). A `List` you fill and a `for` that walks it is the v1 idiom.
 
 ---
 
@@ -261,7 +263,7 @@ Notes.
   the message tried to print the `i32`.
 * No `Option::map`, `and_then`, `Result::map_err`: a method may not carry type parameters of
   its own (E0007), and `Option<T>`'s own `T` is not enough to name the result. `match`,
-  `?` and `unwrap_or` are the composition tools. This is a language shape, not a gap here.
+  `?`, `.?`, `??` and `unwrap_or` are the composition tools. This is a language shape, not a gap here.
 * `HashMap::remove` uses backward-shift deletion over the open-addressed span, so `probe`
   still stops at a genuinely empty slot and no tombstone state is needed. `keys`/`values`
   answer in slot order, which is neither sorted nor stable across a rehash — they are for
@@ -819,7 +821,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | `std/rand` | seeded shuffles for testing, and one puzzle per year really does want it | xorshift/splitmix64 in a record the caller owns — never global state |
 | `std/fmt` grows | `{:>8.2}` and column output for a report | format holes in the language first (D29's note says holes are compiler work) |
 | argv for `main` | `duxc run day4.dux -- input.txt` | the language item: `fn main(args: []string)`, which DESIGN OPEN-11 already half-opens |
-| iterator machinery | `map`/`filter` chains would replace `into: *List` | the traits are in (`docs/traits.md`); what is missing is a loop that walks one and a decision about what it borrows from (§6.8 there) |
+| iterator machinery | `map`/`filter` chains would replace `into: *List` | the loop is in (D43): `for item in walk` walks anything whose `next()` answers `Option<T>`, and `List.iter()` is the first walk. What is missing is the `trait Iterator<Item>` a generic function would bound on — bounds cannot yet carry a type (`docs/traits.md` §6.8) — and the adapters are records over that bound |
 
 ---
 

@@ -149,7 +149,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                         methods: definition
                             .methods
                             .iter()
-                            .map(|method| (method.name.name.clone(), !method.body.stmts.is_empty()))
+                            .map(|method| (method.name.name.clone(), method.has_body))
                             .collect(),
                     },
                 );
@@ -483,7 +483,7 @@ fn agrees_with_the_trait(
             .with_span(span),
         );
     };
-    if method.body.stmts.is_empty() {
+    if !method.has_body {
         says(
             "an `impl` says what the method does".to_string(),
             method.name.span,

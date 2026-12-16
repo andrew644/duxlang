@@ -1,0 +1,13 @@
+//@expect-error E0201
+//@stderr not all paths return a value from `value`
+// A blank body does the one thing it can: nothing. A function that promised
+// a value cannot promise and do nothing, so the build says which one ends
+// without an answer.
+package main
+
+fn value() -> i32 {
+}
+
+fn main() {
+    println($"{value()}")
+}

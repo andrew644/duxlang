@@ -1,0 +1,15 @@
+//@expect-error E0005
+//@stderr `.?` reaches for nothing
+package main
+
+fn picked() -> Option<i64> {
+    return Some(3)
+}
+
+fn main() {
+    choice := picked().?
+    match choice {
+        Some(v) => println($"{v}"),
+        None => println("nothing"),
+    }
+}

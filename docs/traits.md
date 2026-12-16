@@ -11,8 +11,10 @@ which it delegates to); the ordering half of `std/sort` and `std/search` asks
 for `Ord` rather than reading `<`; and `HashMap` probes by `Key.hash` and
 compares by `Eq.same`, so a key can be a type of the program's own.
 What is *not* in: `impl`s for pointers,
-`#[derive]` (the four traits above are answered by hand), iterators (§6.8), and
-`dyn`, which stays reserved. A parameter written `impl Trait` is in: it is spread into a bounded
+`#[derive]` (the four traits above are answered by hand), and `dyn`, which
+stays reserved. Iterators (§6.8) are half in: the `for item in walk` loop form
+and `List.iter()` are in the compiler (D43); the `trait Iterator<Item>` that
+would let generic code ask for a walk is not. A parameter written `impl Trait` is in: it is spread into a bounded
 parameter of the function before any name is read, and the parameter it names
 borrows the name of the value, so a message about it reads as the line the
 program wrote.
@@ -67,10 +69,10 @@ Every row is a program one can type today; the message is what `duxc` says.
 
 | what you try | what happens today |
 |---|---|
-| `p == q` on structs, `[1,2,3] == [1,2,3]` on fixed arrays | `duxc check` is silent; `duxc build` refuses with `E0007` "this operator on `Point` values is not supported by this compiler build yet — this is a milestone limitation, not a language decision" |
+| `p == q` on structs, `[1,2,3] == [1,2,3]` on fixed arrays | `duxc check` is silent; `duxc build` refuses with `E0007` "this operator on `Point` values is not supported yet — the language allows this; this version of the compiler does not compile it yet" |
 | `(1,2) == (1,2)`, `Some(1) == Some(1)`, `Shape::Circle(1.0) == …` | `E0201` "there is no `==` on `(i32, i32)` values" — a *verdict*, not a milestone: the checker's operator lattice simply has no entry there |
 | `hash(key)` on a struct — which is what `HashMap<Point, i32>.new()` reaches | the errors are reported **inside `std/prelude.dux`**: `Option::Some` cannot match a value of type `prelude.Option<<opaque>>`, plus an `E0133` exhaustiveness refusal, none of them pointing at the user's line |
-| `$"{(1,2)}"`, `$"{Some(3)}"` | `E0007` "formatting a value in a `$\"..\"` hole is not supported by this compiler build yet" — while `$"{p}"` on a struct *works* and prints `{ x: 1, y: 2 }`: interpolation is partial, structs only |
+| `$"{(1,2)}"`, `$"{Some(3)}"` | `E0007` "formatting a value in a `$\"..\"` hole is not supported yet" — while `$"{p}"` on a struct *works* and prints `{ x: 1, y: 2 }`: interpolation is partial, structs only |
 | `smallest<Point>(p, q)` where the body says `a < b` | `duxc check` says "no errors"; `duxc build` refuses *inside the generic body* with `E0007`. The definition is never checked; the call site inherits someone else's error |
 | `sort(rows.slice(), &by_x)` | the comparator must be `#[no_context]` (R3), may capture nothing, and must reach the call as `&f`; and `std/sort.dux` carries **two full merge implementations** because, in its own header's words, "the address of an instantiated generic cannot be taken, so `sort_ascending` carries its own merge loops reading `<` directly instead of delegating with a generic `less`" |
 | `for v in xs` | ranges, arrays, slices and strings only — hard-wired in codegen. `List`/`HashMap` iterate through `.slice()`/`.keys()`; a user type cannot be iterable at all |
@@ -297,14 +299,26 @@ resolution in the same milestone as traits themselves is how designs sink.
 
 ### 6.8 Iterators
 
-Deferred, because the shape needs deciding on paper first: `for v in xs`
-becomes "look up `Iterable`" with `trait Iterator<Item>` carrying the item
-type as a trait type parameter (associated types are out), `fn next(self:
-*Self) -> Option<Item>` mutating through a pointer receiver, and the
-documented caveat that a returned payload borrowed from the container dangles
-if the container dies first — which is the language's standing policy on
-views, not a new hole. Phase 3 of Option 2's roadmap, and the payoff phase:
-it is the standing answer to `docs/stdlib.md` §16.
+The loop form landed; the trait did not, and the difference matters.
+
+`for item in walk` now walks any value that hands out one item at a time (D43):
+the loop holds the value in a place of its own and calls `next` until the answer
+is `None`, binding the loop variable to whatever each `Some` carried. The shape
+is the one proposed here — `fn next(self: *Self) -> Option<Item>`, mutating
+through a pointer receiver, with the documented caveat that a payload borrowed
+from the container dangles if the container dies first, which is the language's
+standing policy on views and not a new hole. `List.iter()` is the first walk in
+the standard library.
+
+What is missing is the *trait*: `trait Iterator<Item>` with `for v in xs`
+looking up `Iterable`. The loop does not need it, because the item type is
+readable from the `next` the value itself answers with. Generic code does: a
+parameter that asks for "any walk over `i32`" needs a bound that carries a
+type, and bounds name traits plain, so `Iterator<i32>` cannot be written yet.
+That, not the loop and not the borrow, is what §16 of `docs/stdlib.md` was
+waiting for. A lazy adapter (`map`, `filter`, `take`) is the next step on the
+same road: each is a record holding the walk it wraps, which needs the bound
+above to be generic.
 
 ### 6.9 Diagnostics
 

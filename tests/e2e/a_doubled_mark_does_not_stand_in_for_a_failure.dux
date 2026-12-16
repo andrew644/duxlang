@@ -1,0 +1,11 @@
+//@expect-error E0201
+//@stderr a `Result` owes its failure a word
+package main
+
+fn tried() -> Result<i64, i64> {
+    return Err(4)
+}
+
+fn main() {
+    print(tried() ?? 0)
+}

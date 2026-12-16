@@ -384,7 +384,9 @@ fn the_normative_option_and_result_example_runs_the_whole_way_through() {
         stdout,
         "slot = 42\nerror: `slot2` holds no number\nerror: `slot3` is off the board\n\
          quick slot = 42\nquick error: not a number\n\
-         parsed 42\nvalue=7\nnothing found\nforced=7\n"
+         parsed 42\nvalue=7\nnothing found\nforced=7\n\
+         chain=placed\ntwo steps=3\nnothing to walk=-1\n\
+         taken=7\nmaking one\nstood in=9\nrow=7\n"
     );
 }
 
@@ -647,7 +649,7 @@ fn the_normative_control_flow_example_runs_every_loop_and_a_match() {
     assert_eq!(run.code, 0, "stdout: {}", run.stdout);
     assert_eq!(
         run.stdout,
-        "i=1\ni=2\ni=3\n10 20 30 \n[0]=10 [1]=20 [2]=30 \ntick tick tick \ntock tock tock \n\
+        "i=1\ni=2\ni=3\n10 20 30 \n[0]=10 [1]=20 [2]=30 \ntick tick tick \ntock tock tock \ntick 3 tick 2 tick 1 \n\
          x=5\nodd medium\nbody\nruns first\nruns second\n"
     );
 }

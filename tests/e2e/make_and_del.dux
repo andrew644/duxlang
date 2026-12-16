@@ -1,4 +1,4 @@
-// M3: `make` builds a slice over context-allocated memory; `del` releases it.
+// `make` builds a slice over context-allocated memory; `del` releases it.
 
 fn scaled(count: i64, factor: i32) -> []i32 {
     xs := make(i32, count)

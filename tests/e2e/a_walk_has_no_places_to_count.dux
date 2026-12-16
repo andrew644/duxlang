@@ -1,0 +1,24 @@
+//@expect-error E0201
+//@stderr `for i, v in` counts places, and a `Steps` walks no places
+package main
+
+struct Steps {
+    from: i32,
+}
+
+impl Steps {
+    fn next(self: *Steps) -> Option<i32> {
+        if self.from == 0 {
+            return None
+        }
+        self.from -= 1
+        return Some(self.from)
+    }
+}
+
+fn main() {
+    steps := Steps { from: 3 }
+    for place, n in steps {
+        println($"{place} {n}")
+    }
+}

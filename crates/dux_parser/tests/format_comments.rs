@@ -84,3 +84,53 @@ fn a_file_without_comments_shapes_as_it_always_did() {
         "package main\n\nfn main() {\n    x := 1\n}\n"
     );
 }
+
+#[test]
+fn a_block_comment_above_a_declaration_keeps_every_line() {
+    assert_eq!(
+        shaped("/* what the entry does,\nin short. */\nfn main() {\n}\n"),
+        "/* what the entry does,\nin short. */\nfn main() {\n}\n"
+    );
+}
+
+#[test]
+fn a_block_comment_beside_a_statement_stays_beside_it() {
+    assert_eq!(
+        shaped("fn main() {\n    x := 1 /* one, said plainly */\n}\n"),
+        "fn main() {\n    x := 1 /* one, said plainly */\n}\n"
+    );
+}
+
+#[test]
+fn a_block_comment_moved_with_its_code_keeps_the_shape_it_was_written_in() {
+    assert_eq!(
+        shaped(
+            "fn main() {\n        /* lined up\n           where it was written */\n    x := 1\n}\n",
+        ),
+        "fn main() {\n    /* lined up\n       where it was written */\n    x := 1\n}\n"
+    );
+}
+
+#[test]
+fn a_block_comment_above_a_field_stays_above_it() {
+    assert_eq!(
+        shaped("struct P {\n    /* how far right,\n       and how far up */\n    x: f64,\n}\n"),
+        "struct P {\n    /* how far right,\n       and how far up */\n    x: f64,\n}\n"
+    );
+}
+
+#[test]
+fn a_block_comment_inside_one_expression_is_reported_not_moved() {
+    assert_eq!(
+        buried("fn main() {\n    f(1, /* between two arguments */\n     2)\n}\n"),
+        1
+    );
+}
+
+#[test]
+fn shaping_a_file_of_block_comments_changes_nothing() {
+    let once = shaped(
+        "/* the entry. */\nfn main() {\n    /* one\n       two */\n    x := 1 /* one */\n    // said the other way\n}\n",
+    );
+    assert_eq!(shaped(&once), once);
+}

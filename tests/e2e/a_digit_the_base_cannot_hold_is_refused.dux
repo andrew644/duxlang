@@ -1,0 +1,9 @@
+//@expect-error E0004
+//@stderr `0b102` is not a binary number
+//@stderr the digits of a binary literal are `0` and `1`; `2` follows the number
+package main
+
+fn main() {
+    mask := 0b102
+    println($"{mask}")
+}

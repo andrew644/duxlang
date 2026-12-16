@@ -1,0 +1,12 @@
+taken=7
+stood in=0
+no work when taken=7
+making one
+work when empty=9
+a row that stops holds 7
+making an Option
+a row that keeps going holds 11
+a row that ends empty holds nothing
+ends at a value=-1
+making one
+bound=9

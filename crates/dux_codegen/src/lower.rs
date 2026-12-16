@@ -812,6 +812,10 @@ struct Instance {
 #[derive(Clone)]
 struct Signature {
     params: Vec<DuxType>,
+    /// What each parameter stands for when the call leaves its argument out.
+    /// Written in the same order as `params`, so a method's receiver is in
+    /// neither list.
+    defaults: Vec<Option<dux_ast::Expr>>,
     return_ty: Option<DuxType>,
     /// The receiver of a method, which the call site passes first and the
     /// argument list never mentions.
@@ -1044,6 +1048,12 @@ pub(crate) struct Emitter {
     /// Names already reported as not lowerable by this build; calls to them
     /// stay quiet so the user sees one diagnostic, not a cascade.
     skipped: HashSet<String>,
+    /// Lowering what a parameter was written with, where the call left the
+    /// argument out: names there mean the function's own, not the caller's.
+    making_a_default: bool,
+    /// The name the value an `Option` holds is bound to while the rest of a
+    /// chain written with `.?` is lowered. Innermost chain last.
+    held: Vec<String>,
     scopes: Vec<HashMap<String, (DuxType, PointerValue<'static>)>>,
     consts: HashMap<String, Const>,
     /// Aggregate `const` values live in constant global storage; the name is
@@ -1149,6 +1159,8 @@ impl Emitter {
             pointer_depth: 0,
             struct_errors: HashSet::new(),
             skipped: HashSet::new(),
+            making_a_default: false,
+            held: Vec::new(),
             scopes: Vec::new(),
             consts: HashMap::new(),
             const_names: HashSet::new(),
@@ -1322,7 +1334,7 @@ impl Emitter {
                 continue;
             };
             for method in &definition.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     continue;
                 }
                 if block
@@ -2588,7 +2600,7 @@ impl Emitter {
                 continue;
             };
             for method in &definition.methods {
-                if method.body.stmts.is_empty() {
+                if !method.has_body {
                     continue;
                 }
                 if item
@@ -3207,6 +3219,7 @@ impl Emitter {
                 key,
                 Signature {
                     params: Vec::new(),
+                    defaults: Vec::new(),
                     return_ty: Some(DuxType::I32),
                     receiver: None,
                     hidden_context: false,
@@ -3223,6 +3236,7 @@ impl Emitter {
             return;
         }
         let mut params = Vec::new();
+        let mut defaults = Vec::new();
         let mut receiver = None;
         for (index, param) in function.params.iter().enumerate() {
             let ty = match self.parameter_type(unit, param, index == 0) {
@@ -3241,6 +3255,12 @@ impl Emitter {
                 return;
             }
             params.push(ty);
+            defaults.push(
+                param
+                    .default
+                    .as_ref()
+                    .map(|written| written.as_ref().clone()),
+            );
         }
         let return_ty = match &function.return_ty {
             None => None,
@@ -3319,6 +3339,7 @@ impl Emitter {
             key,
             Signature {
                 params,
+                defaults,
                 return_ty,
                 receiver,
                 hidden_context,
@@ -3590,6 +3611,281 @@ impl Emitter {
             }
         }
         Some(())
+    }
+
+    /// `a.?b.c`: the rest of a chain written through an `Option`. Where the
+    /// `Option` holds nothing the chain answers `None`, and nothing past the
+    /// `.?` is reached. Where it holds a value the rest is walked on that
+    /// value, and the answer is `Some` of it — unless the rest answered with an
+    /// `Option` already, which the chain hands along rather than boxing twice.
+    fn chain_expr(
+        &mut self,
+        module: &Module<'static>,
+        source: &Expr,
+        rest: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
+        let held = self.expr(module, source, None)?;
+        if held.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let ty = held.ty;
+        let through_an_option = match self.enum_of(ty) {
+            Some(info) => an_option(info.name),
+            None => false,
+        };
+        if !through_an_option {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!("`.?` reaches through an `Option`, not `{}`", ty.name()),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        }
+        let place = self.alloca(ty, "chain");
+        self.put_in(place, held, span)?;
+        let holds = self.new_block("chain.holds");
+        let empty = self.new_block("chain.empty");
+        let end = self.new_block("chain.end");
+        let mut bound = Vec::new();
+        let pattern = dux_ast::Pattern::Tuple {
+            qualifier: None,
+            name: "Some".to_string(),
+            elements: vec![dux_ast::Pattern::Name {
+                name: dux_ast::Ident::new(HELD, span),
+                span,
+            }],
+            span,
+        };
+        self.pattern_holds(module, &pattern, ty, place, holds, empty, &mut bound);
+        self.builder.position_at_end(holds);
+        self.dead = false;
+        self.scopes.push(HashMap::new());
+        self.declare_bindings(&bound);
+        self.held.push(HELD.to_string());
+        let walked = self.expr(module, rest, None);
+        self.held.pop();
+        self.scopes.pop();
+        let walked = walked?;
+        if walked.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let answer = match self.enum_of(walked.ty) {
+            Some(info) if an_option(info.name) => walked.ty,
+            _ => self.enum_type_of("Option", &[walked.ty])?,
+        };
+        let carried = if walked.ty == answer {
+            walked
+        } else {
+            self.option_value(module, answer, Some(walked), span)?
+        };
+        let Some(carried) = carried.basic() else {
+            self.unsupported(span, "carrying this through `.?`");
+            return Some(Typed::error());
+        };
+        let inside = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(empty);
+        self.dead = false;
+        let nothing = self.option_value(module, answer, None, span)?;
+        let Some(nothing) = nothing.basic() else {
+            self.unsupported(span, "carrying `None` through `.?`");
+            return Some(Typed::error());
+        };
+        let missed = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(end);
+        self.dead = false;
+        let phi = self
+            .builder
+            .build_phi(answer.llvm(self.context), "chaintmp")
+            .ok()?;
+        phi.add_incoming(&[
+            (
+                &carried as &dyn inkwell::values::BasicValue<'static>,
+                inside,
+            ),
+            (
+                &nothing as &dyn inkwell::values::BasicValue<'static>,
+                missed,
+            ),
+        ]);
+        Some(typed_of(phi.as_basic_value(), answer))
+    }
+
+    /// `a ?? b`: what `a` holds, or what was written to stand in when it holds
+    /// nothing. The stand-in is read on the path that needs it, so a stand-in
+    /// that does work — making a value, calling a function — happens only then.
+    /// A stand-in written as an `Option` keeps the answer an `Option`, and the
+    /// value taken is put back into one.
+    fn coalesce_expr(
+        &mut self,
+        module: &Module<'static>,
+        held: &Expr,
+        otherwise: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
+        let taken = self.expr(module, held, None)?;
+        if taken.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        let ty = taken.ty;
+        let info = self.enum_of(ty);
+        let through_an_option = info.is_some_and(|found| an_option(found.name));
+        if !through_an_option {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    code::TYPE_MISMATCH,
+                    format!(
+                        "`??` stands in for an `Option` that holds nothing, and `{}` is not one",
+                        ty.name()
+                    ),
+                )
+                .with_span(span),
+            );
+            return Some(Typed::error());
+        }
+        let (holds, payload) = info?.variant("Some")?;
+        let place = self.alloca(ty, "coalesce");
+        self.put_in(place, taken, span)?;
+        let flag = self.variant_holds(info?, holds, place)?;
+        let stands = self.new_block("coalesce.stands");
+        let keeps = self.new_block("coalesce.keeps");
+        let end = self.new_block("coalesce.end");
+        let _ = self
+            .builder
+            .build_conditional_branch(flag, keeps, stands)
+            .ok()?;
+        let inner = payload.fields.first()?.1;
+        self.builder.position_at_end(stands);
+        self.dead = false;
+        let stood = self.expr(module, otherwise, None)?;
+        if stood.ty == DuxType::Error {
+            return Some(Typed::error());
+        }
+        // A stand-in written as an `Option` keeps the answer an `Option`; one
+        // written as the value itself is read at the width that `Option` holds.
+        let stands_for_an_option = self
+            .enum_of(stood.ty)
+            .is_some_and(|made| an_option(made.name));
+        let answer = if stands_for_an_option {
+            stood.ty
+        } else {
+            inner
+        };
+        let stood = if stands_for_an_option {
+            stood
+        } else {
+            self.coerce_implicit(module, stood, inner, span)?
+        };
+        let Some(stood_basic) = stood.basic() else {
+            self.unsupported(span, "standing in with this value");
+            return Some(Typed::error());
+        };
+        let stood_block = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(keeps);
+        self.dead = false;
+        let payload_ty = payload.fields.first()?.1;
+        let offset = *payload.offsets.first()?;
+        let inside = self.load(payload_ty, self.byte_at(place, offset))?;
+        let kept = if stands_for_an_option {
+            self.option_value(module, answer, Some(inside), span)?
+        } else {
+            self.coerce_implicit(module, inside, answer, span)?
+        };
+        let Some(kept_basic) = kept.basic() else {
+            self.unsupported(span, "carrying this value out of an `Option`");
+            return Some(Typed::error());
+        };
+        let kept_block = self.builder.get_insert_block()?;
+        self.br(end);
+        self.builder.position_at_end(end);
+        self.dead = false;
+        let phi = self
+            .builder
+            .build_phi(answer.llvm(self.context), "coalescetmp")
+            .ok()?;
+        phi.add_incoming(&[
+            (
+                &kept_basic as &dyn inkwell::values::BasicValue<'static>,
+                kept_block,
+            ),
+            (
+                &stood_basic as &dyn inkwell::values::BasicValue<'static>,
+                stood_block,
+            ),
+        ]);
+        Some(typed_of(phi.as_basic_value(), answer))
+    }
+
+    /// The value an `Option` may hold, where the rest of a chain stands on it.
+    fn held_value(&mut self, span: Span) -> Option<Typed> {
+        let Some(name) = self.held.last().cloned() else {
+            self.unsupported(
+                span,
+                "a value written outside the `Option` it was reached out of",
+            );
+            return Some(Typed::error());
+        };
+        let (ty, slot) = self.slot_of(&name)?;
+        self.load(ty, slot)
+    }
+
+    /// `Some(v)` or `None`, made where the program wrote neither: a chain
+    /// written with `.?` answers with one of them whether or not the program
+    /// named either.
+    fn option_value(
+        &mut self,
+        module: &Module<'static>,
+        answer: DuxType,
+        payload: Option<Typed>,
+        span: Span,
+    ) -> Option<Typed> {
+        let info = self.enum_of(answer)?;
+        let (index, fields) = self.variant_of(
+            answer,
+            None,
+            if payload.is_some() { "Some" } else { "None" },
+        )?;
+        let slot = self.alloca(answer, "chain.answer");
+        if let Some(carrier) = info.niche {
+            if index != carrier {
+                let null = self.context.ptr_type(AddressSpace::default()).const_zero();
+                let _ = self.builder.build_store(self.byte_at(slot, 0), null).ok()?;
+            }
+        } else {
+            let zero = info.llvm.into_struct_type().const_zero();
+            let _ = self.builder.build_store(slot, zero).ok()?;
+            let tag = info.tag.const_int(index as u64, false);
+            let _ = self
+                .builder
+                .build_store(self.byte_at(slot, info.tag_at), tag)
+                .ok()?;
+        }
+        if let Some(value) = payload {
+            let (_, field_ty) = *fields.fields.first()?;
+            let offset = *fields.offsets.first()?;
+            let want = self.coerce_implicit(module, value, field_ty, span)?;
+            let at = self.byte_at(slot, offset);
+            match (field_ty.array_info(), want.core) {
+                (Some(array), Core::Ptr(source)) => self.copy_array(at, source, array),
+                (None, _) => {
+                    let Some(basic) = want.basic() else {
+                        self.unsupported(span, "carrying this through `.?`");
+                        return None;
+                    };
+                    let _ = self.builder.build_store(at, basic).ok()?;
+                }
+                (Some(_), _) => {
+                    self.unsupported(span, "carrying an array through `.?`");
+                    return None;
+                }
+            }
+        }
+        self.load(answer, slot)
     }
 
     /// `match e { P => … }`, as a statement or (with `value`) as an expression.
@@ -5266,6 +5562,9 @@ impl Emitter {
             );
             return;
         };
+        let written = args.len();
+        let filled = self.filled(name, args);
+        let args = filled.as_deref().unwrap_or(args);
         if args.len() != signature.params.len() {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -5282,9 +5581,11 @@ impl Emitter {
         }
         let mut slots = Vec::new();
         for (index, (parameter, arg)) in signature.params.iter().zip(args.iter()).enumerate() {
+            self.making_a_default = index >= written;
             let Some(value) = self.expr(module, arg, Some(*parameter)) else {
                 return;
             };
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return;
             }
@@ -5415,6 +5716,9 @@ impl Emitter {
         let Some(receiver_slot) = self.capture(module, receiver, "deferrecv", base.span()) else {
             return;
         };
+        let written = args.len();
+        let filled = self.filled(&key, args);
+        let args = filled.as_deref().unwrap_or(args);
         if args.len() != signature.params.len() {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -5431,9 +5735,11 @@ impl Emitter {
         }
         let mut slots = vec![receiver_slot];
         for (index, (parameter, arg)) in signature.params.iter().zip(args).enumerate() {
+            self.making_a_default = index >= written;
             let Some(value) = self.expr(module, arg, Some(*parameter)) else {
                 return;
             };
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return;
             }
@@ -5834,6 +6140,99 @@ impl Emitter {
         self.scopes.pop();
     }
 
+    /// Is this a value a `for .. in` walks by asking it for one item at a
+    /// time? A record or a sum type is: the checker has already refused the
+    /// ones with no `next` to ask.
+    fn walks_by_itself(&self, ty: DuxType) -> bool {
+        self.record_of(ty).is_some() || self.enum_of(ty).is_some()
+    }
+
+    /// `for item in walk` over a value that hands out its items one at a time.
+    /// The walk holds the value in a place of its own, asks it for the next
+    /// item every round, runs the body on the `Some` and stops at the `None`.
+    /// That is the loop and the `match` a program would write by hand, and the
+    /// walk writes it for them: `break` and `continue`, a `defer` in the body
+    /// and the answer of one round to the next all belong to machinery that
+    /// already exists.
+    fn for_in_iterator(
+        &mut self,
+        module: &Module<'static>,
+        value: &dux_ast::Ident,
+        walk: Typed,
+        body: &Block,
+    ) {
+        if walk.ty == DuxType::Error {
+            return;
+        }
+        let span = body.span;
+        let held = "for#walk";
+        let slot = self.alloca(walk.ty, held);
+        match walk.basic() {
+            Some(one) => {
+                let _ = self.builder.build_store(slot, one);
+            }
+            None => {
+                self.unsupported(span, "holding a value while walking it");
+                self.dead = true;
+                return;
+            }
+        }
+        self.note_slot(held, walk.ty, slot);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(held.to_string(), (walk.ty, slot));
+        }
+        let asked = Expr::Call {
+            callee: Box::new(Expr::Field {
+                base: Box::new(Expr::Ident {
+                    name: held.to_string(),
+                    span,
+                }),
+                name: dux_ast::Ident::new("next", span),
+                span,
+            }),
+            args: Vec::new(),
+            span,
+        };
+        let arms = vec![
+            dux_ast::MatchArm {
+                pattern: dux_ast::Pattern::Tuple {
+                    qualifier: None,
+                    name: "Some".to_string(),
+                    elements: vec![dux_ast::Pattern::Name {
+                        name: value.clone(),
+                        span: value.span,
+                    }],
+                    span,
+                },
+                guard: None,
+                body: dux_ast::MatchBody::Block(body.clone()),
+                span,
+            },
+            dux_ast::MatchArm {
+                pattern: dux_ast::Pattern::Name {
+                    name: dux_ast::Ident::new("None", span),
+                    span,
+                },
+                guard: None,
+                body: dux_ast::MatchBody::Stmt(Stmt::Break { span }),
+                span,
+            },
+        ];
+        let round = Stmt::Match {
+            subject: asked,
+            arms,
+            span,
+        };
+        let walk = Stmt::Loop {
+            body: Block {
+                stmts: vec![round],
+                span,
+            },
+            span,
+        };
+        self.stmt(module, &walk);
+    }
+
     /// `for x in start..end` walks an `i64` counter. `break` and `continue`
     /// behave as in the three-clause loop: continue runs the step.
     #[allow(clippy::too_many_arguments)]
@@ -5984,6 +6383,10 @@ impl Emitter {
             None => match self.view_elements(iter) {
                 Some((element, data, len)) => (element, data, len, None),
                 None => {
+                    if self.walks_by_itself(iter.ty) {
+                        self.for_in_iterator(module, value, iter, body);
+                        return;
+                    }
                     self.unsupported(
                         iterable.span(),
                         &format!("iterating a `{}`", iter.ty.name()),
@@ -6362,13 +6765,7 @@ impl Emitter {
             None => match self.pointee_of(base.ty) {
                 Some(target) => (target, false),
                 None => {
-                    self.unsupported(
-                        base_span,
-                        &format!(
-                            "indexing a `{}` (strings and slices land at M3)",
-                            base.ty.name()
-                        ),
-                    );
+                    self.unsupported(base_span, &format!("indexing a `{}`", base.ty.name()));
                     return None;
                 }
             },
@@ -8518,6 +8915,9 @@ impl Emitter {
                 None
             }
             Expr::Paren { inner, .. } => self.expr(module, inner, expected),
+            // The name a argument wears is settled by the checker; what is
+            // built is the value written after it.
+            Expr::NamedArg { value, .. } => self.expr(module, value, expected),
             Expr::Unary {
                 op, operand, span, ..
             } => self.unary(module, *op, operand, *span, expected),
@@ -8574,6 +8974,13 @@ impl Emitter {
             Expr::Tuple { elements, span } => self.tuple_literal(module, elements, expected, *span),
             Expr::Member { base, index, span } => self.member_expr(module, base, *index, *span),
             Expr::Try { operand, span } => self.try_expr(module, operand, *span),
+            Expr::Chain { source, rest, span } => self.chain_expr(module, source, rest, *span),
+            Expr::Held { span } => self.held_value(*span),
+            Expr::Coalesce {
+                held,
+                otherwise,
+                span,
+            } => self.coalesce_expr(module, held, otherwise, *span),
             Expr::RepeatedArray { value, len, span } => {
                 self.repeated_array(module, value, len, expected, *span)
             }
@@ -9161,15 +9568,15 @@ impl Emitter {
         span: Span,
     ) -> Option<Typed> {
         let Some(function) = self.functions.get(unit).copied() else {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
         let Some(signature) = self.signatures.get(unit).cloned() else {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
         if signature.params.len() != argument.is_some() as usize {
-            self.unsupported(span, &format!("`{unit}` as this compiler builds it"));
+            self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         }
         let mut arguments = match receiver.basic() {
@@ -9855,7 +10262,7 @@ impl Emitter {
                 ),
             )
             .with_span(span)
-            .with_note("D25: implicit conversion is allowed only when the destination is lossless"),
+            .with_note("an implicit conversion is allowed only when the destination loses nothing"),
         );
         None
     }
@@ -10167,13 +10574,25 @@ impl Emitter {
                     // meters of its own, and the call answers them. No
                     // receiver walks off the dot.
                     if self.generic_methods.contains_key(&named) {
-                        return self
-                            .static_generic_method(module, place, &[], &name.name, args, span);
+                        return self.static_generic_method(
+                            module,
+                            place,
+                            &[],
+                            &name.name,
+                            args,
+                            span,
+                        );
                     }
                     if self.generic_methods.contains_key(&at_home) {
                         let owner = format!("{}{place}", self.home);
-                        return self
-                            .static_generic_method(module, &owner, &[], &name.name, args, span);
+                        return self.static_generic_method(
+                            module,
+                            &owner,
+                            &[],
+                            &name.name,
+                            args,
+                            span,
+                        );
                     }
                 }
                 // `mem.Arena.new(4096)`: a module, a type it holds, and a
@@ -10382,6 +10801,21 @@ impl Emitter {
         self.invoke_pointer(function, fn_type, arguments, return_ty)
     }
 
+    /// The arguments a call left out, made from what its parameters were
+    /// written with. A default is made where the call stands, and every call
+    /// makes its own, so nothing written there is shared between two calls.
+    fn filled(&self, name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+        let signature = self.signatures.get(name)?;
+        if args.len() >= signature.params.len() || args.len() > signature.defaults.len() {
+            return None;
+        }
+        let mut filled: Vec<Expr> = args.to_vec();
+        for default in &signature.defaults[args.len()..] {
+            filled.push(default.clone()?);
+        }
+        Some(filled)
+    }
+
     fn call_named(
         &mut self,
         module: &Module<'static>,
@@ -10430,6 +10864,9 @@ impl Emitter {
                 return self.variant_value(module, &owner, name, args, &[], span, expected);
             }
         }
+        let written = args.len();
+        let filled = self.filled(name, args);
+        let args = filled.as_deref().unwrap_or(args);
         let Some(function) = self.functions.get(name).copied() else {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -10437,8 +10874,7 @@ impl Emitter {
                     format!("cannot find `{name}` in this scope"),
                 )
                 .with_span(callee.span())
-                .with_label("not found in this scope")
-                .with_note("methods and prelude functions land at M3"),
+                .with_label("not found in this scope"),
             );
             return None;
         };
@@ -10475,7 +10911,9 @@ impl Emitter {
         let mut vector_registers = 0;
         for (index, arg) in args.iter().enumerate() {
             let parameter = params.get(index).copied();
+            self.making_a_default = index >= written;
             let value = self.expr(module, arg, parameter)?;
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return None;
             }
@@ -10708,15 +11146,7 @@ impl Emitter {
             .is_some_and(|decl| !decl.type_params.is_empty())
         {
             return self.generic_method_on_receiver(
-                module,
-                &owner,
-                base_ty,
-                base_at,
-                &key,
-                &method,
-                name,
-                args,
-                span,
+                module, &owner, base_ty, base_at, &key, &method, name, args, span,
             );
         }
         // A method of a generic `impl` is code that means something once a
@@ -10754,6 +11184,9 @@ impl Emitter {
             );
             return None;
         };
+        let written = args.len();
+        let filled = self.filled(&key, args);
+        let args = filled.as_deref().unwrap_or(args);
         let signature = self
             .signatures
             .get(&key)
@@ -10781,8 +11214,7 @@ impl Emitter {
         // before the dot says only which type's method this is.
         let mut arguments = match signature.receiver {
             Some(want) => {
-                let receiver =
-                    self.receiver(module, base_ty, base_at, want, name, base.span())?;
+                let receiver = self.receiver(module, base_ty, base_at, want, name, base.span())?;
                 match receiver.basic() {
                     Some(basic) => vec![BasicMetadataValueEnum::from(basic)],
                     None => {
@@ -10793,8 +11225,10 @@ impl Emitter {
             }
             None => Vec::new(),
         };
-        for (parameter, arg) in params.iter().zip(args) {
+        for (index, (parameter, arg)) in params.iter().zip(args.iter()).enumerate() {
+            self.making_a_default = index >= written;
             let value = self.expr(module, arg, Some(*parameter))?;
+            self.making_a_default = false;
             if value.ty == DuxType::Error {
                 return None;
             }
@@ -11440,7 +11874,7 @@ impl Emitter {
                 Some(vec![widened.into()])
             }
             DuxType::Array(..) => {
-                self.unsupported(span, "printing an array (array formatting lands at M3)");
+                self.unsupported(span, "printing an array");
                 None
             }
             DuxType::Struct(info) => {
@@ -11501,11 +11935,7 @@ impl Emitter {
     /// What a call carries to a parameter. A fixed array lives at an address
     /// but crosses the boundary whole, so it is read out of wherever it was
     /// standing — the same rule `return` keeps on the way out.
-    fn passing(
-        &mut self,
-        value: Typed,
-        span: Span,
-    ) -> Option<BasicValueEnum<'static>> {
+    fn passing(&mut self, value: Typed, span: Span) -> Option<BasicValueEnum<'static>> {
         if let Some(info) = value.ty.array_info() {
             let Core::Ptr(at) = value.core else {
                 self.unsupported(span, "passing this array value");
@@ -11667,10 +12097,12 @@ impl Emitter {
         self.diagnostics.push(
             Diagnostic::error(
                 code::UNSUPPORTED_IN_BUILD,
-                format!("{what} is not supported by this compiler build yet"),
+                format!("{what} is not supported yet"),
             )
             .with_span(span)
-            .with_note("this is a milestone limitation, not a language decision"),
+            .with_note(
+                "the language allows this; this version of the compiler does not compile it yet",
+            ),
         );
     }
 }
@@ -11758,7 +12190,7 @@ impl Emitter {
                     return;
                 };
                 if matches!(value, ConstValue::Str(_)) {
-                    self.unsupported(decl.span, "a `global` string (it lands with slices at M3)");
+                    self.unsupported(decl.span, "a `global` string");
                     return;
                 }
                 let Some(value) = value.checked(ty, decl.span, self) else {
@@ -12117,8 +12549,13 @@ impl Emitter {
     }
 
     fn slot_of(&self, name: &str) -> Option<(DuxType, PointerValue<'static>)> {
-        if let Some(&(ty, slot)) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
-            return Some((ty, slot));
+        // A default written with a parameter is made where the call stands,
+        // but its names were read where the function was written: a local of
+        // the same name where the call stands is not what it meant.
+        if !self.making_a_default {
+            if let Some(&(ty, slot)) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+                return Some((ty, slot));
+            }
         }
         if let Some(found) = self.globals.get(name) {
             return Some((found.0, found.1.as_pointer_value()));
@@ -12300,10 +12737,10 @@ fn spec_for(ty: DuxType) -> Option<&'static str> {
 fn expression_name(expr: &Expr) -> &'static str {
     match expr {
         Expr::Member { .. } => "a tuple member",
-        Expr::Range { .. } => "a range (lands at M3)",
+        Expr::Range { .. } => "a range",
         Expr::Path { .. } => "a qualified path",
-        Expr::StructLiteral { .. } => "a struct value (lands at M3)",
-        Expr::CondBinding { .. } => "a pattern condition (lands at M4)",
+        Expr::StructLiteral { .. } => "a struct value",
+        Expr::CondBinding { .. } => "a pattern condition",
         Expr::Error { .. } => "an erroneous expression",
         _ => "this expression",
     }
@@ -12448,6 +12885,18 @@ impl Scan {
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::TypeLit { .. } => {}
+            Expr::Chain { source, rest, .. } => {
+                self.expr(source);
+                self.expr(rest);
+            }
+            Expr::Held { .. } => {}
+            Expr::Coalesce {
+                held, otherwise, ..
+            } => {
+                self.expr(held);
+                self.expr(otherwise);
+            }
+            Expr::NamedArg { value, .. } => self.expr(value),
             Expr::Call { callee, args, .. } => {
                 // `print`/`println` format their holes where they stand, which
                 // builds nothing; the walk must not mistake the two.
@@ -13326,7 +13775,11 @@ impl Emitter {
         span: Span,
     ) -> Option<Typed> {
         let decl = self.generic_methods.get(plain).copied()?;
-        let params = self.impl_params.get(owner.name).cloned().unwrap_or_default();
+        let params = self
+            .impl_params
+            .get(owner.name)
+            .cloned()
+            .unwrap_or_default();
         if params.len() != owner.args.len() {
             self.unsupported(
                 span,
@@ -13733,4 +14186,15 @@ fn instantiation(name: &str, args: &[DuxType]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+/// The name the value an `Option` holds is bound to while the rest of a chain
+/// written with `.?` is lowered. No program can write it, so no program can
+/// shadow it.
+const HELD: &str = "$held";
+
+/// Whether a sum type spelled this way is the `Option` the universe
+/// predeclares.
+fn an_option(name: &str) -> bool {
+    name == "Option" || name.ends_with("::Option")
 }

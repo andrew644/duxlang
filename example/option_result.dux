@@ -56,6 +56,29 @@ fn find(needle: string) -> Option<i32> {
     return if needle == "needle" { Some(7) } else { None }
 }
 
+// A stand-in is allowed to do work: `??` reads it only where there is nothing
+// to take, so nothing is paid for on the path that does not need it.
+fn quiet() -> i32 {
+    println("making one")
+    return 9
+}
+
+struct Placed {
+    label: string,
+    under: Option<Deep>,
+}
+
+struct Deep {
+    value: i32,
+}
+
+fn board(which: i32) -> Option<Placed> {
+    if which == 7 {
+        return Some(Placed { label: "placed", under: Some(Deep { value: 3 }) })
+    }
+    return None
+}
+
 fn main() {
     match load_slot("42", "slot1") {
         Ok(n)  => println($"slot = {n}"),
@@ -96,6 +119,27 @@ fn main() {
         None    => println("nothing found"),
     }
     println($"forced={}", match opt { Some(v) => v, None => 0 })
+
+    // A chain written `.?` walks the rest of itself only when the `Option`
+    // holds something, and answers with an `Option` either way. It walks
+    // nothing out of the function — that is what `?` is for — so a chain is
+    // worth writing here, where `main` answers with nothing at all. A chain
+    // that ends in an `Option` answers with that one, so `.?` may be written
+    // again and again along one expression.
+    println($"chain={}", match board(7).?label { Some(v) => v, None => "nothing" })
+    println($"two steps={}", match board(7).?under.?value { Some(v) => v, None => 0 - 1 })
+    println($"nothing to walk={}", match board(2).?under.?value { Some(v) => v, None => 0 - 1 })
+
+    // `??` stands beside an `Option` rather than walking through it: the answer
+    // is what it holds, or what was written after the mark where it holds
+    // nothing. A stand-in written as an `Option` keeps the answer an `Option`,
+    // which is what lets a row of them be written one after another. A
+    // `Result` is refused here — a failure carries a reason, and `??` has
+    // nowhere to put it.
+    broom := find("broom")
+    println($"taken={opt ?? quiet()}")
+    println($"stood in={broom ?? quiet()}")
+    println($"row={broom ?? opt ?? 0 - 1}")
 
     _ := parse_slot("nope")            // ignoring a Result is a warning, so say so on purpose
 }

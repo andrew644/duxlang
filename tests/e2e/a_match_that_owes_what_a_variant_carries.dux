@@ -1,0 +1,22 @@
+//@expect-error E0133
+//@stderr non-exhaustive patterns: `Status::Warn(_)`, `Status::Fail(false)` are not covered
+//@stderr ensure every value is handled: add `Status::Warn(_) => todo!()` and `Status::Fail(false) => todo!()`
+package main
+
+enum Status {
+    Ok,
+    Warn(i32),
+    Fail(bool),
+}
+
+fn said(s: Status) -> string {
+    return match s {
+        Status::Ok => "ok",
+        Status::Warn(1) => "one code",
+        Status::Fail(true) => "failed",
+    }
+}
+
+fn main() {
+    println($"{said(Status::Ok)}")
+}

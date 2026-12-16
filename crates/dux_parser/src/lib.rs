@@ -37,6 +37,9 @@ struct Parser<'a> {
     /// the address, not to the thing addressed, so the operand stops short of
     /// a following `as`.
     in_address: usize,
+    /// The chains a `.?` has opened and not yet closed, each with what stands
+    /// before the dot and where the `.?` was written.
+    chains: Vec<(Expr, Span)>,
     sources: &'a SourceMap,
     /// Owned because a `>>` that closes two type-argument lists is split into
     /// two `>`s in the stream, where a borrowed slice could only be read.
@@ -51,6 +54,7 @@ pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
         in_condition: 0,
         in_params: 0,
         in_address: 0,
+        chains: Vec::new(),
         sources,
         tokens: tokens.to_vec(),
         cursor: 0,
@@ -362,7 +366,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = if !body_required {
+        let (body, has_body) = if !body_required {
             // An `extern` block says where a function lives, not what it does.
             // A body written there is a definition nobody compiles, and a call
             // to it would be chasing a symbol the block just disclaimed.
@@ -379,18 +383,24 @@ impl<'a> Parser<'a> {
                          comes from",
                     ),
                 );
-                Block {
-                    stmts: Vec::new(),
-                    span: self.block().span,
-                }
+                (
+                    Block {
+                        stmts: Vec::new(),
+                        span: self.block().span,
+                    },
+                    false,
+                )
             } else {
                 if self.at_punct(Punct::Semicolon) {
                     self.bump();
                 }
-                Block {
-                    stmts: Vec::new(),
-                    span: self.last_span,
-                }
+                (
+                    Block {
+                        stmts: Vec::new(),
+                        span: self.last_span,
+                    },
+                    false,
+                )
             }
         } else if !self.at_punct(Punct::LBrace) {
             // Only an `extern` block spells a function whose body lives
@@ -402,12 +412,15 @@ impl<'a> Parser<'a> {
             if self.at_punct(Punct::Semicolon) {
                 self.bump();
             }
-            Block {
-                stmts: Vec::new(),
-                span: self.last_span,
-            }
+            (
+                Block {
+                    stmts: Vec::new(),
+                    span: self.last_span,
+                },
+                false,
+            )
         } else {
-            self.block()
+            (self.block(), true)
         };
         let span = start.merge(body.span);
         FnDecl {
@@ -418,6 +431,7 @@ impl<'a> Parser<'a> {
             params,
             return_ty,
             body,
+            has_body,
             span,
         }
     }
@@ -1042,16 +1056,19 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = if self.at_punct(Punct::LBrace) {
-            self.block()
+        let (body, has_body) = if self.at_punct(Punct::LBrace) {
+            (self.block(), true)
         } else {
             if self.at_punct(Punct::Semicolon) {
                 self.bump();
             }
-            Block {
-                stmts: Vec::new(),
-                span: self.last_span,
-            }
+            (
+                Block {
+                    stmts: Vec::new(),
+                    span: self.last_span,
+                },
+                false,
+            )
         };
         let span = start.merge(body.span);
         FnDecl {
@@ -1062,6 +1079,7 @@ impl<'a> Parser<'a> {
             params,
             return_ty,
             body,
+            has_body,
             span,
         }
     }
@@ -1204,6 +1222,7 @@ impl<'a> Parser<'a> {
                         args: Vec::new(),
                         span,
                     },
+                    default: None,
                     span,
                 });
                 if self.at_punct(Punct::Comma) {
@@ -1220,10 +1239,21 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
             let ty = self.ty();
-            let param_span = span.merge(ty.span());
+            // A parameter may be written with what it stands for when the call
+            // leaves the argument out: `fn log(m: string, n: i64 = 1)`.
+            let mut param_span = span.merge(ty.span());
+            let default = if self.at_punct(Punct::Assign) {
+                self.bump();
+                let written = self.expr();
+                param_span = param_span.merge(written.span());
+                Some(Box::new(written))
+            } else {
+                None
+            };
             params.push(Param {
                 name,
                 ty,
+                default,
                 span: param_span,
             });
             if self.at_punct(Punct::Comma) {
@@ -1898,8 +1928,21 @@ impl<'a> Parser<'a> {
     fn interpolation(&mut self, token: &Token) -> Expr {
         let start = token.span;
         let text = self.sources.text_of(start.file);
-        let inner_start = (start.start as usize + 2).min(text.len());
-        let inner_end = (start.end() as usize - 1).clamp(inner_start, text.len());
+        // The marks are read off the source rather than the token, because a
+        // hole holds an expression the parser has to walk. `$"…"` wears one
+        // quote at each end and `$"""…"""` wears three.
+        let written = &text[(start.start as usize).min(text.len())..];
+        let (inner_start, inner_end) = if written.starts_with("$\"\"\"") {
+            (
+                (start.start as usize + 4).min(text.len()),
+                (start.end() as usize - 3).clamp(start.start as usize + 4, text.len()),
+            )
+        } else {
+            (
+                (start.start as usize + 2).min(text.len()),
+                (start.end() as usize - 1).clamp(start.start as usize + 2, text.len()),
+            )
+        };
         let inner = &text[inner_start..inner_end];
         let mut parts = Vec::new();
         let mut plain = String::new();
@@ -1970,6 +2013,7 @@ impl<'a> Parser<'a> {
         }
         Expr::InterpString {
             parts,
+            triple: written.starts_with("$\"\"\""),
             span: token.span,
         }
     }
@@ -2087,12 +2131,12 @@ impl<'a> Parser<'a> {
 
     fn expr(&mut self) -> Expr {
         let start = self.peek().span;
-        let lhs = self.binary(0);
+        let lhs = self.coalesce();
         if self.at_punct(Punct::DotDot) || self.at_punct(Punct::DotDotEq) {
             let inclusive = self.at_punct(Punct::DotDotEq);
             self.bump();
             let end = if self.starts_expression() {
-                Some(Box::new(self.binary(0)))
+                Some(Box::new(self.coalesce()))
             } else {
                 None
             };
@@ -2108,6 +2152,29 @@ impl<'a> Parser<'a> {
             };
         }
         lhs
+    }
+
+    /// `a ?? b`, and a row of them written one after another. The stand-in is
+    /// read only when there is nothing to take, so it sits below every other
+    /// operator: each side is read as a whole expression.
+    fn coalesce(&mut self) -> Expr {
+        let mut held = self.binary(0);
+        while !self.peek().newline_before && self.at_punct(Punct::QuestionQuestion) {
+            let mark = self.peek().span;
+            self.bump();
+            if !self.starts_expression() {
+                self.error_at(mark, "expected what to stand in after `??`");
+                return Expr::Error { span: mark };
+            }
+            let otherwise = self.binary(0);
+            let span = held.span().merge(otherwise.span()).merge(mark);
+            held = Expr::Coalesce {
+                held: Box::new(held),
+                otherwise: Box::new(otherwise),
+                span,
+            };
+        }
+        held
     }
 
     fn binary(&mut self, min_precedence: u8) -> Expr {
@@ -2220,7 +2287,104 @@ impl<'a> Parser<'a> {
         read
     }
 
-    fn postfix(&mut self, mut expr: Expr) -> Expr {
+    /// One argument of a call: a value, or a value with the name of the
+    /// parameter it stands for written in front of it (`pow(base=5)`).
+    fn argument(&mut self) -> Expr {
+        let named = self.peek().kind == TokenKind::Ident
+            && self
+                .peek_at(1)
+                .is_some_and(|next| next.kind == TokenKind::Punct(Punct::Assign));
+        if !named {
+            return self.expr();
+        }
+        let name = self.expect_ident("a parameter name");
+        self.bump();
+        let value = self.expr();
+        let span = name.span.merge(value.span());
+        Expr::NamedArg {
+            name,
+            value: Box::new(value),
+            span,
+        }
+    }
+
+    /// A postfix tail, closed up: every `.?` the tail opened is wrapped back
+    /// around what came after it, innermost first.
+    fn postfix(&mut self, expr: Expr) -> Expr {
+        let opened = self.chains.len();
+        let expr = self.postfix_steps(expr);
+        self.close_chains(expr, opened)
+    }
+
+    /// Whether what stands next can be reached for: a name, a numbered
+    /// member, an index, or a call.
+    fn at_chain_link(&self) -> bool {
+        let next = self.peek();
+        if next.newline_before {
+            return false;
+        }
+        matches!(
+            next.kind,
+            TokenKind::Ident
+                | TokenKind::Keyword(_)
+                | TokenKind::Int
+                | TokenKind::Punct(Punct::LParen)
+                | TokenKind::Punct(Punct::LBracket)
+        )
+    }
+
+    /// What `.?` reaches for: the first link of the rest of the chain. The `.`
+    /// was spent on the `.?`, so a name or a number follows it directly; an
+    /// index or a call keeps its own opening mark and the tail reads it next.
+    fn reached(&mut self, stood: Expr) -> Expr {
+        let token = self.peek().clone();
+        if token.newline_before {
+            return stood;
+        }
+        match token.kind {
+            TokenKind::Ident | TokenKind::Keyword(_) => {
+                let name = self.expect_ident("field name");
+                let span = stood.span().merge(name.span);
+                Expr::Field {
+                    base: Box::new(stood),
+                    name,
+                    span,
+                }
+            }
+            TokenKind::Int => {
+                let index_token = self.peek().clone();
+                let index = match &index_token.literal {
+                    Some(Literal::Int(value)) => *value as u32,
+                    _ => {
+                        self.error(&index_token, "tuple fields are numbered");
+                        0
+                    }
+                };
+                self.bump();
+                let span = stood.span().merge(index_token.span);
+                Expr::Member {
+                    base: Box::new(stood),
+                    index,
+                    span,
+                }
+            }
+            _ => stood,
+        }
+    }
+
+    fn close_chains(&mut self, mut expr: Expr, opened: usize) -> Expr {
+        while self.chains.len() > opened {
+            let (source, span) = self.chains.pop().expect("a chain stands open");
+            expr = Expr::Chain {
+                source: Box::new(source),
+                rest: Box::new(expr),
+                span,
+            };
+        }
+        expr
+    }
+
+    fn postfix_steps(&mut self, mut expr: Expr) -> Expr {
         loop {
             let token = self.peek().clone();
             // A newline ends a statement (DESIGN 3.4), and a postfix tail
@@ -2228,7 +2392,7 @@ impl<'a> Parser<'a> {
             // statement's expression is not this call's second argument
             // list, and `[` is not an index.
             if token.newline_before {
-                break expr;
+                return expr;
             }
             match token.kind {
                 TokenKind::Punct(Punct::LParen) => {
@@ -2264,7 +2428,7 @@ impl<'a> Parser<'a> {
                     }
                     self.within_brackets(|parser| {
                         while !parser.at_punct(Punct::RParen) && !parser.at_end() {
-                            args.push(parser.expr());
+                            args.push(parser.argument());
                             if parser.at_punct(Punct::Comma) {
                                 parser.bump();
                             } else {
@@ -2346,6 +2510,32 @@ impl<'a> Parser<'a> {
                         index,
                         span,
                     };
+                }
+                TokenKind::Punct(Punct::Dot)
+                    if self
+                        .peek_at(1)
+                        .is_some_and(|one| one.kind == TokenKind::Punct(Punct::Question)) =>
+                {
+                    // `.?` opens a chain written through an `Option`: what
+                    // comes after it stands for the value the `Option` may
+                    // hold, and is never reached when it holds nothing.
+                    let opened = token.span;
+                    self.bump();
+                    let mark = self.peek().clone();
+                    self.bump();
+                    if !self.at_chain_link() {
+                        self.diagnostics.push(
+                            Diagnostic::error(CODE_UNEXPECTED_TOKEN, "`.?` reaches for nothing")
+                                .with_span(opened.merge(mark.span))
+                                .with_label("nothing is written after `.?` to reach for")
+                                .with_help(
+                                    "write what to reach: `.?name`, `.?method(..)`, `.?[i]`",
+                                ),
+                        );
+                    }
+                    self.chains.push((expr, opened.merge(mark.span)));
+                    let stood = Expr::Held { span: mark.span };
+                    expr = self.reached(stood);
                 }
                 TokenKind::Punct(Punct::Dot) => {
                     self.bump();
@@ -2430,11 +2620,12 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.interpolation(&token)
             }
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString => {
+            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::TripleStr => {
                 self.bump();
                 let kind = match token.kind {
                     TokenKind::Str => StrKind::Utf8,
                     TokenKind::RawStr => StrKind::Raw,
+                    TokenKind::TripleStr => StrKind::Triple,
                     _ => StrKind::CString,
                 };
                 match token.literal {
@@ -3063,6 +3254,7 @@ impl<'a> Parser<'a> {
                 text,
                 kind: match token.kind {
                     TokenKind::RawStr => StrKind::Raw,
+                    TokenKind::TripleStr => StrKind::Triple,
                     TokenKind::CString => StrKind::CString,
                     _ => StrKind::Utf8,
                 },
@@ -3175,6 +3367,7 @@ impl<'a> Parser<'a> {
             in_condition: 0,
             in_params: 0,
             in_address: 0,
+            chains: Vec::new(),
             sources,
             tokens,
             cursor: 0,
@@ -3240,14 +3433,13 @@ impl<'a> Parser<'a> {
     }
 
     fn unsupported(&mut self, token: &Token, what: String) {
-        let message = format!(
-            "{} is not supported by this compiler build yet",
-            wrap(what.as_str())
-        );
+        let message = format!("{} is not supported yet", wrap(what.as_str()));
         self.diagnostics.push(
             Diagnostic::error(CODE_UNSUPPORTED_YET, message)
                 .with_span(token.span)
-                .with_note("this is a milestone limitation, not a language decision"),
+                .with_note(
+                    "the language allows this; this version of the compiler does not compile it yet",
+                ),
         );
     }
 
@@ -3680,7 +3872,7 @@ mod tests {
         );
         assert_eq!(block.functions.len(), 1);
         assert!(
-            block.functions[0].body.stmts.is_empty(),
+            !block.functions[0].has_body,
             "an extern declaration has no body"
         );
     }
@@ -4854,7 +5046,7 @@ struct Block {
             panic!("an extern block");
         };
         assert_eq!(block.functions.len(), 2);
-        assert!(block.functions.iter().all(|f| f.body.stmts.is_empty()));
+        assert!(block.functions.iter().all(|f| !f.has_body));
 
         let (_, diagnostics) =
             parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");
@@ -4878,11 +5070,11 @@ struct Block {
         assert_eq!(definition.name.name, "Show");
         assert_eq!(definition.methods.len(), 2);
         assert!(
-            definition.methods[0].body.stmts.is_empty(),
+            !definition.methods[0].has_body,
             "a method with no body is the requirement every impl answers"
         );
         assert!(
-            !definition.methods[1].body.stmts.is_empty(),
+            definition.methods[1].has_body,
             "a method with a body is the default the implementing type may take"
         );
     }
@@ -4895,7 +5087,29 @@ struct Block {
             panic!("a trait declaration")
         };
         assert!(definition.public);
-        assert!(definition.methods[0].body.stmts.is_empty());
+        assert!(!definition.methods[0].has_body);
+    }
+
+    #[test]
+    fn a_body_of_nothing_is_a_body_written() {
+        let (program, diagnostics) =
+            parse_text("fn quiet() {\n}\ntrait Loud {\n    fn shout(self) {\n    }\n}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Decl::Fn(quiet) = &program.decls[0] else {
+            panic!("a function: {:?}", program.decls)
+        };
+        assert!(
+            quiet.has_body && quiet.body.stmts.is_empty(),
+            "`{{ }}` is a body that says do nothing: {quiet:?}"
+        );
+        let Decl::Trait(loud) = &program.decls[1] else {
+            panic!("a trait: {:?}", program.decls)
+        };
+        assert!(
+            loud.methods[0].has_body && loud.methods[0].body.stmts.is_empty(),
+            "a trait may answer its own method by doing nothing: {:?}",
+            loud.methods[0]
+        );
     }
 
     #[test]

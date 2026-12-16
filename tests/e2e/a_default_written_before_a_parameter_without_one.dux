@@ -1,0 +1,12 @@
+//@expect-error E0115
+//@stderr `pick` has `third` written without a default after `second`
+//@stderr a call leaves out the end of its argument list
+package main
+
+fn pick(first: i64, second: i64 = 2, third: i64) -> i64 {
+    return first + second + third
+}
+
+fn main() {
+    println($"{pick(1)}")
+}

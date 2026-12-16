@@ -1,0 +1,12 @@
+//@expect-error E0201
+//@stderr `??` stands in for an `Option` that holds nothing
+package main
+
+struct Counter {
+    total: i64,
+}
+
+fn main() {
+    one := Counter { total: 3 }
+    print(one ?? Counter { total: 4 })
+}

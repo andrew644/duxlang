@@ -1,0 +1,21 @@
+//@expect-error E0201
+//@stderr whose `next()` answers `Option<T>`; this one answers `i32`
+package main
+
+struct Ticker {
+    from: i32,
+}
+
+impl Ticker {
+    fn next(self: *Ticker) -> i32 {
+        self.from -= 1
+        return self.from
+    }
+}
+
+fn main() {
+    tick := Ticker { from: 3 }
+    for n in tick {
+        println($"{n}")
+    }
+}

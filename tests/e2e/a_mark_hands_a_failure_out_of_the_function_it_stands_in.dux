@@ -1,0 +1,99 @@
+//@stderr_empty
+// `x?` takes what stands behind the mark and hands the failure out of the
+// function it stands in. It is worth writing wherever a failure is worth
+// handing back: in a binding, as a statement of its own, inside a loop, inside
+// a nested block, inside a hole of an interpolated text. A `defer` written in
+// that function still runs on the way the mark walks out.
+package main
+
+struct Bad {
+    why: i64,
+}
+
+fn fails(which: i64) -> Result<i64, Bad> {
+    if which == 0 {
+        return Ok(10)
+    }
+    return Err(Bad { why: which })
+}
+
+fn held(which: i64) -> Option<i64> {
+    if which == 0 {
+        return Some(4)
+    }
+    return None
+}
+
+fn shown(label: string, outcome: Result<i64, Bad>) {
+    match outcome {
+        Ok(v) => println($"{label} ok {v}"),
+        Err(e) => println($"{label} bad {e.why}"),
+    }
+}
+
+fn said(label: string, choice: Option<i64>) {
+    match choice {
+        Some(v) => println($"{label} holds {v}"),
+        None => println($"{label} holds nothing"),
+    }
+}
+
+fn spoken(which: i64) -> Result<i64, Bad> {
+    defer println("cleaned up")
+    n := fails(which)?
+    return Ok(n + 1)
+}
+
+fn walked(tries: i64) -> Result<i64, Bad> {
+    total: i64 = 0
+    for i in 0..tries {
+        one := fails(i)?
+        total = total + one
+    }
+    return Ok(total)
+}
+
+fn nested(which: i64) -> Result<i64, Bad> {
+    total: i64 = 0
+    {
+        one := fails(which)?
+        total = one
+    }
+    return Ok(total)
+}
+
+fn statement(which: i64) -> Result<i64, Bad> {
+    fails(which)?
+    return Ok(0)
+}
+
+fn in_a_hole(which: i64) -> Result<i64, Bad> {
+    println($"read {fails(which)?}")
+    return Ok(0)
+}
+
+fn through_an_option(which: i64) -> Option<i64> {
+    n := held(which)?
+    return Some(n * 2)
+}
+
+fn option_statement(which: i64) -> Option<i64> {
+    held(which)?
+    return Some(0)
+}
+
+fn main() {
+    shown("held", spoken(0))
+    shown("walked out", spoken(5))
+    shown("sum", walked(1))
+    shown("walked out of the loop", walked(3))
+    shown("nested", nested(0))
+    shown("walked out of the block", nested(7))
+    shown("statement", statement(1))
+    shown("hole", in_a_hole(0))
+    shown("walked out of the hole", in_a_hole(2))
+    said("option", through_an_option(0))
+    said("walked out of the option", through_an_option(1))
+    said("option statement", option_statement(0))
+    said("walked out of the option statement", option_statement(1))
+}

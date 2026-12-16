@@ -418,12 +418,8 @@ and `for { }` stands before nothing and runs until its body says stop.
 A `fn` with nothing between its braces used to compile to nothing at
 all: the emitter took an empty body for a declaration and passed the name
 by, so `duxc check` said *no errors* and the link reported `undefined
-reference to 'nothing'`. Three doors led there, and each is shut:
+reference to 'nothing'`. Two doors led there, and each is shut:
 
-- **The checker refuses a blank body (`E0206`).** *the body of `quiet` is
-  blank*, and the note names both ways out: a function that does nothing
-  says `return`, and one that lives outside Dux is declared in an
-  `extern "C" { }` block.
 - **A `;` where a body belongs is refused.** `fn elsewhere();` is a
   declaration, and only an `extern` block spells one.
 - **An `extern` block refuses a body written inside it**, which was a
@@ -434,7 +430,366 @@ The emitter no longer decides that an empty body means "declared
 elsewhere": a function that reaches it is defined, however little it does,
 and only `extern` declarations stay out of the object file.
 `return_says_nothing.dux` pins a do-nothing function compiling, linking and
-running; `blank_body.dux` and `bodiless_function.dux` pin the two refusals.
+running; `bodiless_function.dux` pins the refusal.
+
+*Later:* the checker's third door — a blank body refused as `E0206` — was
+opened again. `{ }` is a body that says do nothing, it compiles to a
+function that does exactly that, and `E0206` is retired with its number
+unspent. `a_blank_body_is_a_nop.dux` pins the nop and
+`a_blank_body_owes_what_it_promised.dux` the one case it cannot answer: a
+blank body under a declared result.
+
+## What changed this session — a comment written over several lines (D41)
+
+`//` was the only spelling a comment had, so anything worth more than a
+line was squeezed into one or left out. `/* */` is the second spelling:
+it runs over as many lines as it takes and holds another `/* */` inside
+it, so a reader may comment out a block of code without editing the
+comments that block already carries.
+
+- **The two spellings hide what they say they hide.** A quote inside a
+  comment is comment and a slash inside a string is text, in both
+  directions.
+- **A `/*` that never closes is `E0009`**, said once at the `/*` that
+  opened it — *a `/* */` comment is missing its closing `*/`*, pointing at
+  the opening — and the rest of the file is read as comment, so everything
+  written before the mistake is still checked.
+- **A newline inside a `/* */` is the newline the reader pressed.** It ends
+  the statement it sits in, exactly as a newline outside a comment does, so
+  where a statement begins and ends is still read off the lines.
+- **The formatter keeps a block comment line for line.** It moves the block
+  to the indentation of the code around it and leaves the lines beneath the
+  `/*` where they stood beside it; a block buried inside one line the
+  printer flattened is reported, and the file is left as it was found.
+
+`a_block_comment_holds_the_lines_it_wraps.dux` pins a program full of both
+spellings compiling, running and printing what it should.
+
+## What changed this session — a variant's payload is owed in full (D42)
+
+`match` was already required to reach every variant, but a variant named
+with a payload was counted as covered as soon as it was named at all:
+`Status::Warn(1) => ..` closed `Warn(i32)` entirely, so every other number
+fell through to nothing.
+
+- **A pattern reaches only as far as it is written.** Testing a value
+  inside a payload — a number, a range, one field of a record payload —
+  reaches part of that variant, and the rest is owed: `Status::Warn(_)`,
+  `Status::Fail(false)`, `Shape::Rect { w: _, .. }`. A hole is spelled as
+  the arm that would close it, so the help line writes code that compiles.
+- **A `bool` carried by a variant is counted both ways.** `Flag(true)`
+  alone owes `Flag(false)`, named exactly.
+- **A hole inside a hole is spelled through.** `Option<Option<i32>>`
+  matched with `Some(Some(x))` and `None` is told as
+  `Option::Some(None) is not covered`; a variant nobody named is told as
+  the pattern that names it and everything it holds — `Shape::Rect { .. }`,
+  `Boxed::Number(_)`.
+- **Combinations are not walked.** A variant carrying more than one thing,
+  tested in more than one of them at once, is taken to be reached whole.
+  The checker says nothing rather than claiming a hole it did not find.
+
+`a_match_that_owes_what_a_variant_carries.dux` pins the refusals, and
+`a_match_may_test_what_a_variant_carries.dux` pins the program that names
+every value running and printing what it should.
+
+## What changed this session — a `for` walks what hands out its items (D43)
+
+`for v in xs` walked a range, an array, a slice or a string, and nothing
+else: a `List` was answered by `.slice()` and a type of the program's own
+could not be walked at all, however it handed out its items.
+
+- **A value that hands out one item at a time is walked by asking it.**
+  The loop holds the value in a place of its own and asks it for the next
+  item until the answer comes back `None`, binding the loop variable to
+  whatever each `Some` carried: `for name in names.iter()`,
+  `for n in ticks`. A walk is any value with a `next` answering
+  `Option<T>`.
+- **The `next` has to move the value along.** One that takes `self` by
+  value is handed a fresh copy every round and never gets past its first
+  item — a loop that never ends, refused rather than compiled:
+  *a walk that starts from a copy never gets further*. Only
+  `fn next(self: *Self) -> Option<T>` walks.
+- **What cannot walk is told what can.** A `Point`, a number, a record
+  with no `next` is refused where the loop names it, and the help names
+  the five things a `for` walks. A `next` that answers something other
+  than an `Option` is refused the same way, with what it answers written
+  out; so is `for place, item in walk`, which has no places to count.
+- **The walk is the loop a program would write.** It becomes a `loop` and
+  a `match` on `Some(item)` and `None`, so `break`, `continue` and a
+  `defer` written in the body keep the rules they already had, and a
+  generic walk is walked once per thing it walks.
+- **`List.iter()` is the library's walk.** It holds a view of the filled
+  prefix, exactly as `.slice()` does, so a `List` grown or destroyed
+  mid-walk leaves the walk holding memory that is no longer the list's —
+  the standing rule for views, said in the comment where the walk is made.
+
+`walks_a_value_that_hands_out_items.dux`, `walks_a_list_by_its_items.dux`
+and `walks_a_walk_written_once.dux` run walks with their stdout pinned;
+`a_value_that_hands_out_nothing_does_not_walk.dux`,
+`a_walk_needs_a_next_that_moves_the_value.dux`,
+`a_walk_needs_an_option_to_end_on.dux` and
+`a_walk_has_no_places_to_count.dux` pin the four refusals.
+
+## What changed this session — a whole number says which base it is written in (D44)
+
+Hexadecimal was the only base a whole number could be written in besides
+decimal, so a mask or a flag set was read as letters and digits that stand for
+bits rather than as the bits themselves.
+
+- **`0b` writes binary.** `0b11011` is `27`, and `0B` spells it the same way.
+  The base is only how the digits are written: the number it spells is the
+  same untyped constant it always was, so it pours into any integer type that
+  holds it, in a `const`, an array, a shift or a call argument.
+- **`_` spaces the digits out** — `0b1010_0101`, `0xff_00`, `1_024` — wherever
+  a group of digits wants to be a group.
+- **A digit the base cannot hold is refused where it is written.** `0b102` is
+  not read as `0b1` with a `2` left over: the whole spelling is named, and the
+  part that is not the number is named with it — *the digits of a binary
+  literal are `0` and `1`; `2` follows the number*. A base written on its own
+  is said the same way (`0b` holds no digits), a name written where its digits
+  should be is refused by name (`0bxyz` holds no binary digit), and a number
+  that reaches past `u128` is refused in the base it was written in.
+
+`a_whole_number_says_which_base_it_is_written_in.dux` runs the bases and pins
+what they print; `a_digit_the_base_cannot_hold_is_refused.dux` pins the
+refusal, and the lexer's own tests pin the rest of the spellings.
+
+## What changed this session — a text may be written over several lines (D45)
+
+A banner, a template or a block of expected output had to be written as one
+line with a `\n` between the lines it stood for, or stitched together a line
+at a time. Neither spelled the text anyone was reading.
+
+- **`"""…"""` holds a `string` over as many lines as it takes**, and
+  `$"""…"""` does the same with holes in it. What is written between the marks
+  is the text: no escape is read, so `\n` is a backslash and an `n` and a tab
+  is a tab; a quote that comes one or two at a time is text; indentation is
+  text; and the only thing that closes the text is three quotes in a row.
+- **A newline inside the marks does not end the statement.** A call may hold a
+  whole banner between its parentheses, and the statement ends on the line the
+  marks close on. Nothing else about a statement changed: one written after
+  the closing marks still needs its own line, or a `;`.
+- **The plain spelling keeps what it was.** `"…"` still reads escapes and
+  still ends at the first quote on its line — which is why a hole in `$"…"`
+  cannot hold a string literal. Between three marks it can, since nothing
+  there ends the text early: `$"""{said("hi")}"""` is the way to write that.
+- **What the marks were, the formatter gives back.** An interpolation carries
+  the marks it was written between, so `$"""…"""` is not quietly rewritten to
+  `$"…"` (which would drop the lines and cut the hole at its first quote), and
+  `"""…"""` comes back with its lines and its indentation exactly where they
+  were put.
+
+`a_text_written_over_several_lines.dux` prints a constant written between the
+marks, a text with quotes in it, an interpolation whose hole holds a call and
+whose holes land on different lines, and text whose indentation is the point;
+`an_unclosed_three_quote_text_is_named.dux` pins the refusal of marks left
+open. The lexer's tests hold the reading (lines, no escapes, one quote and two
+at a time, where an opening is named when never closed), and the parser's hold
+the marks through the formatter.
+
+## What changed this session — an argument may be written with its parameter's name (D46)
+
+Two parameters of the same type are indistinguishable at the call site, so
+`draw(count, colour)` written the wrong way round compiled, ran, and said
+nothing. A name in front of an argument settles which parameter the value is
+for, where anyone reading can see it.
+
+- **`pow(base=5, exponent=2)`.** The name is checked against the parameter
+  written in that place. A name no parameter answers to is refused with the
+  parameters named; a name standing where another parameter was written is
+  refused saying where it does stand; a parameter is not given twice.
+- **Names are optional and may be mixed.** `pow(base=3, 3)` is a call with one
+  name on it, and `pow(3, 3)` is the same call. A name says which parameter its
+  value stands for and nothing else, so it is not a binding, not a reassignment,
+  and not a way of shuffling the arguments about: they keep the order the
+  parameters were written, which is the order their values are computed in.
+- **A method's receiver is never named**, because it was written before the
+  dot: `point.moved(dx=2, dy=3)` answers the parameters that come after `self`.
+- **The name is matched wherever the parameters are known**: a plain function, a
+  method of a record or a sum type, a generic function or method, a method
+  reached through a trait, and a declaration imported from C. Where they are not
+  known the name is refused instead of quietly dropped: a call through a value
+  (a function pointer carries no names), a built-in word like `print`, and a
+  variant constructor — a payload is a type, and a payload written with fields
+  is written with braces, which is where those field names belong.
+- **A name inside a hole needs the hole to wear three marks.** `$"{say(word="hi")}"`
+  ends at the quote, as it always did; `$"""{say(word="hi")}"""` holds it.
+
+`an_argument_may_wear_the_name_of_its_parameter.dux` runs the spellings and
+pins what they print; `an_argument_name_that_no_parameter_answers_to.dux` and
+`arguments_go_in_the_order_the_parameters_were_written.dux` pin the two refusals
+that matter most. The checker's tests hold methods, generics, traits, built-ins,
+function pointers and variant payloads beside them, and the parser's hold the
+name through the formatter.
+
+## What changed this session — a parameter may be written with what it stands for (D47)
+
+A call that writes every argument says what the caller already knew. The
+frequent call and the obvious default end up written out over and over, and a
+program of any size carries the same `false` in the same place a hundred times.
+A parameter written with a value can be left out, and the call reads as the
+question rather than as the whole setting.
+
+- **`fn log(message: string, times: i64 = 1)`.** `log("hi")`, `log("hi", 2)`
+  and `log("hi", 2, true)` are all the same function called three ways. An
+  argument that a parameter was written to stand in for may be left out, and
+  one that was not may not: a call leaving out too much is told which it owes,
+  by name and type (`provide the argument `times: i64``).
+- **Defaults go last.** A call leaves out the end of its argument list and
+  nothing else, so a parameter written without a default after one written with
+  a default is refused where it was written. A default cannot name a parameter
+  of the same function either — the call has not supplied it — but it may name
+  a constant, a global, or a call: `fn laid_out(inner: Box = default_box(),
+  margin: i64 = WIDTH)`.
+- **The value is made at the call, for that call.** Nothing written in a
+  default is shared between two calls, and a name inside one is read as the
+  function wrote it: a caller with a local of the same name as a global the
+  default names does not steer it.
+- **A default needs a body to stand in for.** A trait's method declaration, an
+  `impl` of a trait, and a declaration imported from C take none, because there
+  it is the interface rather than the body that says what a call owes; a
+  function written with type parameters takes none either. A method of an
+  `impl` written against the type's own shape takes them, receiver included —
+  and the receiver is never left out, since it was written before the dot.
+- **Names and defaults fit together.** `spaced(word="z")` names the argument it
+  writes and leaves the one written with a default out; the name is still a
+  check on the place, not a way of reaching past it.
+
+`arguments_left_out_stand_for_what_the_parameter_was_written_with.dux` runs
+functions, a method, a named argument, a `defer` and defaults built from a
+constant, a call and a record; the refusals pinned at the end of the parameter
+list, naming a parameter, and owing an argument are in
+`a_default_written_before_a_parameter_without_one.dux`,
+`a_default_that_names_a_parameter_of_its_own_function.dux`,
+`an_argument_that_owes_itself_cannot_be_left_out.dux` and
+`a_trait_writes_no_default_for_a_method.dux`. The checker's tests hold the
+shapes a declaration may take; the parser's hold a default through the
+formatter and the dump.
+
+## What changed this session — a chain may be written through an `Option` (D48)
+
+`?` already walks a failure out of a function. That is the wrong shape for the
+common question, which is not "leave" but "what is at the end of this, if there
+is anything at all" — and it cannot be written in `main`, or anywhere the
+function answers with nothing. A mark written after the dot reaches *through*
+the `Option` instead.
+
+- **`found().?name`.** Whatever follows `.?` is walked only when the `Option`
+  holds something; where it holds nothing the chain holds nothing and nothing
+  past the mark is reached. The answer is an `Option` of whatever the last step
+  reached, so a chain is worth writing wherever an `Option` is worth holding,
+  and `main` needs no return type to write one.
+- **A chain that ends in an `Option` answers with that one**, not with a box
+  around it. That is what lets `.?` be written again in one expression:
+  `board(7).?under.?value` is an `Option<i32>`, empty at whichever step found
+  nothing to walk on.
+- **The steps are ordinary steps.** A field, a numbered member, an index, a
+  method — `held().?words[1]`, `picked().?doubled()` — and they are read exactly
+  as the same steps written plainly are, so a field that is not there is said
+  where it was written (`Counter has no field nope`). A `.` spent on `.?` is
+  spent: what follows the mark is written without it. A statement boundary ends
+  a chain, and a mark with nothing after it is refused where it stands.
+- **A chain is a value, not a place.** `found().?name = "x"` has nowhere to
+  write to — the chain made a fresh `Option` rather than reaching the record it
+  came from — so it is refused where it is written.
+- **Only an `Option` is reached through.** A `Result` hands its failure back
+  with `?`, and a record, a number or a slice has no value held apart from
+  itself, so `.?` on one is said where it is written.
+- **Nothing about `?` changed.** The two marks answer different questions and
+  are written where their own question is asked.
+
+`a_chain_written_through_an_option_walks_only_what_it_holds.dux` runs fields,
+an index, a method with a pointer receiver, a step written through a pointer,
+and two marks in one chain, short-circuiting at each. The refusals are
+`a_chain_needs_an_option_to_reach_through.dux`,
+`a_mark_that_reaches_for_nothing.dux` and
+`a_chain_answers_with_a_value_not_a_place_to_write_into.dux`. The checker's tests hold what a chain
+answers with, including the flattening; the parser's hold a chain through the
+dump and the formatter, which writes `a.?b` back as one mark.
+
+Found on the way, and *not* fixed here: reading a slice field out of an
+`Option` built by a function miscompiles the release build, and prints nothing
+at all in the debug one — `held().unwrap().tags[1]` is wrong with no chain in
+sight. `tests/e2e` avoids it and the rest of the corpus is clean; the shape is
+a sum-type payload holding a `[]T`, which the release pins would not have
+caught until now.
+
+## What changed this session — what an `Option` does not hold may be stood in for (D49)
+
+A chain reaches *through* an `Option`; `?` walks a failure *out*. Neither one
+answers the question a caller asks most often, which is simply "what value do I
+get if there is nothing there". A mark written after a value stands *beside* it
+instead.
+
+- **`found() ?? 0`.** The answer is what the `Option` holds, or what was written
+  after the mark where it holds nothing. The stand-in is read only on the path
+  that needs it, so it may do the work rather than be paid for and thrown away:
+  `picked(1).?total ?? loud()` never calls `loud`, and `picked(2).?total ?? loud()`
+  calls it once.
+- **A stand-in written as an `Option` keeps the answer an `Option`**, which is
+  what lets a row be written: `first() ?? second() ?? 0` stands in for the mark
+  before it, and the last one answers with a value. A row reads from the left,
+  and a statement boundary ends it — the next line is a new statement.
+- **`??` sits below every other operator**, so each side is read as a whole
+  expression: `a ?? b + c` stands in for the sum, and `low() + high() ?? found()`
+  asks about the sum. It is written beside a chain as easily as beside a call:
+  `picked(2).?total ?? 0` is an `i64` and nothing else.
+- **Only an `Option` is stood in for.** A failure is not nothing — it carries a
+  reason — so `tried() ?? 0` is refused where it is written and told to `match`
+  the failure or hand it back with `?`. A record, a number or a slice holds no
+  value apart from itself and is refused the same way. What a `Result` is asked
+  for is `?`, which keeps the reason.
+- **The value taken is read at the width the `Option` holds.** A number written
+  to stand in takes that width rather than the one a bare literal would choose,
+  so `found() ?? 0` on an `Option<i64>` is an `i64` and not a widening problem.
+
+`crates/dux_parser/tests/coalesce.rs` holds the shape: where the mark lands, that
+each side is read whole, that a line break ends the row, that a mark with nothing
+after it is refused by name, and that the formatter writes `a ?? b` back the way
+it was written. `crates/dux_hir/tests/coalesce.rs` holds what is answered with —
+the value, an `Option` stood in for an `Option`, a row ending in a value — and the
+refusals: a left side that holds nothing apart from itself, a stand-in of the wrong
+type, a `Result` where nothing was asked for. The corpus runs
+`what_a_doubled_mark_stands_in_for_is_read_only_when_there_is_nothing_to_take.dux`,
+which prints a line from inside a stand-in and shows it appear once, on the path
+that needed it, and refuses
+`a_doubled_mark_needs_an_option_before_it.dux` and
+`a_doubled_mark_does_not_stand_in_for_a_failure.dux`.
+
+## What changed this session — a mark walks a failure out (D50)
+
+`?` predates this session, but nothing pinned where it may stand or what happens
+when it stands in the wrong function. It was walked through every position it can
+be written in, and the two crossings it refuses now say why.
+
+- **It stands anywhere a failure is worth handing back.** In a binding,
+  as a statement of its own, inside a loop, inside a nested block, inside the
+  hole of an interpolated text, and inside a generic function. A `defer` written
+  in that function runs on the way the mark walks out — the fixture prints the
+  line from the `defer` and the caller prints the failure, in that order.
+- **An `Option` walked out by `?` owes a reason it does not have.** Writing
+  `held()?` in a function that answers with `Result<i64, Bad>` was met with
+  "needs an enclosing function that returns `Option`", which is true and useless:
+  the function *is* the enclosing one. It now says `?` on an `Option` has no
+  reason to hand back, that this function owes a `Bad` for the way out, and names
+  `??` or a written `match` as the way to say what a missing value is worth.
+- **A `Result` walked out into an `Option` would drop the reason.** The refusal
+  reads: `?` hands out a failure that carries a reason, and `Option<i64>` has
+  nowhere to keep it — `match` what it carries, or answer with a `Result`. A
+  language that warns when a `Result` is thrown away does not do it on the way
+  out either.
+- **Where the failure types differ, the step is written.** `impl From` with a
+  `from` teaches `?` the pairing once, next to the two types; a mark with no step
+  written says which `impl From` it is asking for. That was already the rule and
+  still is; it is now tested beside the crossings rather than alone.
+
+`crates/dux_hir/tests/propagation.rs` holds all of it: the positions a mark may
+stand in, the two crossings refused, a function answering with a plain type
+refused, a value that is neither `Result` nor `Option` refused, and the written
+step accepted where its absence is complained about. The corpus runs
+`a_mark_hands_a_failure_out_of_the_function_it_stands_in.dux` and refuses
+`a_missing_value_has_no_reason_to_hand_back.dux` and
+`a_failure_keeps_its_reason_when_it_walks_out.dux`.
 
 ## The editor's road
 

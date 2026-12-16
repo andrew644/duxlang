@@ -16,14 +16,15 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, bytes/runes, `+` allocating |
 | `structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
 | `sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
-| `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms |
+| `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |
 | `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
 | `memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
-| `control_flow.dux` | all loop forms, `loop`, ranges, `if`/`match` as expressions, `defer` order |
+| `control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
 | `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
 | `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
-| `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s, `flags & MASK != 0`, an untyped `1 << 40` |
+| `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
+| `arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
 | `data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
 
 ## The rules these files assume
@@ -53,8 +54,9 @@ Decided across two review rounds, written down so a disagreement is easy to poin
 13. Implicit numeric conversion exactly when the destination is lossless for the
     source (`i32 -> i64`, `u16 -> i32` free; `i64 -> i32`, `i32 -> u32` need `as`).
 14. LSP is a goal, so the front end is arena-allocated, immutable and error tolerant.
-15. A definition carries its body: a `fn` written here has at least one statement
-    (`E0206`), a function that does nothing says `return`, and a function that lives in a
+15. A definition carries its body: a `fn` written here is written with a block, and a
+    block with nothing in it (`{ }`) is a function that does nothing and comes back. A body
+    that runs out under a declared result is still refused. A function that lives in a
     library is *declared* in an `extern "C" { }` block — which holds declarations and never
     a body.
 15. Prelude: `Option`, `Result`, `List`, `String`, `HashMap` and the methods on primitives need
@@ -70,13 +72,13 @@ Decided across two review rounds, written down so a disagreement is easy to poin
     of the value it steps, the count is only ever a count, and a count that reaches the width is
     a trap in the debug build and the low bits of the count in the release one.
 
-## What the M0 compiler already does
+## What the compiler does today
 
 `cargo run -p duxc -- run example/hello.dux` compiles `hello.dux` through LLVM 23 and runs it.
-`duxc check <file>` reports lexer/parser diagnostics only. Today the compiler lowers `fn main()`
-with `print`/`println` of literals; everything else is reported as `E0007` — *"not supported by
-this compiler build yet"*, which is a milestone gap and never a verdict on the syntax. Parsing of
-`struct`/`enum`/`const`/`global`/`impl`/`match`/loops is M1-M4 work, tracked in DESIGN.md §10.
+`duxc check <file>` lexes, parses, resolves and type checks without generating code. When a
+program asks for something the compiler cannot compile yet, `duxc build` answers `E0007` —
+*"… is not supported yet"* — which reports a gap in the compiler and never says the syntax is
+wrong.
 
 ## Open items — rule on these ("all defaults" is a valid answer)
 
@@ -101,9 +103,11 @@ this compiler build yet"*, which is a milestone gap and never a verdict on the s
 6. **Function pointer type** `fn(i32) -> i32` and taking one with `&f`.
    Alternative: keep Odin's `proc(i32) -> i32` for the *type*, since `fn` now
    declares functions.
-7. **Error sugar, deferred.** `?`, `or else`, `or_return`, `??` — none of them are
-   in the examples; propagation is `match` + `return`. Which form, and which
-   milestone? (Pattern conditions already cover the single-variant case.)
+7. **Error sugar, partly written.** `?` walks a failure out of a
+   function, `.?` reaches through an `Option`, and `??` stands in for what
+   an `Option` does not hold (all in `option_result.dux`); `or else` and
+   `or_return` remain unwritten. Which form, and when? (Pattern conditions
+   already cover the single-variant case.)
 8. **`loop { }` vs Odin's `for { }`**, and `0..n` / `0..=n` ranges in `for`.
 9. **String interpolation.** `{}` = next trailing argument, `{name}` = read from
    scope, mixing allowed within one literal. Alternative: holes only, no capture.
