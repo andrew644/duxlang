@@ -120,6 +120,13 @@ pub enum Ty {
     /// `(A, B)`: anonymous, positional, a value that copies. Structural like
     /// the `type` aliases it can be made of — two written the same are one.
     Tuple(Vec<Ty>),
+    /// `fn(A) -> B`: the shape of a `fn` value — one word, one address. A
+    /// slot that holds one is a type like any other: what is written into
+    /// it must answer to it.
+    Function {
+        params: Vec<Ty>,
+        result: Box<Ty>,
+    },
     Struct(String),
     /// A declared `enum`, with the arguments it was made of: `Shape` carries
     /// none, `Option<i32>` carries the one. Nominal, like a record.
@@ -177,6 +184,15 @@ impl Ty {
             Ty::Tuple(elements) => format!(
                 "({})",
                 elements.iter().map(Ty::name).collect::<Vec<_>>().join(", ")
+            ),
+            Ty::Function { params, result } => format!(
+                "fn({}){}",
+                params.iter().map(Ty::name).collect::<Vec<_>>().join(", "),
+                if **result == Ty::Unit {
+                    String::new()
+                } else {
+                    format!(" -> {}", result.name())
+                }
             ),
             Ty::Struct(name) => name.clone(),
             Ty::Instance { name, args } if args.is_empty() => name.clone(),
@@ -1241,7 +1257,21 @@ impl<'a> Checker<'a> {
                     .map(|element| self.resolve_type_in(element, depth + 1, params))
                     .collect(),
             ),
-            Type::Function { .. } | Type::ConstArgument { .. } => Ty::Opaque,
+            Type::Function {
+                params: slot_params,
+                return_ty,
+                ..
+            } => Ty::Function {
+                params: slot_params
+                    .iter()
+                    .map(|param| self.resolve_type_in(param, depth + 1, params))
+                    .collect(),
+                result: Box::new(match return_ty {
+                    Some(ty) => self.resolve_type_in(ty, depth + 1, params),
+                    None => Ty::Unit,
+                }),
+            },
+            Type::ConstArgument { .. } => Ty::Opaque,
             Type::Error { .. } => Ty::Opaque,
         }
     }
@@ -1430,6 +1460,9 @@ impl<'a> Checker<'a> {
     /// it adopts its default (D17).
     fn fill(&self, params: &[String], declared: &Type, seen: &Ty, bound: &mut Vec<(String, Ty)>) {
         let seen = seen.defaulted();
+        if seen == Ty::Opaque {
+            return;
+        }
         let asks = |name: &str| {
             params.iter().any(|param| param == name)
                 && !bound.iter().any(|(known, _)| known == name)
@@ -1462,6 +1495,24 @@ impl<'a> Checker<'a> {
             Type::Slice { element, .. } => {
                 if let Ty::Slice(target) = &seen {
                     self.fill(params, element, target, bound);
+                }
+            }
+            Type::Function {
+                params: slot,
+                return_ty,
+                ..
+            } => {
+                if let Ty::Function {
+                    params: given,
+                    result,
+                } = &seen
+                {
+                    for (declared, given) in slot.iter().zip(given) {
+                        self.fill(params, declared, given, bound);
+                    }
+                    if let Some(returned) = return_ty {
+                        self.fill(params, returned, result, bound);
+                    }
                 }
             }
             _ => {}
@@ -2722,6 +2773,50 @@ impl<'a> Checker<'a> {
                 }
             }
             UnaryOp::AddressOf => {
+                // `&named_function` and `&module.named_function` are the
+                // address of a function: the value has the shape the
+                // function was written with, and nothing else about it.
+                let written = match operand {
+                    Expr::Ident { name, .. } => Some(name.clone()),
+                    Expr::Path {
+                        qualifier,
+                        name,
+                        args,
+                        ..
+                    } if args.is_empty() && !qualifier.is_empty() => {
+                        Some(format!("{qualifier}.{name}"))
+                    }
+                    // `strings.less`: the name before the dot is a module
+                    // when no local answers to it, and the one after is the
+                    // function that lives there.
+                    Expr::Field { base, name, .. } => match base.as_ref() {
+                        Expr::Ident { name: qualifier, .. }
+                            if self.lookup(qualifier).is_none() =>
+                        {
+                            Some(format!("{qualifier}.{}", name.name))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(written) = written {
+                    let named =
+                        self.at_home(&written, |spelling| self.functions.contains_key(spelling));
+                    if let Some(signature) = self.functions.get(named.as_str()).cloned() {
+                        let Signature {
+                            params,
+                            result,
+                            check_arguments,
+                            ..
+                        } = signature;
+                        if check_arguments {
+                            return Ty::Function {
+                                params,
+                                result: Box::new(result),
+                            };
+                        }
+                    }
+                }
                 let target = self.infer(operand).defaulted();
                 match target {
                     // `&arr` and `&arr[a..b]` both make a view; taking the
@@ -4722,7 +4817,31 @@ impl<'a> Checker<'a> {
         for complaint in no_names_written(args) {
             self.diagnostics.push(complaint);
         }
-        let _ = self.infer(callee);
+        let stood = self.infer(callee);
+        if let Ty::Function { params, result } = stood {
+            if params.len() != args.len() {
+                self.report(
+                    span,
+                    Diagnostic::error(
+                        code::WRONG_ARITY,
+                        format!(
+                            "a `fn` value taking {} is called with {}",
+                            dux_diag::counted(params.len(), "argument"),
+                            dux_diag::counted(args.len(), "argument"),
+                        ),
+                    )
+                    .with_note(format!("the value is a `{}`", Ty::Function { params, result }.name())),
+                );
+                for arg in args {
+                    let _ = self.infer(arg);
+                }
+                return Ty::Opaque;
+            }
+            for (argument, asked) in args.iter().zip(params.iter()) {
+                self.expect(argument, asked);
+            }
+            return *result;
+        }
         for arg in args {
             let _ = self.infer(arg);
         }

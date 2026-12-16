@@ -1915,3 +1915,57 @@ fn a_trait_method_written_with_a_blank_body_is_the_default_it_says() {
     );
     assert_eq!(diagnostics, Vec::<&'static str>::new(), "{diagnostics:?}");
 }
+
+#[test]
+fn a_fn_slot_is_a_type_a_function_must_answer() {
+    let fits = "package main\n\
+                fn twice(n: i64) -> i64 {\n    return n + n\n}\n\
+                fn take(f: fn(i64) -> i64) -> i64 {\n    return f(2)\n}\n\
+                fn main() { println($\"{}\", take(&twice)) }";
+    assert_eq!(
+        codes(fits),
+        Vec::<&'static str>::new(),
+        "a function that answers what its slot asks for says nothing"
+    );
+    let off_shape = "package main\n\
+                    fn shout(s: string) -> string {\n    return s\n}\n\
+                    fn take(f: fn(i64) -> i64) -> i64 {\n    return f(2)\n}\n\
+                    fn main() { println($\"{}\", take(&shout)) }";
+    assert_eq!(
+        codes(off_shape),
+        vec!["E0201"],
+        "a `fn(string) -> string` does not fit a `fn(i64) -> i64`"
+    );
+}
+
+#[test]
+fn calling_through_a_fn_value_checks_the_arguments_it_is_given() {
+    let calls = "package main\n\
+                 fn twice(n: i64) -> i64 {\n    return n + n\n}\n\
+                 fn main() {\n    f := &twice\n    println($\"{}\", f(3))\n}";
+    assert_eq!(
+        codes(calls),
+        Vec::<&'static str>::new(),
+        "a `fn` value called with what it takes answers its result"
+    );
+    let too_many = "package main\n\
+                    fn twice(n: i64) -> i64 {\n    return n + n\n}\n\
+                    fn main() {\n    f := &twice\n    println($\"{}\", f(3, 4))\n}";
+    assert_eq!(codes(too_many), vec!["E0112"], "the value takes one");
+    let wrong_kind = "package main\n\
+                      fn twice(n: i64) -> i64 {\n    return n + n\n}\n\
+                      fn main() {\n    f := &twice\n    println($\"{}\", f(\"three\"))\n}";
+    assert_eq!(
+        codes(wrong_kind),
+        vec!["E0201"],
+        "a `string` is not what the value takes"
+    );
+    let wrong_answer = "package main\n\
+                        fn twice(n: i64) -> i64 {\n    return n + n\n}\n\
+                        fn main() {\n    f := &twice\n    word: string = f(3)\n}";
+    assert_eq!(
+        codes(wrong_answer),
+        vec!["E0201"],
+        "the value answers `i64`, which a `string` place will not hold"
+    );
+}
