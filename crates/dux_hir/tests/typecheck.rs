@@ -8,7 +8,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed
             .diagnostics
@@ -17,13 +17,17 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
         "fixture must parse: {:?}",
         parsed.diagnostics
     );
+    // The compiler proper lifts a `fn` written where a value goes before
+    // any name is read; a checker test that means to see what the compiler
+    // sees settles the same functions into place first.
+    parsed.program.lift_closures();
     let resolved = resolve(&parsed.program);
     assert!(
         resolved.diagnostics.is_empty(),
         "checker fixtures must resolve cleanly first: {:?}",
         resolved.diagnostics
     );
-    check(&parsed.program)
+    check(&mut parsed.program)
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
@@ -626,42 +630,35 @@ fn codes_of(diagnostics: &[Diagnostic]) -> Vec<&'static str> {
 
 #[test]
 fn the_normative_corpus_typechecks_without_a_single_diagnostic() {
+    // The examples lean on `std`: a slot in `std/algo` is what answers a
+    // closure written without its types, so the corpus is read the way the
+    // compiler reads it — imports and all — rather than file by file.
     let mut offenders = Vec::new();
     for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
         let path = entry.expect("readable entry").path();
         if path.extension().is_none_or(|e| e != "dux") {
             continue;
         }
-        let source = std::fs::read_to_string(&path).expect("example is readable");
-        let mut sources = SourceMap::new();
-        let file = sources.add(path.display().to_string(), source);
-        let lexed = dux_lexer::lex(&sources, file);
-        let parsed = dux_parser::parse(&sources, &lexed.tokens);
-        let blocking: Vec<&Diagnostic> = parsed
+        let analyzed = match dux_driver::analyze(&path) {
+            Ok(analyzed) => analyzed,
+            Err(failure) => {
+                offenders.push(format!(
+                    "{}: the compiler could not be run over it",
+                    path.file_stem().unwrap().to_string_lossy()
+                ));
+                let _ = failure;
+                continue;
+            }
+        };
+        // A milestone gap is not a verdict (DESIGN: `E0007` is valid Dux this
+        // build cannot compile yet): a file that only says "not yet" is silent.
+        let blocking: Vec<&Diagnostic> = analyzed
             .diagnostics
             .iter()
             .filter(|d| {
                 d.severity == dux_diag::Severity::Error
                     && d.code != dux_diag::code::UNSUPPORTED_IN_BUILD
             })
-            .collect();
-        if !blocking.is_empty() {
-            continue;
-        }
-        if resolve(&parsed.program)
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == dux_diag::Severity::Error)
-        {
-            continue;
-        }
-        let diagnostics = check(&parsed.program);
-        // A milestone gap is not a verdict (DESIGN: `E0007` is valid Dux this
-        // build cannot compile yet), so the same rule the parse is given below
-        // holds here: a file that only says "not yet" is silent.
-        let blocking: Vec<&Diagnostic> = diagnostics
-            .iter()
-            .filter(|d| d.code != dux_diag::code::UNSUPPORTED_IN_BUILD)
             .collect();
         if !blocking.is_empty() {
             offenders.push(format!(

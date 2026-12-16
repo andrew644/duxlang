@@ -155,6 +155,15 @@ pub enum Ty {
     /// instantiation, a pointer target, a field of a shape M3 will know.
     /// Silences every rule it touches.
     Opaque,
+    /// A type that was left unwritten where the program may leave it
+    /// unwritten: a `fn` value's answer, settled by the `return`s that
+    /// settle it. Quiet like `Opaque`, and written down once it is known.
+    Infer,
+    /// The value of a `fn` written where a value goes whose parameters were
+    /// left unwritten, by the name of the function it became. Every place
+    /// that learns what it holds — a slot, the arguments of a call — answers
+    /// the question once; until then the value is quiet.
+    Unwritten(String),
 }
 
 impl Ty {
@@ -208,6 +217,8 @@ impl Ty {
             Ty::Never => "never".to_string(),
             Ty::Param { name, .. } => name.clone(),
             Ty::Opaque => "<opaque>".to_string(),
+            Ty::Infer => "nothing written".to_string(),
+            Ty::Unwritten(_) => "a `fn` waiting for its types".to_string(),
         }
     }
 
@@ -238,7 +249,7 @@ impl Ty {
     /// unbounded parameter, a shape a later milestone will name. Every rule
     /// that touches one stays silent.
     fn is_quiet(&self) -> bool {
-        matches!(self, Ty::Opaque | Ty::Param { .. })
+        matches!(self, Ty::Opaque | Ty::Param { .. } | Ty::Infer | Ty::Unwritten { .. })
     }
 
     /// Do two types agree? A type the checker does not model — an unbounded
@@ -756,6 +767,16 @@ fn builtin_result(name: &str) -> Option<Ty> {
     }
 }
 
+/// A function's types as the checker settled them, spelled for the source
+/// that left them unwritten: the parameters as they should be written, and
+/// the answer as it should be written — nothing where the function answers
+/// nothing.
+pub(crate) struct Fill {
+    pub named: String,
+    pub params: Vec<Type>,
+    pub return_ty: Option<Type>,
+}
+
 #[derive(Clone)]
 struct Signature {
     params: Vec<Ty>,
@@ -920,6 +941,21 @@ pub(crate) struct Checker<'a> {
     chains: Vec<Ty>,
     result: Ty,
     in_main: bool,
+    /// A `fn` written where a value goes, once the place it landed in has
+    /// answered what its unwritten parameters hold.
+    filled: HashMap<String, Ty>,
+    /// Functions held back from reading: a `fn` whose parameters were left
+    /// unwritten can only be read once some use has answered them, and the
+    /// answer may arrive in the body of another such function.
+    deferred: Vec<(String, dux_ast::FnDecl)>,
+    /// The types the checker settled where the program left them unwritten,
+    /// spelled for the source, written back once the reading is done.
+    fills: HashMap<String, Fill>,
+    /// What a function whose answer is unwritten has `return`ed so far.
+    returns: Vec<(Ty, Span)>,
+    /// The function whose body is being read right now: reading it again,
+    /// which a call back into itself would ask for, would never stop.
+    reading: std::collections::HashSet<String>,
     /// The place an assignment is being read, so a value that does not fit it
     /// is said as `a string does not fit the place point.tag writes`.
     slot: Option<String>,
@@ -955,6 +991,11 @@ impl<'a> Checker<'a> {
             result: Ty::Unit,
             in_main: false,
             slot: None,
+            filled: HashMap::new(),
+            deferred: Vec::new(),
+            fills: HashMap::new(),
+            returns: Vec::new(),
+            reading: std::collections::HashSet::new(),
         };
         checker.collect_types();
         checker.collect_traits();
@@ -1272,6 +1313,7 @@ impl<'a> Checker<'a> {
                 }),
             },
             Type::ConstArgument { .. } => Ty::Opaque,
+            Type::Infer { .. } => Ty::Infer,
             Type::Error { .. } => Ty::Opaque,
         }
     }
@@ -1631,6 +1673,222 @@ impl<'a> Checker<'a> {
         self.diagnostics.push(diagnostic.with_span(span));
     }
 
+    /// Read a function that was held back, at the moment some use first
+    /// needs what it answers — when its types have been answered and its
+    /// body is not already being read.
+    fn ensure_read(&mut self, named: &str) {
+        if self.reading.contains(named) || !self.filled.contains_key(named) {
+            return;
+        }
+        let Some(index) = self.deferred.iter().position(|(home, function)| {
+            format!("{home}{}", function.name.name) == named
+        }) else {
+            return;
+        };
+        let (home, function) = self.deferred.remove(index);
+        let saved = std::mem::replace(&mut self.home, home);
+        self.function(&function, None, &Ty::Unit);
+        self.home = saved;
+    }
+
+    /// The shape a `fn` value has when its name is read: the one its
+    /// parameters were answered with, or the one its declaration says.
+    fn shape_of(&mut self, named: &str) -> Option<Ty> {
+        if let Some(shape) = self.filled.get(named).cloned() {
+            return Some(shape);
+        }
+        let signature = self.functions.get(named).cloned()?;
+        if !signature.check_arguments {
+            return None;
+        }
+        Some(Ty::Function {
+            params: signature.params,
+            result: Box::new(signature.result),
+        })
+    }
+
+    /// A `fn` written where a value goes may leave its parameters and its
+    /// answer unwritten. The place it lands in knows both: read them off it,
+    /// say what it does not know, and settle the function's shape for good.
+    fn fill_written_function(&mut self, named: &str, asked: &Ty, span: Span) {
+        let Ty::Function {
+            params: wanted,
+            result: answer,
+        } = asked
+        else {
+            return;
+        };
+        // A slot that could not answer the first time — a generic the call
+        // had not settled yet — may know better the second: an answer still
+        // unwritten is filled anew, and one already told stands.
+        if let Some(Ty::Function { result, .. }) = self.filled.get(named) {
+            if **result != Ty::Infer || answer.is_quiet() {
+                return;
+            }
+        }
+        let program = self.program;
+        let Some(declaration) = program.function_named(named) else {
+            return;
+        };
+        let unwritten = declaration
+            .params
+            .iter()
+            .any(|param| matches!(param.ty, Type::Infer { .. }))
+            || matches!(&declaration.return_ty, Some(Type::Infer { .. }));
+        if !unwritten {
+            return;
+        }
+        if declaration.params.len() != wanted.len() {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::WRONG_ARITY,
+                    format!(
+                        "this `fn` takes {}, where a `fn` taking {} is asked for",
+                        dux_diag::counted(declaration.params.len(), "argument"),
+                        dux_diag::counted(wanted.len(), "argument"),
+                    ),
+                )
+                .with_help("a `fn` written where a value goes answers to the place it lands in"),
+            );
+            return;
+        }
+        let table = match self.functions.get(named) {
+            Some(signature) => signature.clone(),
+            None => return,
+        };
+        let mut params = table.params.clone();
+        let mut spelled_params: Vec<Type> = declaration.params.iter().map(|p| p.ty.clone()).collect();
+        for (index, parameter) in declaration.params.iter().enumerate() {
+            if !matches!(parameter.ty, Type::Infer { .. }) {
+                continue;
+            }
+            let given = wanted[index].defaulted();
+            if given.is_quiet() {
+                continue;
+            }
+            let Some(text) = written_as(&given, parameter.span) else {
+                continue;
+            };
+            params[index] = given;
+            spelled_params[index] = text;
+        }
+        let mut result = table.result.clone();
+        let mut spelled_return = declaration.return_ty.clone();
+        if matches!(&declaration.return_ty, Some(Type::Infer { .. })) {
+            let asked = answer.defaulted();
+            if !asked.is_quiet() {
+                result = asked.clone();
+                spelled_return = if asked == Ty::Unit {
+                    None
+                } else {
+                    written_as(&asked, declaration.span)
+                };
+            }
+        }
+        let names: Vec<String> = declaration
+            .params
+            .iter()
+            .map(|param| param.name.name.clone())
+            .collect();
+        let required = crate::needed(declaration);
+        let spelled = declaration.name.name.clone();
+        self.functions.insert(
+            named.to_string(),
+            Signature {
+                params: params.clone(),
+                names,
+                required,
+                spelled,
+                result: result.clone(),
+                check_arguments: true,
+                external: false,
+            },
+        );
+        self.filled.insert(
+            named.to_string(),
+            Ty::Function {
+                params,
+                result: Box::new(result),
+            },
+        );
+        self.fills.insert(
+            named.to_string(),
+            Fill {
+                named: named.to_string(),
+                params: spelled_params,
+                return_ty: spelled_return,
+            },
+        );
+    }
+
+    /// Join the values a function with an unwritten answer returned. Every
+    /// `return` must answer with one type, and a `return` whose type the
+    /// checker never learned leaves the question open.
+    fn settle_answer(&mut self, returns: &[(Ty, Span)], name: &str) -> Option<Ty> {
+        let mut joined: Option<Ty> = None;
+        let mut leaning: Option<Span> = None;
+        for (ty, span) in returns {
+            let ty = ty.defaulted();
+            if ty == Ty::Infer {
+                leaning.get_or_insert(*span);
+                continue;
+            }
+            if ty == Ty::Opaque {
+                // A `return` of something the body already said is broken
+                // does not get told twice.
+                let told = self.diagnostics.iter().any(|done| {
+                    done.severity == dux_diag::Severity::Error
+                        && done.span == Some(*span)
+                });
+                if !told {
+                    self.report(
+                        *span,
+                        Diagnostic::error(
+                            code::MISSING_TYPE,
+                            format!("`{name}` answers what is not written, and a `return` here does not say it either"),
+                        )
+                        .with_help("write the answer the function owes: `f(...) -> Type`"),
+                    );
+                }
+                return None;
+            }
+            match &joined {
+                None => joined = Some(ty),
+                Some(before) if before == &ty => {}
+                Some(before) => {
+                    let before = before.clone();
+                    self.report(
+                        *span,
+                        Diagnostic::error(
+                            code::TYPE_MISMATCH,
+                            format!(
+                                "the `return`s of `{name}` must agree: one answers `{}`, another `{}`",
+                                before.name(),
+                                ty.name()
+                            ),
+                        ),
+                    );
+                    return None;
+                }
+            }
+        }
+        // A `return` that leans on a call whose own answer is unwritten
+        // leans the whole function's answer on it too.
+        if let Some(span) = leaning {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::MISSING_TYPE,
+                    format!("`{name}` leans its answer on a call that answers nothing written"),
+                )
+                .with_help("write the answer the function owes: `f(...) -> Type`"),
+            );
+            return None;
+        }
+        Some(joined.unwrap_or(Ty::Unit))
+    }
+
     fn define(&mut self, name: &str, ty: Ty, is_const: bool) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(Context {
@@ -1815,6 +2073,21 @@ impl<'a> Checker<'a> {
     /// types must already be one — there is no conversion to invent.
     fn propagates(&mut self, inner: Ty, span: Span) -> Ty {
         let outcome = self.result.clone();
+        // A `?` walks a failure out of the function it stands in; while the
+        // function's answer is unwritten there is no door for it to walk out.
+        if outcome == Ty::Infer
+            && matches!(&inner, Ty::Enum { name, .. } if an_option(name) || a_result(name))
+        {
+            self.report(
+                span,
+                Diagnostic::error(
+                    code::MISSING_TYPE,
+                    "`?` has nowhere to hand the failure while the answer is unwritten",
+                )
+                .with_help("write the answer this function owes: `f(...) -> Option<_>` or `f(...) -> Result<_, E>`"),
+            );
+            return Ty::Opaque;
+        }
         match inner {
             Ty::Opaque | Ty::Never => inner,
             Ty::Enum { ref name, ref args }
@@ -1897,6 +2170,15 @@ impl<'a> Checker<'a> {
     /// failure modes distinctly: a literal that does not reach the type
     /// (E0204), and a typed value the type will not hold for free (E0200).
     fn coerce(&mut self, value: Ty, expected: &Ty, span: Span) -> Ty {
+        // A `fn` written without its types takes them from the place it
+        // lands in, once; what it became is then checked like any other.
+        if let Ty::Unwritten(named) = &value {
+            if let asked @ Ty::Function { .. } = expected {
+                self.fill_written_function(named, asked, span);
+                let shape = self.shape_of(named).unwrap_or_else(|| expected.clone());
+                return self.coerce(shape, expected, span);
+            }
+        }
         if expected.is_quiet() || value.is_quiet() {
             return expected.clone();
         }
@@ -1969,6 +2251,13 @@ impl<'a> Checker<'a> {
                     parts.push(self.coerce(element.clone(), want, span));
                 }
                 Ty::Tuple(parts)
+            }
+            (mine @ Ty::Function { .. }, theirs @ Ty::Function { .. }) => {
+                if shapes_agree(mine, theirs) {
+                    return theirs.clone();
+                }
+                self.mismatch(span, theirs, mine);
+                theirs.clone()
             }
             (_, to) => {
                 let from = value.defaulted();
@@ -2250,6 +2539,14 @@ impl<'a> Checker<'a> {
         }
         if left == Ty::Opaque || right == Ty::Opaque {
             return Ty::Opaque;
+        }
+        // An operation leaning on a value whose type is still to be settled
+        // leans the whole expression towards the arithmetic it spells.
+        if left == Ty::Infer || right == Ty::Infer {
+            if op.is_comparison() {
+                return Ty::Bool;
+            }
+            return Ty::Infer;
         }
         if let Some(out) = self.operator_types(op, &left, &right, span) {
             return out;
@@ -2802,18 +3099,22 @@ impl<'a> Checker<'a> {
                 if let Some(written) = written {
                     let named =
                         self.at_home(&written, |spelling| self.functions.contains_key(spelling));
-                    if let Some(signature) = self.functions.get(named.as_str()).cloned() {
-                        let Signature {
-                            params,
-                            result,
-                            check_arguments,
-                            ..
-                        } = signature;
-                        if check_arguments {
-                            return Ty::Function {
-                                params,
-                                result: Box::new(result),
-                            };
+                    if self.functions.contains_key(named.as_str())
+                        || self.filled.contains_key(named.as_str())
+                    {
+                        // A `fn` written where a value goes may leave its
+                        // parameters unwritten: the value waits, quietly, for
+                        // a slot or a call to say what they hold.
+                        let program = self.program;
+                        if program
+                            .function_named(named.as_str())
+                            .is_some_and(|declaration| left_unwritten(declaration))
+                            && !self.filled.contains_key(named.as_str())
+                        {
+                            return Ty::Unwritten(named);
+                        }
+                        if let Some(shape) = self.shape_of(named.as_str()) {
+                            return shape;
                         }
                     }
                 }
@@ -4818,6 +5119,31 @@ impl<'a> Checker<'a> {
             self.diagnostics.push(complaint);
         }
         let stood = self.infer(callee);
+        // A `fn` written without its types, called before any slot answered
+        // them: what the call hands it says what they hold.
+        if let Ty::Unwritten(named) = &stood {
+            let mut given = Vec::new();
+            for argument in args {
+                given.push(self.infer(argument).defaulted());
+            }
+            let asked = Ty::Function {
+                params: given,
+                result: Box::new(Ty::Infer),
+            };
+            self.fill_written_function(named, &asked, span);
+            // What the call answers with is what the function answers with:
+            // read the function now, so the answer arrives where it is used.
+            self.ensure_read(named);
+            if let Some(Ty::Function { params, result }) = self.shape_of(named) {
+                if params.len() == args.len() {
+                    for (argument, asked) in args.iter().zip(&params) {
+                        self.expect(argument, asked);
+                    }
+                }
+                return *result;
+            }
+            return Ty::Infer;
+        }
         if let Ty::Function { params, result } = stood {
             if params.len() != args.len() {
                 self.report(
@@ -5074,14 +5400,31 @@ impl<'a> Checker<'a> {
     // ----------------------------------------------------------- statements
 
     fn function(&mut self, function: &dux_ast::FnDecl, receiver: Option<&str>, owner: &Ty) {
-        self.result = match &function.return_ty {
-            Some(ty) => self.resolve_type(ty),
-            None => Ty::Unit,
+        let named = format!("{}{}", self.home, function.name.name);
+        // A `fn` written where a value goes is read with the shape the place
+        // it landed in answered for it, not with the marks it was written with.
+        let shape = self.filled.get(&named).cloned();
+        self.result = match &shape {
+            Some(Ty::Function { result, .. }) => (**result).clone(),
+            _ => match &function.return_ty {
+                Some(ty) => self.resolve_type(ty),
+                None => Ty::Unit,
+            },
         };
+        let saved_returns = std::mem::take(&mut self.returns);
+        self.reading.insert(named.clone());
         self.in_main = receiver.is_none() && function.name.name == "main";
         self.scopes.push(Vec::new());
-        for parameter in &function.params {
-            let ty = if parameter.name.name == "self" {
+        for (index, parameter) in function.params.iter().enumerate() {
+            let shape_ty = match &shape {
+                Some(Ty::Function { params, .. }) if params.len() == function.params.len() => {
+                    Some(params[index].clone())
+                }
+                _ => None,
+            };
+            let ty = if let Some(ty) = shape_ty {
+                ty
+            } else if parameter.name.name == "self" {
                 match receiver {
                     Some(_) => match &parameter.ty {
                         Type::Named { name, args, .. }
@@ -5118,6 +5461,39 @@ impl<'a> Checker<'a> {
         for statement in &function.body.stmts {
             self.statement(statement);
         }
+        // A function that wrote no answer answers what its `return`s wrote;
+        // what they wrote is then written down for the rest of the build.
+        // Where a slot or a call has already answered, its answer stands.
+        let answered = matches!(&self.filled.get(&named),
+            Some(Ty::Function { result, .. }) if **result != Ty::Infer);
+        if self.result == Ty::Infer && !answered {
+            let returns = std::mem::take(&mut self.returns);
+            if let Some(answer) = self.settle_answer(&returns, &function.name.name) {
+                let entry = self.fills.entry(named.clone()).or_insert_with(|| Fill {
+                    named: named.clone(),
+                    params: function.params.iter().map(|p| p.ty.clone()).collect(),
+                    return_ty: function.return_ty.clone(),
+                });
+                entry.return_ty = if answer == Ty::Unit {
+                    None
+                } else {
+                    written_as(&answer, function.span)
+                };
+                // What the function answers is now known where it stands too.
+                if let Some(table) = self.functions.get_mut(&named) {
+                    if table.result == Ty::Infer {
+                        table.result = answer.clone();
+                    }
+                }
+                if let Some(Ty::Function { result, .. }) = self.filled.get_mut(&named) {
+                    if **result == Ty::Infer {
+                        *result = Box::new(answer);
+                    }
+                }
+            }
+        }
+        self.returns = saved_returns;
+        self.reading.remove(&named);
         let _ = function.body.span;
         self.scopes.pop();
     }
@@ -6504,10 +6880,15 @@ impl<'a> Checker<'a> {
                     span,
                 );
             }
+            (Some(value), Ty::Infer) => {
+                let answer = self.infer(value).defaulted();
+                self.returns.push((answer, value.span()));
+            }
             (Some(value), to) => {
                 self.expect(value, to);
             }
             (None, Ty::Unit) => {}
+            (None, Ty::Infer) => self.returns.push((Ty::Unit, span)),
             (None, to) if self.in_main || to.is_integral() => {}
             (None, to) => {
                 let _ = to;
@@ -6518,7 +6899,7 @@ impl<'a> Checker<'a> {
 
     // ---------------------------------------------------------------- driver
 
-    fn run(mut self) -> Vec<Diagnostic> {
+    fn run(mut self) -> (Vec<Diagnostic>, HashMap<String, Fill>) {
         for entry in self.program.scoped().iter() {
             self.home = entry.home.clone();
             if let Decl::Impl(block) = entry.decl {
@@ -6648,6 +7029,16 @@ impl<'a> Checker<'a> {
             self.home = entry.home.clone();
             match entry.decl {
                 Decl::Fn(function) => {
+                    // A `fn` whose parameters were left unwritten is read
+                    // only once some use has answered them — and a use may
+                    // itself stand in a function still waiting.
+                    if !self.filled.contains_key(&format!("{}{}", self.home, function.name.name))
+                        && left_unwritten(function)
+                    {
+                        self.deferred
+                            .push((self.home.clone(), function.clone()));
+                        continue;
+                    }
                     // A body is read with its own parameters in it: bounded
                     // ones stand for themselves, and the methods their bounds
                     // name are the only ones the body may call.
@@ -6672,7 +7063,58 @@ impl<'a> Checker<'a> {
             }
         }
         self.home.clear();
-        self.diagnostics
+        self.read_the_deferred();
+        self.home.clear();
+        (self.diagnostics, self.fills)
+    }
+
+    /// Read the functions that were held back because a `fn` written deeper
+    /// owed them a type: an answer read from one use may settle another,
+    /// until nothing more moves — and what is still unwritten says so.
+    fn read_the_deferred(&mut self) {
+        let mut waiting = std::mem::take(&mut self.deferred);
+        loop {
+            let mut still: Vec<(String, dux_ast::FnDecl)> = Vec::new();
+            let mut read = false;
+            for (home, function) in waiting {
+                let named = format!("{}{}", home, function.name.name);
+                let shape = self.filled.get(&named).cloned();
+                if shape.is_some() {
+                    read = true;
+                    self.home = home;
+                    self.function(&function, None, &Ty::Unit);
+                } else {
+                    still.push((home, function));
+                }
+            }
+            if still.is_empty() {
+                return;
+            }
+            if !read {
+                for (_, function) in still {
+                    for parameter in &function.params {
+                        if matches!(parameter.ty, Type::Infer { .. }) {
+                            self.report(
+                                parameter.span,
+                                Diagnostic::error(
+                                    code::MISSING_TYPE,
+                                    format!(
+                                        "nothing tells this `fn` what `{}` holds",
+                                        parameter.name.name
+                                    ),
+                                )
+                                .with_help(format!(
+                                    "write its type where it is written: `{}: Type`",
+                                    parameter.name.name
+                                )),
+                            );
+                        }
+                    }
+                }
+                return;
+            }
+            waiting = still;
+        }
     }
 }
 
@@ -6798,6 +7240,101 @@ fn float_fold(op: BinaryOp, a: f64, b: f64) -> Option<Ty> {
     Some(Ty::FloatConst(value))
 }
 
+/// Do two `fn` shapes answer to one another? Every parameter and the answer
+/// must be the same type, and what neither side knows the other does not
+/// contradict.
+fn shapes_agree(got: &Ty, want: &Ty) -> bool {
+    let (Ty::Function { params: mine, result: mine_answer },
+         Ty::Function { params: theirs, result: their_answer }) = (got, want)
+    else {
+        return false;
+    };
+    mine.len() == theirs.len()
+        && mine
+            .iter()
+            .zip(theirs)
+            .all(|(given, asked)| asked.same(given) || given.same(asked))
+        && their_answer.same(mine_answer)
+}
+
+/// A checker's type spelled as source: how to write down a type the program
+/// left unwritten. A type the source has no words for — an array whose
+/// length the checker never learned, a something — is not written there.
+fn written_as(ty: &Ty, span: Span) -> Option<Type> {
+    let named = |name: &str| Type::Named {
+        name: name.to_string(),
+        args: Vec::new(),
+        span,
+    };
+    Some(match ty {
+        Ty::Bool => named("bool"),
+        Ty::C(kind) => named(kind.spelled()),
+        Ty::I8 => named("i8"),
+        Ty::I16 => named("i16"),
+        Ty::I32 => named("i32"),
+        Ty::I64 => named("i64"),
+        Ty::U8 => named("u8"),
+        Ty::U16 => named("u16"),
+        Ty::U32 => named("u32"),
+        Ty::U64 => named("u64"),
+        Ty::CLongDouble => named("c_long_double"),
+        Ty::F32 => named("f32"),
+        Ty::F64 => named("f64"),
+        Ty::Str => named("string"),
+        Ty::Ptr => named("rawptr"),
+        Ty::Never => named("never"),
+        Ty::IntConst(_) => named("i32"),
+        Ty::FloatConst(_) => named("f64"),
+        Ty::Param { name, .. } => named(name),
+        Ty::Struct(name) => named(name),
+        Ty::Targeted(target) => Type::Pointer {
+            pointee: Box::new(written_as(target, span)?),
+            span,
+        },
+        Ty::Slice(element) => Type::Slice {
+            element: Box::new(written_as(element, span)?),
+            span,
+        },
+        Ty::Tuple(elements) => Type::Tuple {
+            elements: elements
+                .iter()
+                .map(|element| written_as(element, span))
+                .collect::<Option<Vec<_>>>()?,
+            span,
+        },
+        Ty::Enum { name, args } | Ty::Instance { name, args } => Type::Named {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| written_as(arg, span))
+                .collect::<Option<Vec<_>>>()?,
+            span,
+        },
+        Ty::Function { params, result } => Type::Function {
+            params: params
+                .iter()
+                .map(|param| written_as(param, span))
+                .collect::<Option<Vec<_>>>()?,
+            return_ty: if **result == Ty::Unit {
+                None
+            } else {
+                Some(Box::new(written_as(result, span)?))
+            },
+            span,
+        },
+        Ty::Unit | Ty::Array(_) | Ty::Opaque | Ty::Infer | Ty::Unwritten(_) => return None,
+    })
+}
+
+/// Whether a function leaves anything unwritten that a use can answer: a
+/// parameter without a type, or an answer the slot may name.
+fn left_unwritten(function: &dux_ast::FnDecl) -> bool {
+    function
+        .params
+        .iter()
+        .any(|param| matches!(param.ty, Type::Infer { .. }))
+}
+
 /// The name a place expression is rooted in: `unit.min.x` is rooted in
 /// `unit`, so a `const` record keeps its fields frozen too.
 /// The two bounds of `[a..b]`, either of which may be missing.
@@ -6870,9 +7407,27 @@ fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
 }
 
 /// Check one program whose names have already resolved. Silence is the
-/// correct output for anything the checker cannot prove wrong yet.
-pub fn check(program: &Program) -> Vec<Diagnostic> {
-    Checker::new(program).run()
+/// correct output for anything the checker cannot prove wrong yet. Where the
+/// program left a `fn`'s types unwritten and the checker could see them, it
+/// writes them down: what the rest of the build reads is the program as it
+/// now stands.
+pub fn check(program: &mut Program) -> Vec<Diagnostic> {
+    let (diagnostics, fills) = Checker::new(&*program).run();
+    for (_, fill) in fills {
+        let Some(function) = program.function_named_mut(&fill.named) else {
+            continue;
+        };
+        for (parameter, ty) in function.params.iter_mut().zip(&fill.params) {
+            if matches!(ty, Type::Infer { .. }) {
+                continue;
+            }
+            parameter.ty = ty.clone();
+        }
+        if !matches!(fill.return_ty, Some(Type::Infer { .. })) {
+            function.return_ty = fill.return_ty.clone();
+        }
+    }
+    diagnostics
 }
 
 /// Whether the failure `?` holds carries a reason of its own.

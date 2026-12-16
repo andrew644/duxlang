@@ -203,3 +203,67 @@ fn the_formatter_keeps_a_closure_as_it_was_spelled() {
         "the closure prints in its own shape: {text}"
     );
 }
+
+#[test]
+fn a_closure_parameter_may_be_written_without_its_type() {
+    let program = parsed(
+        "package main\n\
+         fn main() {\n\
+         \x20   f := fn (a, b: i32) {\n\
+         \x20       a += b\n\
+         \x20   }\n\
+         }\n",
+    );
+    let Stmt::Binding {
+        value: Some(Expr::FnLit { params, .. }),
+        ..
+    } = main_body(&program)
+    else {
+        panic!("the binding holds a `fn` literal");
+    };
+    assert_eq!(params.len(), 2);
+    assert!(
+        matches!(params[0].ty, dux_ast::Type::Infer { .. }),
+        "the unwritten parameter waits for its type"
+    );
+    assert!(
+        matches!(params[1].ty, dux_ast::Type::Named { .. }),
+        "the written parameter keeps what it wrote"
+    );
+}
+
+#[test]
+fn a_named_function_parameter_still_writes_its_type() {
+    let mut sources = SourceMap::new();
+    let file = sources.add("t.dux", "fn add(a, b) -> i32 { return a }\n");
+    let lexed = dux_lexer::lex(&sources, file);
+    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .any(|d| d.message.starts_with("parameters are typed: `name: Type`")),
+        "a declaration's parameters are still typed: {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn an_unwritten_parameter_prints_as_it_was_written() {
+    let source = "package main\n\
+                  fn main() {\n\
+                  \x20   f := fn (n) { return n }\n\
+                  }\n";
+    let mut sources = SourceMap::new();
+    let file = sources.add("t.dux", source);
+    let lexed = dux_lexer::lex(&sources, file);
+    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let printed = dux_ast::fmt::format(&parsed.program, &lexed.comments, source).text;
+    assert!(
+        printed.contains("fn (n) {"),
+        "the printer keeps the parameter unwritten: {printed}"
+    );
+    let again = dux_parser::parse(&sources, &dux_lexer::lex(&sources, file).tokens);
+    let again = dux_ast::fmt::format(&again.program, &lexed.comments, &printed).text;
+    assert_eq!(again, printed, "the shape is its own canonical form");
+}

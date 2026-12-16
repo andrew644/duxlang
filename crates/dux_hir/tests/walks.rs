@@ -9,7 +9,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed
             .diagnostics
@@ -24,7 +24,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
         "fixture must resolve cleanly first: {:?}",
         resolved.diagnostics
     );
-    check(&parsed.program)
+    check(&mut parsed.program)
 }
 
 #[track_caller]

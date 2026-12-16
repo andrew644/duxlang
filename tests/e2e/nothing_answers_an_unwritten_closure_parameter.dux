@@ -1,0 +1,10 @@
+//@expect-error E0208
+//@stderr nothing tells this `fn` what `n` holds
+package main
+
+fn main() {
+    loud := fn (n) {
+        return n * 2
+    }
+    println($"{}", loud())
+}

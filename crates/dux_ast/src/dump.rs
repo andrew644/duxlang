@@ -263,6 +263,8 @@ fn dump_param(param: &Param) -> String {
         && matches!(&param.ty, Type::Named { name, .. } if name == "Self")
     {
         "self".to_string()
+    } else if matches!(&param.ty, Type::Infer { .. }) {
+        param.name.name.clone()
     } else {
         format!("{}: {}", param.name.name, dump_type(&param.ty))
     };
@@ -379,6 +381,7 @@ fn dump_type(ty: &Type) -> String {
                 .collect::<Vec<_>>()
                 .join(" + ")
         ),
+        Type::Infer { .. } => "<inferred>".to_string(),
         Type::Error { .. } => "<error>".to_string(),
     }
 }

@@ -356,7 +356,7 @@ impl<'a> Parser<'a> {
     /// it lives.
     fn closure(&mut self) -> Expr {
         let start = self.bump_span();
-        let params = self.params();
+        let params = self.params(false);
         let return_ty = if self.at_punct(Punct::Arrow) {
             self.bump();
             Some(self.ty())
@@ -386,7 +386,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("function name");
         let type_params = self.type_params();
-        let params = self.params();
+        let params = self.params(true);
         let return_ty = if self.at_punct(Punct::Arrow) {
             self.bump();
             Some(self.ty())
@@ -1076,7 +1076,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("method name");
         let type_params = self.type_params();
-        let params = self.params();
+        let params = self.params(true);
         let return_ty = if self.at_punct(Punct::Arrow) {
             self.bump();
             Some(self.ty())
@@ -1229,7 +1229,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn params(&mut self) -> Vec<Param> {
+    fn params(&mut self, typed_required: bool) -> Vec<Param> {
         let mut params = Vec::new();
         if !self.at_punct(Punct::LParen) {
             let token = self.peek().clone();
@@ -1260,6 +1260,23 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if !self.at_punct(Punct::Colon) {
+                if !typed_required && (self.at_punct(Punct::Comma) || self.at_punct(Punct::RParen)) {
+                    // A `fn` written where a value goes may leave its
+                    // parameter unwritten: the place it lands in says what
+                    // it holds.
+                    params.push(Param {
+                        name,
+                        ty: Type::Infer { span },
+                        default: None,
+                        span,
+                    });
+                    if self.at_punct(Punct::Comma) {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                    continue;
+                }
                 let token = self.peek().clone();
                 self.error(&token, "parameters are typed: `name: Type`");
             } else {

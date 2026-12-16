@@ -3,7 +3,8 @@
 // the same shape `&named_function` gives. A closure is therefore a function
 // that simply has not been named yet: it reads its own parameters and every
 // name the program declares at file level, and nothing that belongs to the
-// function writing it.
+// function writing it. Where the place a closure lands in says what the
+// parameters hold and what the `fn` answers, neither needs to be written.
 
 import "std/algo"
 import "std/sort"
@@ -21,14 +22,17 @@ fn label(n: i64) -> string {
 fn main() {
     numbers: [i64; 5] = [5, 1, 4, 2, 3]
 
-    // A closure in the argument its parameter asks for a `fn` in.
+    // A closure in the argument its parameter asks for a `fn` in. The slot
+    // says what `n` holds and what the `fn` answers, so neither is written.
     squared := List<i64>.new()
-    algo.map(&numbers, &squared, fn (n: i64) -> i64 {
+    algo.map(&numbers, &squared, fn (n) {
         return n * n
     })
     squared.destroy()
 
     // A closure bound to a name is just a `fn` value, callable and passable.
+    // A name that carries its `fn` into other functions writes what it holds:
+    // the call below and the slot it lands in must answer the same way.
     twice := fn (n: i64) -> i64 {
         return n + n
     }
@@ -38,21 +42,21 @@ fn main() {
     doubled.destroy()
 
     // A comparator written where the sort asks for one.
-    sort.sort(&numbers, fn (a: i64, b: i64) -> bool {
+    sort.sort(&numbers, fn (a, b) {
         return a > b
     })
 
     // A `global` is where a closure with no environment keeps its count.
     tally = 0
-    algo.for_each(&numbers, fn (n: i64) {
+    algo.for_each(&numbers, fn (n) {
         tally += n
     })
     println($"tally={}", tally)
 
     // Closures compose: one calls a named function and a closure of its own,
     // answering a value the way a callback must — with no allocation of its own.
-    loud := fn (n: i64) -> i64 {
-        inner := fn (m: i64) -> i64 {
+    loud := fn (n) {
+        inner := fn (m) {
             return m * 10
         }
         return inner(n) + 1
@@ -67,7 +71,7 @@ fn main() {
 
     // A closure can read a named function of the file, and answer its label.
     names := List<string>.new()
-    algo.map(&numbers, &names, fn (n: i64) -> string {
+    algo.map(&numbers, &names, fn (n) {
         return label(n)
     })
     for word in names.slice() {

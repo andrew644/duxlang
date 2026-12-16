@@ -26,7 +26,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", completed(source));
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed
             .diagnostics
@@ -41,7 +41,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
         "checker fixtures must resolve cleanly first: {:?}",
         resolved.diagnostics
     );
-    check(&parsed.program)
+    check(&mut parsed.program)
 }
 
 fn codes_of(diagnostics: &[Diagnostic]) -> Vec<&'static str> {
@@ -58,7 +58,7 @@ fn names_and_types(source: &str) -> Vec<&'static str> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", completed(source));
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed
             .diagnostics
@@ -68,7 +68,7 @@ fn names_and_types(source: &str) -> Vec<&'static str> {
         parsed.diagnostics
     );
     let mut found = codes_of(&resolve(&parsed.program).diagnostics);
-    found.extend(codes_of(&check(&parsed.program)));
+    found.extend(codes_of(&check(&mut parsed.program)));
     found
 }
 

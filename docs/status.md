@@ -19,7 +19,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
 | `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
-| `closures.dux` | compiles and runs: a `fn` written where a value goes — bound to a name, handed to a `fn` parameter, written inline for `sort` and `algo.map` — a closure that reads a `global` and calls file-level functions, a closure written inside another, and the closure that reads a local of its own function answered where it was written | — |
+| `closures.dux` | compiles and runs: a `fn` written where a value goes — bound to a name, handed to a `fn` parameter, written inline for `sort` and `algo.map` — most of them written without their types, which the place they land in and the calls that reach them answer, a closure that reads a `global` and calls file-level functions, a closure written inside another, and the closure that reads a local of its own function answered where it was written | — |
 
 ## Deliberate runtime gaps today
 
@@ -801,6 +801,39 @@ step accepted where its absence is complained about. The corpus runs
 `a_mark_hands_a_failure_out_of_the_function_it_stands_in.dux` and refuses
 `a_missing_value_has_no_reason_to_hand_back.dux` and
 `a_failure_keeps_its_reason_when_it_walks_out.dux`.
+
+## What changed this session — a closure reads its types off the place it lands in (D52)
+
+A `fn` written where a value goes used to have to write its types — `fn (n: i64)
+-> i64 { .. }` — even where every place it could land in already said them. The
+place is read now.
+
+- **A slot says both.** `algo.map(&numbers, &squared, fn (n) { return n * n })`
+  — the `fn(A) -> B` slot answers what `n` holds and what the closure answers,
+  generics settled by the same call that hands the closure over. A void slot
+  answers a closure that answers nothing.
+- **A call answers a bound closure.** `loud := fn (n) { return n * 10 }` takes
+  what `n` holds from the call that hands it a value, and the function answers
+  what its `return`s answer, one answer joined from all of them. A closure
+  written inside another is read the moment the outer body first needs what it
+  answers, so a chain of them settles in the order the chain leans.
+- **What one place answered, a second may not answer differently.** Two calls
+  handing one closure an `i32` and a `string` are said at the second call; so is
+  a body refusing the answer its slot asked for.
+- **What nothing answers is said where the closure is written.** A parameter no
+  call ever hands a value — including a closure calling itself, whose own shape
+  cannot settle itself — earns `E0208`, `nothing tells this \`fn\` what \`n\`
+  holds`, with the way out being to write the type where it is written.
+- **Settled types are written back.** The check hands the program an AST whose
+  closures carry their types as if the programmer had written them; codegen,
+  the formatter and the debugger read declarations and know no word for
+  inferred.
+
+The checker suite `crates/dux_hir/tests/inference.rs` pins the slot, the call,
+the nested chain and each refusal; the corpus runs
+`a_fn_written_where_a_value_goes.dux`, most of its closures now unwritten, and
+refuses `nothing_answers_an_unwritten_closure_parameter.dux` and
+`a_closure_answering_two_different_ways.dux`.
 
 ## The editor's road
 

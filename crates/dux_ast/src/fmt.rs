@@ -637,7 +637,11 @@ impl Printer {
         {
             return "self".to_string();
         }
-        let written = format!("{}: {}", param.name.name, self.ty(&param.ty));
+        let written = if matches!(&param.ty, Type::Infer { .. }) {
+            param.name.name.clone()
+        } else {
+            format!("{}: {}", param.name.name, self.ty(&param.ty))
+        };
         match &param.default {
             Some(value) => format!("{written} = {}", self.expr(value, 0)),
             None => written,
@@ -770,6 +774,7 @@ impl Printer {
                     .collect::<Vec<_>>()
                     .join(" + ")
             ),
+            Type::Infer { .. } => "".to_string(),
             Type::Error { .. } => "<error>".to_string(),
         }
     }

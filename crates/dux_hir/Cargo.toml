@@ -13,3 +13,8 @@ dux_diag = { workspace = true }
 dux_source = { workspace = true }
 dux_lexer = { workspace = true }
 dux_parser = { workspace = true }
+# The corpus half of these tests asks the whole pipeline, imports and all:
+# a `fn` written where a value goes takes its types from a slot in another
+# file, and only the driver reads far enough to answer it. A dev-dependency
+# may meet its own package on the way round.
+dux_driver = { path = "../dux_driver" }

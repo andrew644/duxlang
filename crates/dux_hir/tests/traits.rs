@@ -25,14 +25,14 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", completed(source));
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed.diagnostics.is_empty(),
         "fixture must parse: {:?}",
         parsed.diagnostics
     );
     let mut diagnostics = resolve(&parsed.program).diagnostics;
-    diagnostics.extend(check(&parsed.program));
+    diagnostics.extend(check(&mut parsed.program));
     diagnostics
 }
 

@@ -1,0 +1,12 @@
+//@expect-error E0201
+//@stderr expected `i32`, found `string`
+package main
+
+fn main() {
+    twice := fn (n) {
+        return n + n
+    }
+    a := twice(2)
+    b := twice("two")
+    println($"{} {}", a, b)
+}

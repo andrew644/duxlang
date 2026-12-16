@@ -7,7 +7,7 @@
 
 use crate::{
     Attribute, Block, Decl, Expr, FnDecl, ForKind, Ident, InterpolationPart, MatchBody, Param,
-    Pattern, Program, Stmt, UnaryOp,
+    Pattern, Program, Stmt, Type, UnaryOp,
 };
 use dux_source::Span;
 
@@ -225,7 +225,12 @@ impl Lift {
                 },
                 type_params: Vec::new(),
                 params: std::mem::take(params),
-                return_ty: return_ty.take(),
+                // A `fn` written where a value goes and says nothing about
+                // what it answers leaves the answer for the place it lands
+                // in, or for its own `return`s, to say.
+                return_ty: Some(
+                    std::mem::take(return_ty).unwrap_or(Type::Infer { span: place }),
+                ),
                 has_body: true,
                 body,
                 span: place,

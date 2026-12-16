@@ -126,6 +126,12 @@ pub enum Type {
         bounds: Vec<Ident>,
         span: Span,
     },
+    /// A parameter of a `fn` written where a value goes, and the type the
+    /// place it lands in answers for it. Only a closure's parameter is
+    /// written this way: the slot the `fn` stands in says what it holds.
+    Infer {
+        span: Span,
+    },
     Error {
         span: Span,
     },
@@ -142,6 +148,7 @@ impl Type {
             | Type::Function { span, .. }
             | Type::ConstArgument { span, .. }
             | Type::ImplTrait { span, .. }
+            | Type::Infer { span }
             | Type::Error { span } => *span,
         }
     }
@@ -1189,6 +1196,63 @@ impl Program {
 
     pub fn find_function(&self, name: &str) -> Option<&FnDecl> {
         self.functions().find(|f| f.name.name == name)
+    }
+
+    /// One function, reached by the name a call would use to ask for it:
+    /// `map` where it stands, `algo.map` from anywhere else. A program that
+    /// answers to two of them answers with the first, as it does everywhere.
+    pub fn function_named(&self, named: &str) -> Option<&FnDecl> {
+        let (homes, last) = match named.rsplit_once('.') {
+            Some((homes, last)) => (homes, last),
+            None => ("", named),
+        };
+        let decls = if homes.is_empty() {
+            &self.decls
+        } else {
+            self.namespace(homes)?
+        };
+        self.fn_in(decls, last)
+    }
+
+    /// The same walk with the function in hand to write to.
+    pub fn function_named_mut(&mut self, named: &str) -> Option<&mut FnDecl> {
+        let (homes, last) = match named.rsplit_once('.') {
+            Some((homes, last)) => (homes, last),
+            None => ("", named),
+        };
+        let mut decls = &mut self.decls;
+        if !homes.is_empty() {
+            for home in homes.split('.') {
+                decls = decls.iter_mut().find_map(|decl| match decl {
+                    Decl::Module(namespace) if namespace.name.name == home => {
+                        Some(&mut namespace.decls)
+                    }
+                    _ => None,
+                })?;
+            }
+        }
+        decls.iter_mut().find_map(|decl| match decl {
+            Decl::Fn(function) if function.name.name == last => Some(function),
+            _ => None,
+        })
+    }
+
+    fn namespace(&self, homes: &str) -> Option<&Vec<Decl>> {
+        let mut decls = &self.decls;
+        for home in homes.split('.') {
+            decls = decls.iter().find_map(|decl| match decl {
+                Decl::Module(namespace) if namespace.name.name == home => Some(&namespace.decls),
+                _ => None,
+            })?;
+        }
+        Some(decls)
+    }
+
+    fn fn_in<'a>(&'a self, decls: &'a [Decl], name: &str) -> Option<&'a FnDecl> {
+        decls.iter().find_map(|decl| match decl {
+            Decl::Fn(function) if function.name.name == name => Some(function),
+            _ => None,
+        })
     }
 
     pub fn find_struct(&self, name: &str) -> Option<&StructDecl> {

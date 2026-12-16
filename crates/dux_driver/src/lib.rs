@@ -200,7 +200,7 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
             .all(|d| d.severity != Severity::Error || d.code == code::NO_MAIN);
         diagnostics.extend(resolved.diagnostics);
         if names_clean {
-            diagnostics.extend(dux_hir::check(&program));
+            diagnostics.extend(dux_hir::check(&mut program));
         }
     }
     if let Some(prelude) = prelude {

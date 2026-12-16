@@ -554,6 +554,7 @@ pub fn type_text(ty: &Type) -> String {
                 .unwrap_or_default()
         ),
         Type::ConstArgument { .. } => "_".to_string(),
+        Type::Infer { .. } => "_inferred".to_string(),
         Type::Error { .. } => "?".to_string(),
     }
 }

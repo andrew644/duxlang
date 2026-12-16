@@ -23,7 +23,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut program = parsed.program;
     program.name_the_anonymous();
     let mut diagnostics = resolve(&program).diagnostics;
-    diagnostics.extend(check(&program));
+    diagnostics.extend(check(&mut program));
     diagnostics
 }
 

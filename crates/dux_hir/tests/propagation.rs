@@ -17,7 +17,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", whole);
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed
             .diagnostics
@@ -28,7 +28,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
     );
     let resolved = resolve(&parsed.program);
     let mut found = resolved.diagnostics;
-    found.extend(check(&parsed.program));
+    found.extend(check(&mut parsed.program));
     found
         .iter()
         .filter(|diagnostic| diagnostic.severity == Severity::Error)

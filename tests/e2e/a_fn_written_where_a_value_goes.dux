@@ -7,7 +7,9 @@ import "std/sort"
 // A `fn` written where a value goes: the shape of a declaration without a
 // name, which stands for `&` a function of its own. A closure reads its own
 // parameters and the names the program declares around it — a `global` is
-// where one keeps the count a callback updates.
+// where one keeps the count a callback updates. Where the place it lands in
+// says what the parameters hold and what the `fn` answers, they need not be
+// written; a `fn` that stands alone still writes them.
 
 global walked: i64 = 0
 
@@ -25,7 +27,7 @@ fn main() {
     numbers: [i64; 4] = [4, 1, 3, 2]
 
     squared := List<i64>.new()
-    algo.map(&numbers, &squared, fn (n: i64) -> i64 {
+    algo.map(&numbers, &squared, fn (n) {
         return n * n
     })
     show("squared", squared.slice())
@@ -41,19 +43,19 @@ fn main() {
     show("by_binding", doubled.slice())
     doubled.destroy()
 
-    sort.sort(&numbers, fn (a: i64, b: i64) -> bool {
+    sort.sort(&numbers, fn (a, b) {
         return a > b
     })
     show("descending", &numbers)
 
     walked = 0
-    algo.for_each(&numbers, fn (n: i64) {
+    algo.for_each(&numbers, fn (n) {
         walked += n
     })
     println($"walked={}", walked)
 
-    inside := fn (n: i64) -> i64 {
-        inner := fn (m: i64) -> i64 {
+    inside := fn (n) {
+        inner := fn (m) {
             return m * 3
         }
         return inner(n) + 1
@@ -61,7 +63,7 @@ fn main() {
     println($"nested={}", inside(2))
 
     names := List<string>.new()
-    algo.map(&numbers, &names, fn (n: i64) -> string {
+    algo.map(&numbers, &names, fn (n) {
         if n > 2 {
             return "big"
         }
