@@ -1055,9 +1055,7 @@ impl<'a> Checker<'a> {
                 span,
             } => Type::Function {
                 params: params.iter().map(|p| self.named_in(home, p)).collect(),
-                return_ty: return_ty
-                    .as_ref()
-                    .map(|r| Box::new(self.named_in(home, r))),
+                return_ty: return_ty.as_ref().map(|r| Box::new(self.named_in(home, r))),
                 span: *span,
             },
             other => other.clone(),
@@ -4030,6 +4028,33 @@ impl<'a> Checker<'a> {
             Expr::Block { block, value, .. } => {
                 self.value_block(block, value);
                 self.typed(value, expected)
+            }
+            // A closure is normally a declaration by now: one that stands
+            // here is a capture the lift has told about. Its body is read
+            // with its parameters bound and its answer in hand, so nothing
+            // new is complained beyond what the capture already said.
+            Expr::FnLit {
+                params,
+                return_ty,
+                body,
+                ..
+            } => {
+                let answer = match return_ty {
+                    Some(ty) => self.resolve_type(ty),
+                    None => Ty::Unit,
+                };
+                let saved = std::mem::replace(&mut self.result, answer);
+                self.scopes.push(Vec::new());
+                for parameter in params {
+                    let ty = self.resolve_type(&parameter.ty);
+                    self.define(&parameter.name.name, ty, false);
+                }
+                for statement in &body.stmts {
+                    self.statement(statement);
+                }
+                self.scopes.pop();
+                self.result = saved;
+                Ty::Opaque
             }
             Expr::Error { .. } => Ty::Opaque,
         }

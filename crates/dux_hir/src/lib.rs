@@ -743,6 +743,15 @@ impl<'a> Resolver<'a> {
                 }
             }
             Expr::Block { block, .. } => self.block(block),
+            // A `fn` literal is normally lifted to a declaration of its own
+            // before names are resolved. One that survives is a capture the
+            // lift already told about: its body stays where its names are.
+            Expr::FnLit { params, body, .. } => {
+                self.scopes
+                    .push(params.iter().map(|param| param.name.name.clone()).collect());
+                self.block(body);
+                self.scopes.pop();
+            }
             Expr::Unary { operand, .. } => self.expr(operand),
             Expr::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);

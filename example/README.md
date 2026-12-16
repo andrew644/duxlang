@@ -26,6 +26,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
 | `arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
 | `data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
+| `closures.dux` | a `fn` written as a value, bound to a name and passed to a `fn` parameter, a comparator written inline for `sort`, a closure reading a `global` and calling file-level functions, and the capture that a bare address cannot carry |
 
 ## The rules these files assume
 

@@ -1,3 +1,4 @@
+pub mod closures;
 pub mod dump;
 pub mod fmt;
 pub mod sugar;
@@ -634,6 +635,14 @@ pub enum Expr {
         ty: Type,
         span: Span,
     },
+    /// A `fn` written where a value goes: the same shape as a declaration,
+    /// without a name. `Program::lift_closures` settles where it lives.
+    FnLit {
+        params: Vec<Param>,
+        return_ty: Option<Type>,
+        body: Block,
+        span: Span,
+    },
     Paren {
         inner: Box<Expr>,
         span: Span,
@@ -668,6 +677,7 @@ impl Expr {
             | Expr::Match { span, .. }
             | Expr::If { span, .. }
             | Expr::Block { span, .. }
+            | Expr::FnLit { span, .. }
             | Expr::Unary { span, .. }
             | Expr::Binary { span, .. }
             | Expr::Cast { span, .. }

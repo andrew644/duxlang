@@ -19,6 +19,9 @@ pub mod code {
     /// A default argument written where it cannot stand, or a call that leaves
     /// out an argument with nothing to stand in for it.
     pub const DEFAULT_ARGUMENT: &str = "E0115";
+    /// A closure reads a name of the function that writes it, and a bare
+    /// function address carries nothing with it.
+    pub const CLOSURE_CAPTURE: &str = "E0116";
     pub const DUPLICATE_DEFINITION: &str = "E0111";
     pub const WRONG_ARITY: &str = "E0112";
     pub const NON_EXHAUSTIVE: &str = "E0133";

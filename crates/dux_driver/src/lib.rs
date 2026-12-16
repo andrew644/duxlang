@@ -156,6 +156,7 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
     // it, which is a bounded parameter by another name. Everything after this
     // line sees only the bounded parameter.
     program.name_the_anonymous();
+    diagnostics.extend(lift_the_closures(&mut program));
     // `std/prelude` is read into every program (DESIGN 3.1). Its declarations
     // arrive bare, not under a namespace: the prelude is not a place names
     // live in, it is the set of names every program starts with. Where it is
@@ -224,6 +225,65 @@ pub fn cimports(path: &Path) -> Result<Vec<CNamespace>, Failure> {
     Ok(analyze(path)?.c_namespaces)
 }
 
+/// A `fn` written where a value goes becomes a function of the scope that
+/// wrote it, and the literal becomes `&` its name. What cannot make that
+/// journey — a closure reading a name of the function writing it, since a
+/// bare address carries nothing — is told once, where the name was read.
+fn lift_the_closures(program: &mut dux_ast::Program) -> Vec<Diagnostic> {
+    program
+        .lift_closures()
+        .into_iter()
+        .map(the_one_that_cannot_travel)
+        .collect()
+}
+
+/// As `lift_the_closures`, for a file read into a program that is already
+/// carrying lifted closures of its own: the names must not meet twice.
+fn lift_the_closures_into(
+    host: &dux_ast::Program,
+    program: &mut dux_ast::Program,
+) -> Vec<Diagnostic> {
+    program
+        .lift_closures_from(highest_closure(host))
+        .into_iter()
+        .map(the_one_that_cannot_travel)
+        .collect()
+}
+
+fn the_one_that_cannot_travel(capture: dux_ast::closures::Capture) -> Diagnostic {
+    Diagnostic::error(
+        code::CLOSURE_CAPTURE,
+        format!(
+            "`{}` belongs to the function that writes this closure",
+            capture.name
+        ),
+    )
+    .with_span(capture.span)
+    .with_help("a `fn` value is an address and carries nothing: pass it as a parameter")
+}
+
+/// The largest `closure$N` a program already holds, at any depth.
+fn highest_closure(program: &dux_ast::Program) -> usize {
+    fn scan(decls: &[dux_ast::Decl], highest: &mut usize) {
+        for decl in decls {
+            match decl {
+                dux_ast::Decl::Fn(function) => {
+                    if let Some(number) = function.name.name.strip_prefix("closure$") {
+                        if let Ok(number) = number.parse() {
+                            *highest = (*highest).max(number);
+                        }
+                    }
+                }
+                dux_ast::Decl::Module(namespace) => scan(&namespace.decls, highest),
+                _ => {}
+            }
+        }
+    }
+    let mut highest = 0;
+    scan(&program.decls, &mut highest);
+    highest
+}
+
 /// `std/prelude`, spliced in as though it were written above every program's
 /// own declarations. It travels inside this binary, so every program has one.
 fn read_prelude(
@@ -246,8 +306,10 @@ fn read_prelude(
     diagnostics.extend(lexed.diagnostics);
     let parsed = parse(sources, &lexed.tokens);
     diagnostics.extend(parsed.diagnostics);
-    program.imports.extend(parsed.program.imports);
-    program.decls.extend(parsed.program.decls);
+    let mut imported = parsed.program;
+    diagnostics.extend(lift_the_closures_into(program, &mut imported));
+    program.imports.extend(imported.imports);
+    program.decls.extend(imported.decls);
     Some(id)
 }
 
@@ -562,6 +624,7 @@ fn load_imports(
         let parsed = parse(sources, &lexed.tokens);
         let mut imported = parsed.program;
         diagnostics.extend(parsed.diagnostics);
+        diagnostics.extend(lift_the_closures_into(program, &mut imported));
         if depth > 32 {
             diagnostics.push(Diagnostic::error(
                 code::UNDECLARED,

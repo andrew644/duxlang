@@ -1,0 +1,76 @@
+//@stderr_empty
+package main
+
+import "std/algo"
+import "std/sort"
+
+// A `fn` written where a value goes: the shape of a declaration without a
+// name, which stands for `&` a function of its own. A closure reads its own
+// parameters and the names the program declares around it — a `global` is
+// where one keeps the count a callback updates.
+
+global walked: i64 = 0
+
+fn show(label: string, xs: []i64) {
+    print($"[{}]", label)
+    at: usize = 0
+    for at < xs.len() {
+        print($" {}", xs[at])
+        at += 1
+    }
+    println("")
+}
+
+fn main() {
+    numbers: [i64; 4] = [4, 1, 3, 2]
+
+    squared := List<i64>.new()
+    algo.map(&numbers, &squared, fn (n: i64) -> i64 {
+        return n * n
+    })
+    show("squared", squared.slice())
+    squared.destroy()
+
+    twice := fn (n: i64) -> i64 {
+        return n + n
+    }
+    println($"twice={}", twice(21))
+
+    doubled := List<i64>.new()
+    algo.map(&numbers, &doubled, twice)
+    show("by_binding", doubled.slice())
+    doubled.destroy()
+
+    sort.sort(&numbers, fn (a: i64, b: i64) -> bool {
+        return a > b
+    })
+    show("descending", &numbers)
+
+    walked = 0
+    algo.for_each(&numbers, fn (n: i64) {
+        walked += n
+    })
+    println($"walked={}", walked)
+
+    inside := fn (n: i64) -> i64 {
+        inner := fn (m: i64) -> i64 {
+            return m * 3
+        }
+        return inner(n) + 1
+    }
+    println($"nested={}", inside(2))
+
+    names := List<string>.new()
+    algo.map(&numbers, &names, fn (n: i64) -> string {
+        if n > 2 {
+            return "big"
+        }
+        return "small"
+    })
+    print("[named]")
+    for word in names.slice() {
+        print($" {}", word)
+    }
+    println("")
+    names.destroy()
+}

@@ -351,6 +351,33 @@ impl<'a> Parser<'a> {
         self.function_with(attributes, true)
     }
 
+    /// A `fn` written where a value goes: the shape of a declaration whose
+    /// name is the place it lands in. `Program::lift_closures` settles where
+    /// it lives.
+    fn closure(&mut self) -> Expr {
+        let start = self.bump_span();
+        let params = self.params();
+        let return_ty = if self.at_punct(Punct::Arrow) {
+            self.bump();
+            Some(self.ty())
+        } else {
+            None
+        };
+        if !self.at_punct(Punct::LBrace) {
+            let token = self.peek().clone();
+            self.error(&token, "expected a body for this `fn`");
+            return Expr::Error { span: token.span };
+        }
+        let body = self.block();
+        let span = start.merge(body.span);
+        Expr::FnLit {
+            params,
+            return_ty,
+            body,
+            span,
+        }
+    }
+
     fn function_with(&mut self, attributes: Vec<Attribute>, body_required: bool) -> FnDecl {
         let start = attributes
             .first()
@@ -2638,6 +2665,7 @@ impl<'a> Parser<'a> {
                 }
             }
             TokenKind::Keyword(Keyword::If) => self.if_expression(),
+            TokenKind::Keyword(Keyword::Fn) => self.closure(),
             TokenKind::Keyword(Keyword::True) => {
                 self.bump();
                 Expr::Bool {

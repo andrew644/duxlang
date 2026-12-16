@@ -8800,6 +8800,16 @@ impl Emitter {
         expected: Option<DuxType>,
     ) -> Option<Typed> {
         match expr {
+            // A `fn` literal is a declaration of its own by the time code
+            // generation runs; one standing here is a capture the lift told
+            // about, and the build stopped before arriving.
+            Expr::FnLit { span, .. } => {
+                self.unsupported(
+                    *span,
+                    "a closure that reads a name of the enclosing function",
+                );
+                None
+            }
             Expr::Int { value, span } => {
                 let want = expected.filter(|ty| ty.is_integral() || *ty == DuxType::Bool);
                 if let Some(to) = want {
@@ -12885,6 +12895,11 @@ impl Scan {
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::TypeLit { .. } => {}
+            Expr::FnLit { body, .. } => {
+                for statement in &body.stmts {
+                    self.stmt(statement);
+                }
+            }
             Expr::Chain { source, rest, .. } => {
                 self.expr(source);
                 self.expr(rest);

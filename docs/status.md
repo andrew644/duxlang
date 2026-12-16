@@ -18,10 +18,21 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `mod` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
-| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone | — |
+| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
+| `closures.dux` | compiles and runs: a `fn` written where a value goes — bound to a name, handed to a `fn` parameter, written inline for `sort` and `algo.map` — a closure that reads a `global` and calls file-level functions, a closure written inside another, and the closure that reads a local of its own function answered where it was written | — |
 
 ## Deliberate runtime gaps today
 
+- **A closure is a function, not a captured environment.** A `fn` written where a
+  value goes (`map(xs, into, fn (n) { .. })`) is lifted to a function of the scope
+  that wrote it, and its value is that function's address — one word, the same the
+  `&named_function` a stdlib callback already takes. It reads its own parameters
+  and every file-level name. A body that reads a name of the function writing it
+  — a local, a parameter, the receiver, a loop variable — says so where it was
+  written (`E0116`) and asks to be passed the value as a parameter instead.
+  Capturing would make the value an address *and* an environment, a shape no
+  `fn(A) -> B` slot — nor C — can receive, so it waits for the closure type and
+  the fat `fn` the roadmap names.
 - **Concatenation temporaries are not reclaimed.** `a + b` and `$"{a} {b}"`
   allocate from the context, and only what is bound can be `del`'d. An arena
   behind the context — which is what the context is *for* — reclaims them in a

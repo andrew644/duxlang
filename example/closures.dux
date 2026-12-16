@@ -1,0 +1,78 @@
+// Closures: a `fn` written where a value goes. The shape is a declaration's
+// without the name, and the value it makes is a `fn` — an address, one word,
+// the same shape `&named_function` gives. A closure is therefore a function
+// that simply has not been named yet: it reads its own parameters and every
+// name the program declares at file level, and nothing that belongs to the
+// function writing it.
+
+import "std/algo"
+import "std/sort"
+
+global tally: i64 = 0
+
+#[no_context]
+fn label(n: i64) -> string {
+    if n > 2 {
+        return "big"
+    }
+    return "small"
+}
+
+fn main() {
+    numbers: [i64; 5] = [5, 1, 4, 2, 3]
+
+    // A closure in the argument its parameter asks for a `fn` in.
+    squared := List<i64>.new()
+    algo.map(&numbers, &squared, fn (n: i64) -> i64 {
+        return n * n
+    })
+    squared.destroy()
+
+    // A closure bound to a name is just a `fn` value, callable and passable.
+    twice := fn (n: i64) -> i64 {
+        return n + n
+    }
+    println($"twice={}", twice(21))
+    doubled := List<i64>.new()
+    algo.map(&numbers, &doubled, twice)
+    doubled.destroy()
+
+    // A comparator written where the sort asks for one.
+    sort.sort(&numbers, fn (a: i64, b: i64) -> bool {
+        return a > b
+    })
+
+    // A `global` is where a closure with no environment keeps its count.
+    tally = 0
+    algo.for_each(&numbers, fn (n: i64) {
+        tally += n
+    })
+    println($"tally={}", tally)
+
+    // Closures compose: one calls a named function and a closure of its own,
+    // answering a value the way a callback must — with no allocation of its own.
+    loud := fn (n: i64) -> i64 {
+        inner := fn (m: i64) -> i64 {
+            return m * 10
+        }
+        return inner(n) + 1
+    }
+    marks := List<i64>.new()
+    algo.map(&numbers, &marks, loud)
+    for mark in marks.slice() {
+        print($" {mark}")
+    }
+    println("")
+    marks.destroy()
+
+    // A closure can read a named function of the file, and answer its label.
+    names := List<string>.new()
+    algo.map(&numbers, &names, fn (n: i64) -> string {
+        return label(n)
+    })
+    for word in names.slice() {
+        print($" {word}")
+    }
+    println("")
+    names.destroy()
+}

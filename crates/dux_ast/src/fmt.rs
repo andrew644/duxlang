@@ -1203,6 +1203,30 @@ impl Printer {
                 ..
             } => self.if_expression(cond, then_arm, else_arm.as_deref(), level),
             Expr::Block { .. } => self.block_expression(expr, level),
+            Expr::FnLit {
+                params,
+                return_ty,
+                body,
+                ..
+            } => {
+                let params = params
+                    .iter()
+                    .map(|param| self.param(param))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let answer = return_ty
+                    .as_ref()
+                    .map(|ty| format!(" -> {}", self.ty(ty)))
+                    .unwrap_or_default();
+                if body.stmts.is_empty() {
+                    return format!("fn ({params}){answer} {{}}");
+                }
+                format!(
+                    "fn ({params}){answer} {{\n{}{}}}",
+                    self.block(body, level + 1),
+                    pad(level)
+                )
+            }
             Expr::Unary { op, operand, .. } => {
                 format!("{}{}", op.symbol(), self.expr(operand, level))
             }

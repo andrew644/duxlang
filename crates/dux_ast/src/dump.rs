@@ -731,6 +731,23 @@ fn dump_expr(expr: &Expr) -> String {
                 .unwrap_or_default()
         ),
         Expr::Block { value, .. } => format!("{{ {} }}", dump_expr(value)),
+        Expr::FnLit {
+            params,
+            return_ty,
+            body,
+            ..
+        } => {
+            let params = params.iter().map(dump_param).collect::<Vec<_>>().join(", ");
+            format!(
+                "fn ({}){} {{ {} }}",
+                params,
+                return_ty
+                    .as_ref()
+                    .map(|t| format!(" -> {}", dump_type(t)))
+                    .unwrap_or_default(),
+                dump_block(body, 0).trim()
+            )
+        }
         Expr::Unary { op, operand, .. } => format!("{}{}", op.symbol(), dump_expr(operand)),
         Expr::Binary { op, lhs, rhs, .. } => {
             format!("({} {} {})", dump_expr(lhs), op.symbol(), dump_expr(rhs))
