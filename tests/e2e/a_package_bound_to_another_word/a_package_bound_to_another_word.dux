@@ -1,0 +1,8 @@
+package main
+
+import game
+import ledger
+
+fn main() {
+    println($"{} {}", ledger.total(), game.walk())
+}

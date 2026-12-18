@@ -9,7 +9,7 @@ pub mod manifest;
 
 use dux_source::{FileId, Span};
 pub use manifest::{find_manifest, parse_manifest, Manifest};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 pub use dux_codegen::BoundsCheck;
@@ -509,7 +509,7 @@ pub fn package_roots(entry: &Path, deps: &[PathBuf]) -> Vec<PathBuf> {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let mut roots: Vec<PathBuf> = vec![home];
+    let mut roots: Vec<PathBuf> = vec![same_place(&home)];
     let here = std::env::current_dir().unwrap_or_default();
     for root in deps {
         let root = if root.is_absolute() {
@@ -517,6 +517,7 @@ pub fn package_roots(entry: &Path, deps: &[PathBuf]) -> Vec<PathBuf> {
         } else {
             here.join(root)
         };
+        let root = same_place(&root);
         if !roots.contains(&root) {
             roots.push(root);
         }
@@ -524,6 +525,7 @@ pub fn package_roots(entry: &Path, deps: &[PathBuf]) -> Vec<PathBuf> {
     if let Some((at, manifest)) = find_manifest(entry) {
         let home = at.parent().unwrap_or(Path::new("."));
         for root in manifest.dep_roots(home) {
+            let root = same_place(&root);
             if !roots.contains(&root) {
                 roots.push(root);
             }
@@ -532,12 +534,19 @@ pub fn package_roots(entry: &Path, deps: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
+/// One directory, by the one name the filesystem gives it. `--deps .` over the
+/// directory the program already lives in is the same root spelled twice, and a
+/// build that read it twice would report the program's own names as duplicates.
+fn same_place(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
 /// The standard library root the environment names, if it names one. It is how
 /// a standard library under development is tried out against a compiler that
 /// already carries one, and the packages it holds answer before the carried
 /// ones of the same name.
 fn library_root() -> Option<PathBuf> {
-    std::env::var_os("DUX_STDLIB").map(PathBuf::from)
+    std::env::var_os("DUX_STDLIB").map(|root| same_place(Path::new(&root)))
 }
 
 /// A program may be named by its file or by its directory; a directory is
@@ -808,7 +817,8 @@ fn same_file(one: &Path, other: &Path) -> bool {
 
 /// The package every import names, and every package those import, each one
 /// arrived as the namespace the import wrote. A package two files import is
-/// read once, which is also what stops a cycle.
+/// read once, which is also what stops a cycle; a package imported twice under
+/// two names arrives twice, because the program asked for two words for it.
 fn load_packages(
     build: &Build,
     entry: &str,
@@ -823,8 +833,8 @@ fn load_packages(
         .cloned()
         .map(|import| (import, entry.to_string()))
         .collect();
-    let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(entry.to_string());
+    let mut held: HashMap<String, Vec<Decl>> = HashMap::new();
+    let mut bound: HashSet<(String, String)> = HashSet::new();
     let mut namespaces = Vec::new();
     while let Some((import, importer)) = queue.pop_front() {
         if import.package == importer {
@@ -838,29 +848,37 @@ fn load_packages(
             );
             continue;
         }
-        if seen.contains(&import.package) {
+        let binding = import.binding().to_string();
+        if bound.contains(&(import.package.clone(), binding.clone())) {
             continue;
         }
-        let Some(mut package) = build.read(&import.package, sources, diagnostics) else {
-            diagnostics.push(missing_package(build, &import));
-            continue;
-        };
-        seen.insert(import.package.clone());
-        diagnostics.extend(package.pending.drain(..));
-        let mut decls = Vec::new();
-        for file in &mut package.files {
-            diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
-            *highest = (*highest).max(highest_closure(&file.program));
-            for nested in file.program.imports.iter().cloned() {
-                queue.push_back((nested, import.package.clone()));
+        bound.insert((import.package.clone(), binding.clone()));
+        let decls = match held.get(&import.package) {
+            Some(already) => already.clone(),
+            None => {
+                let Some(mut package) = build.read(&import.package, sources, diagnostics) else {
+                    diagnostics.push(missing_package(build, &import));
+                    continue;
+                };
+                diagnostics.extend(package.pending.drain(..));
+                let mut decls = Vec::new();
+                for file in &mut package.files {
+                    diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
+                    *highest = (*highest).max(highest_closure(&file.program));
+                    for nested in file.program.imports.iter().cloned() {
+                        queue.push_back((nested, import.package.clone()));
+                    }
+                    decls.append(&mut file.program.decls);
+                }
+                held.insert(import.package.clone(), decls.clone());
+                decls
             }
-            decls.append(&mut file.program.decls);
-        }
+        };
         namespaces.push(Decl::Namespace(NamespaceDecl {
             attributes: Vec::new(),
             private: false,
             name: Ident {
-                name: import.binding().to_string(),
+                name: binding,
                 span: import.span,
             },
             decls,

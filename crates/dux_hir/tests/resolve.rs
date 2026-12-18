@@ -563,9 +563,10 @@ fn parsed_file(path: &std::path::Path) -> dux_parser::Parsed {
 }
 
 /// A directory gathered the way a build gathers it: the entry file's own
-/// declarations at the front, and every other package of the directory under
-/// the name its header ends with. A program is one directory, and resolving a
-/// file of it alone would say `main` is missing.
+/// declarations at the front, every other `package main` file merged in beside
+/// them, and each package an import names arriving under the word that import
+/// wrote. A program is one directory, and resolving a file of it alone would
+/// say `main` is missing.
 fn gathered(entry: &std::path::Path) -> Program {
     let mut program = parsed_file(entry).program;
     let here = entry.parent().expect("a program is a directory");
@@ -577,6 +578,16 @@ fn gathered(entry: &std::path::Path) -> Program {
         .filter(|path| path != entry)
         .collect();
     siblings.sort();
+    let mut held: std::collections::BTreeMap<String, Vec<dux_ast::Decl>> = Default::default();
+    let mut seen: std::collections::HashSet<(String, String)> = Default::default();
+    let mut imports: Vec<(dux_ast::Import, dux_source::Span)> = Vec::new();
+    let mut read = siblings.clone();
+    read.push(entry.to_path_buf());
+    for path in &read {
+        for import in parsed_file(path).program.imports.iter().cloned() {
+            imports.push((import, dux_source::Span::new(dux_source::FileId(0), 0, 0)));
+        }
+    }
     for path in siblings {
         let parsed = parsed_file(&path);
         let package = parsed
@@ -589,12 +600,16 @@ fn gathered(entry: &std::path::Path) -> Program {
             program.decls.extend(parsed.program.decls);
             continue;
         }
-        let binding = package.rsplit('.').next().unwrap_or(&package).to_string();
-        let span = parsed
-            .program
-            .package
-            .map(|name| name.span)
-            .unwrap_or_else(|| dux_source::Span::new(dux_source::FileId(0), 0, 0));
+        held.insert(package, parsed.program.decls);
+    }
+    for (import, span) in imports {
+        let binding = import.binding().to_string();
+        if !seen.insert((import.package.clone(), binding.clone())) {
+            continue;
+        }
+        let Some(decls) = held.get(&import.package) else {
+            continue;
+        };
         program
             .decls
             .push(dux_ast::Decl::Namespace(dux_ast::NamespaceDecl {
@@ -604,7 +619,7 @@ fn gathered(entry: &std::path::Path) -> Program {
                     name: binding,
                     span,
                 },
-                decls: parsed.program.decls,
+                decls: decls.clone(),
                 span,
             }));
     }

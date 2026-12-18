@@ -1,0 +1,9 @@
+package play
+
+// The alias belongs to the file that wrote it: in here the ledger is `book`,
+// and no other file has to call it that.
+import ledger as book
+
+fn tally() -> i32 {
+    return book.entries() * 2
+}

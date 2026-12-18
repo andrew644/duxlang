@@ -699,7 +699,7 @@ fn dux_test(tag: &str, args: &[&str]) -> (String, String, i32) {
 }
 
 #[test]
-fn a_manifest_grows_the_module_roots_and_vouches_for_its_cdeps() {
+fn a_manifest_grows_the_package_roots_and_vouches_for_its_cdeps() {
     let project = Path::new(PROJECTS_DIR).join("adventure");
     let out_dir = Path::new(SCRATCH_DIR).join("manifest-project");
     let _ = std::fs::remove_dir_all(&out_dir);

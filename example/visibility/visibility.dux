@@ -1,6 +1,7 @@
 package main
 
 import ledger
+import play
 
 // Visibility: a package keeps its helpers to itself. A name is open to every
 // package that imports the one that wrote it; `private` is what keeps a name
@@ -8,5 +9,5 @@ import ledger
 // the engine is not reachable by a game.
 
 fn main() {
-    println($"{} then {}", ledger.entries(), ledger.entries())
+    println($"{} then {}, and twice over {}", ledger.entries(), ledger.entries(), play.tally())
 }

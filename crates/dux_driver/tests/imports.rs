@@ -1,6 +1,6 @@
 use dux_ast::{Decl, Program};
 use dux_diag::{Diagnostic, Severity};
-use dux_driver::analyze;
+use dux_driver::{analyze, analyze_with};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -155,7 +155,7 @@ fn a_build_sees_its_own_directory_and_the_ones_it_was_told_about() {
     let roots = dux_driver::package_roots(&scratch.entry("main.dux"), &[]);
     assert_eq!(
         roots,
-        vec![scratch.0.clone()],
+        vec![std::fs::canonicalize(scratch.0.clone()).expect("the scratch directory is a place")],
         "the build is rooted where the file was named, and nothing above it is looked at"
     );
     let with_deps = dux_driver::package_roots(
@@ -166,7 +166,79 @@ fn a_build_sees_its_own_directory_and_the_ones_it_was_told_about() {
         ],
     );
     assert_eq!(with_deps.len(), 3, "{with_deps:?}");
-    assert_eq!(with_deps[0], scratch.0);
+    assert_eq!(
+        with_deps[0],
+        std::fs::canonicalize(scratch.0.clone()).expect("the scratch directory is a place")
+    );
+}
+
+#[test]
+fn a_package_imported_under_two_words_answers_to_both() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nimport ledger\nimport ledger as book\n\nfn main() {\n    println($\"{}\", ledger.total() + book.TAX)\n}\n",
+        ),
+        (
+            "ledger.dux",
+            "package ledger\n\nconst TAX: i32 = 7\n\nfn total() -> i32 {\n    return 40\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        Vec::<String>::new(),
+        "one package, two words for it: both say the same thing"
+    );
+}
+
+#[test]
+fn a_word_one_package_binds_for_another_is_still_its_own() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nimport game\n\nfn main() {\n    println($\"{}\", game.walk())\n}\n",
+        ),
+        (
+            "game.dux",
+            "package game\n\nimport ledger as book\n\nfn walk() -> i32 {\n    return book.total() + book.TAX\n}\n",
+        ),
+        (
+            "ledger.dux",
+            "package ledger\n\nconst TAX: i32 = 7\n\nfn total() -> i32 {\n    return 40\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        Vec::<String>::new(),
+        "the alias belongs to the file that wrote it, wherever that file sits"
+    );
+}
+
+#[test]
+fn a_root_named_twice_is_read_once() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nimport ledger\n\nfn main() {\n    println($\"{}\", ledger.total())\n}\n",
+        ),
+        (
+            "lib/books.dux",
+            "package ledger\n\nfn total() -> i32 {\n    return 7\n}\n",
+        ),
+    ]);
+    let entry = scratch.entry("main.dux");
+    let twice = vec![entry
+        .parent()
+        .expect("a program is written somewhere")
+        .to_path_buf()];
+    let analyzed = analyze_with(&entry, &twice).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        Vec::<String>::new(),
+        "the directory the program lives in, named again as a dep, is one root and not two"
+    );
 }
 
 #[test]
