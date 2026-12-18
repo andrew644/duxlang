@@ -56,9 +56,9 @@ fn main() {
     // never written with.
     said := repeated(text="hi", times=3)
     println($"{said} bytes")
-    // A hole that wears three marks holds a quote, so a named call fits inside
-    // one. A hole written `$"{..}"` would end at that quote.
-    print($"""{repeated(text="hi", times=3)} bytes again""")
+    // A hole written between `#` marks holds a quote, so a named call fits
+    // inside one. A hole written `$"{..}"` would end at that quote.
+    print($#"{repeated(text="hi", times=3)} bytes again"#)
     println("")
     // A call leaves out the end of the list, and only what was written with a
     // default may be left out.
@@ -68,6 +68,6 @@ fn main() {
     // A name and a default together: the name checks the place, the default
     // stands for the argument the call left out.
     owed := framed(word="four", times=2)
-    println($"""{owed} is what the call owed""")
+    println($#"{owed} is what the call owed"#)
     println("")
 }

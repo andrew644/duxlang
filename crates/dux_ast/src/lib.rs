@@ -31,14 +31,14 @@ pub enum InterpolationPart {
     Hole { written: Option<Expr>, span: Span },
 }
 
+/// How a text is written. The number beside a raw spelling is the count of `#`
+/// written between the prefix and the quotes: `r".."` wears none, `r#".."#`
+/// wears one, and the count says what closes the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrKind {
     Utf8,
-    Raw,
-    /// Three quotes at each end: the text between them, exactly as written.
-    Triple,
-    CString,
-    Interpolated,
+    Raw(u32),
+    CString(u32),
 }
 
 impl Type {
@@ -569,9 +569,10 @@ pub enum Expr {
     /// the call it is passed to, in order (README rule 10).
     InterpString {
         parts: Vec<InterpolationPart>,
-        /// Written between three quotes (`$""".."""`), which is how one that runs
-        /// over lines, or holds a quote inside a hole, is written.
-        triple: bool,
+        /// The `#` written between the `$` and the quotes. One that wears none
+        /// ends at the first quote on its line; one written between marks runs
+        /// over lines and may hold a quote inside a hole.
+        marks: u32,
         span: Span,
     },
     /// An argument written with the name of the parameter it stands for

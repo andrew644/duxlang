@@ -1,0 +1,9 @@
+a "quote" is text between marks
+a mark of its own: `"#` is text too
+a backslash stays: C:\dux\std
+an escape arrives: tab[	] newline[
+]
+a quote written "inside" a line
+{n} is a brace written for itself
+a hole holds a quote: in! and a line runs on
+a "C" text keeps its backslash: \n

@@ -4139,7 +4139,7 @@ impl<'a> Checker<'a> {
                 // A C string literal is an address the program wrote down:
                 // in a slot that names a pointer, it takes that pointer's
                 // shape, exactly as an integer literal takes a `c_int`.
-                dux_ast::StrKind::CString => match expected {
+                dux_ast::StrKind::CString(_) => match expected {
                     Some(want) if want.is_pointer() || option_of_pointer(want) => want.clone(),
                     _ => Ty::Ptr,
                 },

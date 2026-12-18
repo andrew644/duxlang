@@ -1,0 +1,10 @@
+//@expect-error E0002
+//@stderr a raw string is missing its closing `"#`
+//@stderr the text is written between `r#"` and `"#`
+package main
+
+fn main() {
+    text := r#"one
+    two
+    three
+}

@@ -1,0 +1,10 @@
+//@expect-error E0005
+//@stderr `"""` is not how a text is written
+//@stderr a text that runs over lines, or holds a quote, is written r#"…"#
+package main
+
+fn main() {
+    text := """one
+    two"""
+    println(text)
+}

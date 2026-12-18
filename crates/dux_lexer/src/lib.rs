@@ -3,9 +3,37 @@ use dux_source::{FileId, SourceMap, Span};
 
 pub use dux_diag::code::{
     BAD_ESCAPE as CODE_BAD_ESCAPE, NUMBER_OUT_OF_RANGE as CODE_NUMBER_OUT_OF_RANGE,
-    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNTERMINATED_COMMENT as CODE_UNTERMINATED_COMMENT,
+    UNEXPECTED_CHAR as CODE_UNEXPECTED_CHAR, UNEXPECTED_TOKEN as CODE_UNEXPECTED_TOKEN,
+    UNTERMINATED_COMMENT as CODE_UNTERMINATED_COMMENT,
     UNTERMINATED_STRING as CODE_UNTERMINATED_STRING,
 };
+
+/// The escapes every text that reads them shares — `".."`, `c".."`, `$".."` and
+/// `'..'`. A text written between `#` marks reads none of them.
+pub const ESCAPES: &str =
+    "the escapes are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\\"`, `\\'` and `\\$`";
+
+/// What the character written after a `\` stands for. Nothing is what a text
+/// that does not know the escape says.
+pub fn escape_of(after: u8) -> Option<char> {
+    Some(match after {
+        b'n' => '\n',
+        b't' => '\t',
+        b'r' => '\r',
+        b'0' => '\0',
+        b'\\' => '\\',
+        b'"' => '"',
+        b'\'' => '\'',
+        b'$' => '$',
+        _ => return None,
+    })
+}
+
+/// The `#` marks written between a prefix and a text's quotes: `r".."` wears
+/// none, `r#".."#` wears one, and the count says what closes the text.
+pub fn hash_marks(marks: u32) -> String {
+    "#".repeat(marks as usize)
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Keyword {
@@ -264,7 +292,6 @@ pub enum TokenKind {
     RawStr,
     CString,
     InterpStr,
-    TripleStr,
     Char,
     Punct(Punct),
     Eof,
@@ -281,7 +308,6 @@ impl TokenKind {
             TokenKind::RawStr => "raw string literal".to_string(),
             TokenKind::CString => "c-string literal".to_string(),
             TokenKind::InterpStr => "interpolated string literal".to_string(),
-            TokenKind::TripleStr => "multi-line string literal".to_string(),
             TokenKind::Char => "character literal".to_string(),
             TokenKind::Punct(p) => format!("`{}`", p.as_str()),
             TokenKind::Eof => "end of input".to_string(),
@@ -291,11 +317,7 @@ impl TokenKind {
     pub fn is_string(self) -> bool {
         matches!(
             self,
-            TokenKind::Str
-                | TokenKind::RawStr
-                | TokenKind::CString
-                | TokenKind::InterpStr
-                | TokenKind::TripleStr
+            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::InterpStr
         )
     }
 }
@@ -521,22 +543,24 @@ impl<'a> Lexer<'a> {
             b'0'..=b'9' => self.number(start),
             b'"' => {
                 if self.at_triple_quote() {
-                    self.cursor += 3;
-                    self.triple_body(start);
+                    self.triple_marks_gone(start, false);
                     return;
                 }
                 self.cursor += 1;
-                self.string_body(start, TokenKind::Str);
+                self.text_body(start, TokenKind::Str, 0);
             }
             b'\'' => self.char_literal(start),
-            b'$' if self.peek_at(1) == Some(b'"') => {
-                if self.peek_at(2) == Some(b'"') && self.peek_at(3) == Some(b'"') {
-                    self.cursor += 4;
-                    self.triple_interp_body(start);
+            b'$' => {
+                if self.at_triple_quote_at(1) {
+                    self.triple_marks_gone(start, true);
                     return;
                 }
-                self.cursor += 2;
-                self.interp_body(start);
+                let Some(marks) = self.marks_then_quote(1) else {
+                    self.punct(start);
+                    return;
+                };
+                self.cursor += 2 + marks as usize;
+                self.interp_body(start, marks);
             }
             _ => self.punct(start),
         }
@@ -550,7 +574,7 @@ impl<'a> Lexer<'a> {
             self.cursor += 1;
         }
         let word = &self.text[start..self.cursor];
-        if word.len() == 1 && self.peek() == Some(b'"') {
+        if word.len() == 1 {
             let kind = match word {
                 "r" => TokenKind::RawStr,
                 "c" => TokenKind::CString,
@@ -559,8 +583,12 @@ impl<'a> Lexer<'a> {
                     return;
                 }
             };
-            self.cursor += 1;
-            self.string_body(start, kind);
+            let Some(marks) = self.marks_then_quote(0) else {
+                self.push_ident(start, word);
+                return;
+            };
+            self.cursor += 1 + marks as usize;
+            self.text_body(start, kind, marks);
             return;
         }
         self.push_ident(start, word);
@@ -573,22 +601,23 @@ impl<'a> Lexer<'a> {
         self.push(kind, start, None);
     }
 
-    fn string_body(&mut self, start: usize, kind: TokenKind) {
-        let raw = kind == TokenKind::RawStr;
+    /// The text of a `"…"`, `c"…"`, `r"…"` or `r#"…"#`: everything up to the
+    /// marks that close it. A text written between `#` marks, and every `r`
+    /// text, is the text exactly: a backslash is a backslash, a quote is text,
+    /// and a newline inside the marks is text rather than the end of a
+    /// statement. A text that wears no marks reads the escapes it knows and
+    /// ends at the first quote on its line.
+    fn text_body(&mut self, start: usize, kind: TokenKind, marks: u32) {
+        let raw = marks > 0 || kind == TokenKind::RawStr;
         let mut value = String::new();
         loop {
+            if self.at_marks(marks) {
+                self.cursor += 1 + marks as usize;
+                break;
+            }
             match self.peek() {
                 None => {
-                    self.diagnostic_with(
-                        CODE_UNTERMINATED_STRING,
-                        "a string literal is missing its closing `\"`",
-                        start,
-                        "the quotes close around the text: `\"hello\"`",
-                    );
-                    break;
-                }
-                Some(b'"') => {
-                    self.cursor += 1;
+                    self.unclosed_text(start, kind, marks, raw);
                     break;
                 }
                 Some(b'\n') if !raw => {
@@ -596,170 +625,183 @@ impl<'a> Lexer<'a> {
                         CODE_UNTERMINATED_STRING,
                         "a string literal is not closed before the end of the line",
                         start,
-                        "a `\"` closes the text; to write several lines, use raw quotes: r\"...\"",
+                        "a `\"` closes the text; a text that runs over lines, or holds a quote, is written `r#\"…\"#`",
                     );
                     break;
                 }
-                Some(b'\\') if !raw => {
-                    self.cursor += 1;
-                    let escaped = self.peek();
-                    self.cursor += 1;
-                    match escaped {
-                        Some(b'n') => value.push('\n'),
-                        Some(b't') => value.push('\t'),
-                        Some(b'r') => value.push('\r'),
-                        Some(b'0') => value.push('\0'),
-                        Some(b'\\') => value.push('\\'),
-                        Some(b'"') => value.push('"'),
-                        Some(b'\'') => value.push('\''),
-                        Some(b'$') => value.push('$'),
-                        Some(other) => {
-                            value.push(other as char);
-                            self.diagnostic_with(
-                                CODE_BAD_ESCAPE,
-                                format!("`\\{}` is not an escape dux knows", other as char),
-                                start,
-                                "the escapes are `\\n`, `\\t`, `\\r`, `\\0`, `\\\\`, `\\\"`, `\\'` and `\\$`",
-                            );
-                        }
-                        None => {
-                            self.diagnostic_with(
-                                CODE_UNTERMINATED_STRING,
-                                "a string literal is missing its closing `\"`",
-                                start,
-                                "the quotes close around the text: `\"hello\"`",
-                            );
-                            break;
-                        }
-                    }
-                }
+                Some(b'\\') if !raw => self.escape_into(&mut value, start, false),
                 Some(_) => value.push_str(self.next_utf8()),
             }
         }
         self.push(kind, start, Some(Literal::Text(value)));
     }
 
-    /// Are three quotes in a row written here? That is how a text written over
-    /// several lines opens, and how it closes.
-    fn at_triple_quote(&self) -> bool {
-        self.peek() == Some(b'"') && self.peek_at(1) == Some(b'"') && self.peek_at(2) == Some(b'"')
+    /// Are the marks that close a text written here? Where a text wears no
+    /// marks that is simply a quote.
+    fn at_marks(&self, marks: u32) -> bool {
+        self.peek() == Some(b'"')
+            && (0..marks).all(|at| self.peek_at(1 + at as usize) == Some(b'#'))
     }
 
-    /// `"""` holds a text over as many lines as it takes. What is written
-    /// between the marks is the text, exactly: a backslash is a backslash, a
-    /// quote that comes three at a time is the only thing that closes it, and a
-    /// newline inside the marks is text rather than the end of a statement.
-    fn triple_body(&mut self, start: usize) {
+    fn at_triple_quote(&self) -> bool {
+        self.at_triple_quote_at(0)
+    }
+
+    fn at_triple_quote_at(&self, offset: usize) -> bool {
+        self.peek_at(offset) == Some(b'"')
+            && self.peek_at(offset + 1) == Some(b'"')
+            && self.peek_at(offset + 2) == Some(b'"')
+    }
+
+    /// Three quotes at each end held a text over lines; that spelling is gone
+    /// and `#` marks do the job now. A program that still writes it is told
+    /// where, and the text between the marks is read as the raw text it meant,
+    /// so everything written after the mistake is still read.
+    fn triple_marks_gone(&mut self, start: usize, interp: bool) {
+        let (written, instead) = if interp {
+            ("$\"\"\"", "$#\"…\"#")
+        } else {
+            ("\"\"\"", "r#\"…\"#")
+        };
+        self.diagnostic_with(
+            CODE_UNEXPECTED_TOKEN,
+            format!("`{written}` is not how a text is written"),
+            start,
+            format!("a text that runs over lines, or holds a quote, is written {instead}"),
+        );
+        self.cursor += if interp { 4 } else { 3 };
         let mut value = String::new();
-        loop {
-            if self.at_end() {
-                self.diagnostic_with(
-                    CODE_UNTERMINATED_STRING,
-                    "a `\"\"\"` string is missing its closing `\"\"\"`",
-                    start,
-                    "three quotes open the text and three quotes close it",
-                );
-                break;
-            }
-            if self.at_triple_quote() {
-                self.cursor += 3;
-                break;
-            }
+        while !self.at_end() && !self.at_triple_quote() {
             value.push_str(self.next_utf8());
         }
-        self.push(TokenKind::TripleStr, start, Some(Literal::Text(value)));
+        if self.at_triple_quote() {
+            self.cursor += 3;
+        } else {
+            self.diagnostic_with(
+                CODE_UNTERMINATED_STRING,
+                format!("`{written}` is missing its closing `{written}"),
+                start,
+                format!("a text that runs over lines, or holds a quote, is written {instead}"),
+            );
+        }
+        let kind = if interp {
+            TokenKind::InterpStr
+        } else {
+            TokenKind::RawStr
+        };
+        self.push(kind, start, Some(Literal::Text(value)));
     }
 
-    /// `$"""` is the same text with holes in it: `{name}` stands for a value,
-    /// and everything else — newlines, backslashes, single quotes — is written
-    /// as it will be read. Two braces in a row write one brace.
-    fn triple_interp_body(&mut self, start: usize) {
-        let mut value = String::new();
-        loop {
-            if self.at_end() {
+    /// The `#` marks written between a prefix and the quote that opens a text.
+    /// A text written between marks wears the same count at each end, which is
+    /// what lets a quote stand inside it as text.
+    fn marks_then_quote(&self, offset: usize) -> Option<u32> {
+        let mut marks = 0u32;
+        while self.peek_at(offset + marks as usize) == Some(b'#') {
+            marks += 1;
+        }
+        if self.peek_at(offset + marks as usize) == Some(b'"') {
+            Some(marks)
+        } else {
+            None
+        }
+    }
+
+    fn unclosed_text(&mut self, start: usize, kind: TokenKind, marks: u32, raw: bool) {
+        if !raw {
+            self.diagnostic_with(
+                CODE_UNTERMINATED_STRING,
+                "a string literal is missing its closing `\"`",
+                start,
+                "the quotes close around the text: `\"hello\"`",
+            );
+            return;
+        }
+        let prefix = if kind == TokenKind::CString { "c" } else { "r" };
+        let open = format!("{prefix}{}\"", hash_marks(marks));
+        let close = format!("\"{}", hash_marks(marks));
+        self.diagnostic_with(
+            CODE_UNTERMINATED_STRING,
+            format!("a raw string is missing its closing `{close}`"),
+            start,
+            format!("the text is written between `{open}` and `{close}`"),
+        );
+    }
+
+    /// A `\` and the character after it, read into the text. In an interpolated
+    /// text a brace after a `\` is a brace that meant to stand for itself, and
+    /// the way to write one is to double it.
+    fn escape_into(&mut self, value: &mut String, start: usize, interp: bool) {
+        self.cursor += 1;
+        let Some(after) = self.peek() else {
+            self.diagnostic_with(
+                CODE_UNTERMINATED_STRING,
+                "a string literal is missing its closing `\"`",
+                start,
+                "the quotes close around the text: `\"hello\"`",
+            );
+            return;
+        };
+        self.cursor += 1;
+        if interp && matches!(after, b'{' | b'}') {
+            let brace = after as char;
+            self.diagnostic_with(
+                CODE_BAD_ESCAPE,
+                format!("`\\{brace}` is not how a brace is written"),
+                start,
+                format!("a brace that stands for itself is doubled: `{brace}{brace}`"),
+            );
+            value.push(brace);
+            value.push(brace);
+            return;
+        }
+        match escape_of(after) {
+            Some(ch) => value.push(ch),
+            None => {
+                value.push(after as char);
                 self.diagnostic_with(
-                    CODE_UNTERMINATED_STRING,
-                    "a `$\"\"\"` string is missing its closing `\"\"\"`",
+                    CODE_BAD_ESCAPE,
+                    format!("`\\{}` is not an escape dux knows", after as char),
                     start,
-                    "the marks are three quotes at each end: `$\"\"\"{name}\"\"\"`",
+                    ESCAPES,
                 );
-                break;
-            }
-            if self.at_triple_quote() {
-                self.cursor += 3;
-                break;
-            }
-            match self.peek() {
-                Some(b'{') => {
-                    self.cursor += 1;
-                    value.push('{');
-                    if self.peek() == Some(b'{') {
-                        self.cursor += 1;
-                    }
-                }
-                Some(b'}') => {
-                    self.cursor += 1;
-                    value.push('}');
-                    if self.peek() == Some(b'}') {
-                        self.cursor += 1;
-                    }
-                }
-                _ => value.push_str(self.next_utf8()),
             }
         }
-        self.push(TokenKind::InterpStr, start, Some(Literal::Text(value)));
     }
 
-    fn interp_body(&mut self, start: usize) {
+    /// The text of a `$"…"` or `$#"…"#`: read like the plain spelling of the
+    /// same marks, with the `{name}` holes left in it for the parser to walk.
+    /// The marks are what lets a hole hold a quote, and the text run lines.
+    fn interp_body(&mut self, start: usize, marks: u32) {
+        let raw = marks > 0;
         let mut value = String::new();
         loop {
+            if self.at_marks(marks) {
+                self.cursor += 1 + marks as usize;
+                break;
+            }
             match self.peek() {
                 None => {
+                    let open = format!("${}\"", hash_marks(marks));
+                    let close = format!("\"{}", hash_marks(marks));
                     self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
-                        "an interpolated string is missing its closing `\"`",
+                        format!("an interpolated string is missing its closing `{close}`"),
                         start,
-                        "the quotes close around the text: `$\"value {x}\"`",
+                        format!("the text is written between `{open}` and `{close}`"),
                     );
                     break;
                 }
-                Some(b'"') => {
-                    self.cursor += 1;
-                    break;
-                }
-                Some(b'\n') => {
+                Some(b'\n') if !raw => {
                     self.diagnostic_with(
                         CODE_UNTERMINATED_STRING,
                         "an interpolated string is not closed before the end of the line",
                         start,
-                        "a `\"` closes the text, and `\\{` writes a brace",
+                        "a `\"` closes the text; one that runs over lines, or holds a quote inside a hole, is written `$#\"…\"#`",
                     );
                     break;
                 }
-                Some(b'\\') => {
-                    self.cursor += 1;
-                    match self.peek() {
-                        Some(b'n') => value.push('\n'),
-                        Some(b't') => value.push('\t'),
-                        Some(other) => value.push(other as char),
-                        None => break,
-                    }
-                    self.cursor += 1;
-                }
-                Some(b'{') => {
-                    self.cursor += 1;
-                    value.push('{');
-                    if self.peek() == Some(b'{') {
-                        self.cursor += 1;
-                    }
-                }
-                Some(b'}') => {
-                    self.cursor += 1;
-                    value.push('}');
-                    if self.peek() == Some(b'}') {
-                        self.cursor += 1;
-                    }
-                }
+                Some(b'\\') if !raw => self.escape_into(&mut value, start, true),
                 Some(_) => value.push_str(self.next_utf8()),
             }
         }
@@ -772,24 +814,26 @@ impl<'a> Lexer<'a> {
         match self.peek() {
             Some(b'\\') => {
                 self.cursor += 1;
-                value = match self.peek() {
-                    Some(b'n') => '\n',
-                    Some(b't') => '\t',
-                    Some(b'r') => '\r',
-                    Some(b'0') => '\0',
-                    Some(b'\\') => '\\',
-                    Some(b'\'') => '\'',
-                    Some(other) => {
-                        self.diagnostic(
-                            CODE_BAD_ESCAPE,
-                            format!("unknown escape `\\{}`", other as char),
-                            start,
-                        );
-                        other as char
+                let after = self.peek();
+                if after.is_some() {
+                    self.cursor += 1;
+                }
+                value = match after.and_then(escape_of) {
+                    Some(ch) => ch,
+                    None => {
+                        if let Some(after) = after {
+                            self.diagnostic_with(
+                                CODE_BAD_ESCAPE,
+                                format!("`\\{}` is not an escape dux knows", after as char),
+                                start,
+                                ESCAPES,
+                            );
+                            after as char
+                        } else {
+                            '\0'
+                        }
                     }
-                    None => '\0',
                 };
-                self.cursor += 1;
             }
             Some(_) => {
                 value = self.next_utf8().chars().next().unwrap_or('\0');
@@ -1484,12 +1528,12 @@ mod tests {
     }
 
     #[test]
-    fn a_text_between_three_quotes_keeps_every_line_it_was_given() {
+    fn a_text_between_marks_keeps_every_line_it_was_given() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "\"\"\"one\ntwo\tthree\"\"\"");
+        let file = sources.add("t.dux", "r#\"one\ntwo\tthree\"#");
         let lexed = lex(&sources, file);
         assert!(lexed.diagnostics.is_empty());
-        assert_eq!(lexed.tokens[0].kind, TokenKind::TripleStr);
+        assert_eq!(lexed.tokens[0].kind, TokenKind::RawStr);
         assert_eq!(
             lexed.tokens[0].literal,
             Some(Literal::Text("one\ntwo\tthree".to_string()))
@@ -1497,9 +1541,9 @@ mod tests {
     }
 
     #[test]
-    fn a_text_between_three_quotes_reads_no_escapes() {
+    fn a_text_between_marks_reads_no_escapes() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "\"\"\"a\\nb\"\"\"");
+        let file = sources.add("t.dux", "r#\"a\\nb\"#");
         let lexed = lex(&sources, file);
         assert!(lexed.diagnostics.is_empty());
         assert_eq!(
@@ -1509,9 +1553,9 @@ mod tests {
     }
 
     #[test]
-    fn quotes_that_come_one_or_two_at_a_time_are_text() {
+    fn a_quote_is_text_where_a_text_wears_marks() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "\"\"\"a \"b\" \"\"c\"\"\"");
+        let file = sources.add("t.dux", "r#\"a \"b\" \"\"c\"#");
         let lexed = lex(&sources, file);
         assert!(lexed.diagnostics.is_empty());
         assert_eq!(
@@ -1521,9 +1565,34 @@ mod tests {
     }
 
     #[test]
-    fn a_newline_inside_the_three_quotes_is_text_not_the_end_of_a_statement() {
+    fn the_marks_a_text_wears_say_what_closes_it() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\"\"\"\ny := 2");
+        let file = sources.add("t.dux", "r##\"a \"# b\"##");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a \"# b".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_c_text_may_wear_marks_too() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "c#\"one\n\"two\"#");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(lexed.tokens[0].kind, TokenKind::CString);
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("one\n\"two".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_newline_inside_the_marks_is_text_not_the_end_of_a_statement() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "x := r#\"one\ntwo\"#\ny := 2");
         let lexed = lex(&sources, file);
         let assign = lexed
             .tokens
@@ -1534,7 +1603,7 @@ mod tests {
         let at = lexed
             .tokens
             .iter()
-            .position(|token| token.kind == TokenKind::TripleStr)
+            .position(|token| token.kind == TokenKind::RawStr)
             .expect("the text");
         assert!(
             !lexed.tokens[at].newline_before,
@@ -1549,28 +1618,117 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_three_quote_text_is_said_where_it_opened() {
+    fn an_unclosed_marked_text_names_the_marks_that_close_it() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "x := \"\"\"one\ntwo\n");
+        let file = sources.add("t.dux", "x := r##\"one\ntwo\n");
         let lexed = lex(&sources, file);
         assert_eq!(lexed.diagnostics[0].code, CODE_UNTERMINATED_STRING);
         assert_eq!(
             lexed.diagnostics[0].message,
-            "a `\"\"\"` string is missing its closing `\"\"\"`"
+            "a raw string is missing its closing `\"##`"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("the text is written between `r##\"` and `\"##`")
         );
     }
 
     #[test]
-    fn holes_survive_a_text_written_between_three_quotes() {
+    fn three_quotes_are_answered_with_the_marks_that_replace_them() {
         let mut sources = SourceMap::new();
-        let file = sources.add("t.dux", "$\"\"\"a {n}\\nb\"\"\"");
+        let file = sources.add("t.dux", "x := \"\"\"one \"two\"\ntwo\"\"\"\ny := 2");
+        let lexed = lex(&sources, file);
+        assert_eq!(
+            lexed
+                .diagnostics
+                .iter()
+                .map(|one| one.message.clone())
+                .collect::<Vec<_>>(),
+            vec!["`\"\"\"` is not how a text is written"]
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("a text that runs over lines, or holds a quote, is written r#\"…\"#")
+        );
+        let at = lexed
+            .tokens
+            .iter()
+            .position(|token| token.kind == TokenKind::RawStr)
+            .expect("the text the program meant");
+        assert_eq!(
+            lexed.tokens[at].literal,
+            Some(Literal::Text("one \"two\"\ntwo".to_string()))
+        );
+        assert!(lexed.tokens.iter().any(|token| token.text(&sources) == "y"));
+    }
+
+    #[test]
+    fn holes_survive_a_text_written_between_marks() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$#\"a {n} b\"#");
         let lexed = lex(&sources, file);
         assert!(lexed.diagnostics.is_empty());
         assert_eq!(lexed.tokens[0].kind, TokenKind::InterpStr);
         assert_eq!(
             lexed.tokens[0].literal,
-            Some(Literal::Text("a {n}\\nb".to_string()))
+            Some(Literal::Text("a {n} b".to_string()))
         );
+    }
+
+    #[test]
+    fn a_hole_holds_a_quote_where_the_text_wears_marks() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$#\"{f(\"in\")}\"# y := 2");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
+        assert_eq!(lexed.tokens[0].kind, TokenKind::InterpStr);
+        assert_eq!(lexed.tokens[1].kind, TokenKind::Ident);
+    }
+
+    #[test]
+    fn an_interpolated_text_reads_the_escapes_a_plain_one_reads() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$\"a\\nb\\rc\"");
+        let lexed = lex(&sources, file);
+        assert!(lexed.diagnostics.is_empty());
+        assert_eq!(
+            lexed.tokens[0].literal,
+            Some(Literal::Text("a\nb\rc".to_string()))
+        );
+    }
+
+    #[test]
+    fn an_escape_the_interpolated_text_does_not_know_is_said_once() {
+        let codes: Vec<String> = diagnostics("$\"a\\qb\"")
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(codes, vec![CODE_BAD_ESCAPE.to_string()]);
+    }
+
+    #[test]
+    fn a_brace_after_a_backslash_is_answered_with_the_brace_doubled() {
+        let mut sources = SourceMap::new();
+        let file = sources.add("t.dux", "$\"a\\{b}\"");
+        let lexed = lex(&sources, file);
+        assert_eq!(lexed.diagnostics[0].code, CODE_BAD_ESCAPE);
+        assert_eq!(
+            lexed.diagnostics[0].message,
+            "`\\{` is not how a brace is written"
+        );
+        assert_eq!(
+            lexed.diagnostics[0].help.as_deref(),
+            Some("a brace that stands for itself is doubled: `{{`")
+        );
+    }
+
+    #[test]
+    fn three_quotes_at_the_end_of_a_hole_do_not_open_a_text() {
+        let codes: Vec<String> = diagnostics("$#\"a {n}")
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(codes, vec![CODE_UNTERMINATED_STRING.to_string()]);
     }
 
     #[test]

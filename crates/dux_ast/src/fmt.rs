@@ -19,7 +19,7 @@
 //! comment nobody would recognise.
 
 use crate::*;
-use dux_lexer::Comment;
+use dux_lexer::{hash_marks, Comment};
 use dux_source::Span;
 
 const MARK: char = '\u{1}';
@@ -340,18 +340,57 @@ fn pad(level: usize) -> String {
 fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\0' => out.push_str("\\0"),
-            other => out.push(other),
+        match escaped(ch) {
+            Some(sequence) => out.push_str(sequence),
+            None => out.push(ch),
         }
     }
     out.push('"');
     out
+}
+
+/// What a character of a text is written as where the escapes are read. A brace
+/// is not among them: in an interpolated text a brace stands for itself twice
+/// over.
+fn escaped(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        '"' => "\\\"",
+        '\\' => "\\\\",
+        '\n' => "\\n",
+        '\t' => "\\t",
+        '\r' => "\\r",
+        '\0' => "\\0",
+        _ => return None,
+    })
+}
+
+/// A text written between `#` marks: the text as it stands, closed by a quote
+/// and the marks written at the opening. A text holding a quote of its own
+/// wants one mark more than the longest run of `#` written after a quote, and
+/// none at all until it holds one.
+fn raw_literal(prefix: &str, marks: u32, text: &str) -> String {
+    let written = hash_marks(marks.max(marks_for(text)));
+    format!("{prefix}{written}\"{text}\"{written}")
+}
+
+fn marks_for(text: &str) -> u32 {
+    let bytes = text.as_bytes();
+    let mut needed = 0u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let mut run = 0u32;
+        index += 1;
+        while index < bytes.len() && bytes[index] == b'#' {
+            run += 1;
+            index += 1;
+        }
+        needed = needed.max(run + 1);
+    }
+    needed
 }
 
 fn char_literal(value: char) -> String {
@@ -376,31 +415,40 @@ fn float_literal(value: f64) -> String {
     }
 }
 
-fn interpolation(printer: &Printer<'_>, parts: &[InterpolationPart], triple: bool) -> String {
-    // The marks the program wrote are the marks it gets back: `$".."` cannot
-    // run over a line, and `$".."` ends at the first quote a hole writes.
-    let mut out = String::from(if triple { "$\"\"\"" } else { "$\"" });
+fn interpolation(printer: &Printer<'_>, parts: &[InterpolationPart], marks: u32) -> String {
+    // The marks the program wrote are the marks it gets back: a text that wears
+    // none ends at the first quote on its line, so every quote it holds is
+    // escaped, and one written between `#` keeps the quotes it was given.
+    let mut body = String::new();
     for part in parts {
         match part {
             InterpolationPart::Text(text) => {
                 for ch in text.chars() {
                     match ch {
                         '{' | '}' => {
-                            out.push(ch);
-                            out.push(ch);
+                            body.push(ch);
+                            body.push(ch);
                         }
-                        other => out.push(other),
+                        other if marks == 0 => match escaped(other) {
+                            Some(sequence) => body.push_str(sequence),
+                            None => body.push(other),
+                        },
+                        other => body.push(other),
                     }
                 }
             }
             InterpolationPart::Hole { written, .. } => match written {
-                Some(expr) => out.push_str(&format!("{{{}}}", printer.expr(expr, 0))),
-                None => out.push_str("{}"),
+                Some(expr) => body.push_str(&format!("{{{}}}", printer.expr(expr, 0))),
+                None => body.push_str("{}"),
             },
         }
     }
-    out.push_str(if triple { "\"\"\"" } else { "\"" });
-    out
+    let written = if marks == 0 {
+        String::new()
+    } else {
+        hash_marks(marks.max(marks_for(&body)))
+    };
+    format!("${written}\"{body}\"{written}")
 }
 
 fn type_arguments(printer: &Printer<'_>, args: &[Type]) -> String {
@@ -1178,10 +1226,10 @@ impl Printer<'_> {
             Expr::Int { value, .. } => value.to_string(),
             Expr::Float { value, .. } => float_literal(*value),
             Expr::Str { text, kind, .. } => match kind {
-                StrKind::Raw => format!("r\"{text}\""),
-                StrKind::Triple => format!("\"\"\"{text}\"\"\""),
-                StrKind::CString => format!("c{}", quote(text)),
-                _ => quote(text),
+                StrKind::Utf8 => quote(text),
+                StrKind::Raw(marks) => raw_literal("r", *marks, text),
+                StrKind::CString(0) => format!("c{}", quote(text)),
+                StrKind::CString(marks) => raw_literal("c", *marks, text),
             },
             Expr::Char { value, .. } => char_literal(*value),
             Expr::Bool { value, .. } => value.to_string(),
@@ -1285,7 +1333,7 @@ impl Printer<'_> {
                 arms,
                 span,
             } => self.match_expression(subject, arms, level, span.end()),
-            Expr::InterpString { parts, triple, .. } => interpolation(self, parts, *triple),
+            Expr::InterpString { parts, marks, .. } => interpolation(self, parts, *marks),
             Expr::If {
                 cond,
                 then_arm,

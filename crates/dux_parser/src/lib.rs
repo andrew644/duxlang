@@ -5,7 +5,7 @@ use dux_ast::{
     StructDecl, TraitDecl, Type, TypeAliasDecl, TypeParam, UnaryOp, Variant, VariantBody,
 };
 use dux_diag::Diagnostic;
-use dux_lexer::{Keyword, Literal, Punct, Token, TokenKind};
+use dux_lexer::{escape_of, Keyword, Literal, Punct, Token, TokenKind};
 use dux_source::{SourceMap, Span};
 
 pub use dux_diag::code::{
@@ -1971,19 +1971,13 @@ impl<'a> Parser<'a> {
         let text = self.sources.text_of(start.file);
         // The marks are read off the source rather than the token, because a
         // hole holds an expression the parser has to walk. `$"…"` wears one
-        // quote at each end and `$"""…"""` wears three.
-        let written = &text[(start.start as usize).min(text.len())..];
-        let (inner_start, inner_end) = if written.starts_with("$\"\"\"") {
-            (
-                (start.start as usize + 4).min(text.len()),
-                (start.end() as usize - 3).clamp(start.start as usize + 4, text.len()),
-            )
-        } else {
-            (
-                (start.start as usize + 2).min(text.len()),
-                (start.end() as usize - 1).clamp(start.start as usize + 2, text.len()),
-            )
-        };
+        // quote at each end and `$#"…"#` wears a quote and a `#` at each end.
+        let marks = Self::marks_written(token, self.sources);
+        let reads_escapes = marks == 0;
+        let open = 2 + marks as usize;
+        let close_marks = 1 + marks as usize;
+        let inner_start = (start.start as usize + open).min(text.len());
+        let inner_end = (start.end() as usize - close_marks).clamp(inner_start, text.len());
         let inner = &text[inner_start..inner_end];
         let mut parts = Vec::new();
         let mut plain = String::new();
@@ -2000,13 +1994,27 @@ impl<'a> Parser<'a> {
                 index += 2;
                 continue;
             }
+            if byte == b'\\' && reads_escapes {
+                let Some(written) = inner[index + 1..].chars().next() else {
+                    plain.push('\\');
+                    index += 1;
+                    continue;
+                };
+                index += 1 + written.len_utf8();
+                plain.push(if written.len_utf8() == 1 {
+                    escape_of(written as u8).unwrap_or(written)
+                } else {
+                    written
+                });
+                continue;
+            }
             if byte != b'{' {
                 let width = inner[index..].chars().next().map_or(1, |ch| ch.len_utf8());
                 plain.push_str(&inner[index..index + width]);
                 index += width;
                 continue;
             }
-            let Some(offset) = Self::hole_len(&inner[index + 1..]) else {
+            let Some(offset) = Self::hole_len(&inner[index + 1..], reads_escapes) else {
                 self.diagnostics.push(
                     Diagnostic::error(
                         CODE_UNEXPECTED_TOKEN,
@@ -2014,9 +2022,11 @@ impl<'a> Parser<'a> {
                     )
                     .with_span(start)
                     .with_label("this hole never closes")
-                    .with_help(
-                        "a hole holds one expression between `{` and `}`; a `\"` written inside a hole ends the string, and a brace written for itself is doubled: `{{`",
-                    ),
+                    .with_help(if reads_escapes {
+                        "a hole holds one expression between `{` and `}`; a `\"` written inside a hole ends the text, so a hole that holds one is written `$#\"…\"#`, and a brace written for itself is doubled: `{{`"
+                    } else {
+                        "a hole holds one expression between `{` and `}`; a brace written for itself is doubled: `{{`"
+                    }),
                 );
                 plain.push_str(&inner[index..]);
                 break;
@@ -2054,21 +2064,34 @@ impl<'a> Parser<'a> {
         }
         Expr::InterpString {
             parts,
-            triple: written.starts_with("$\"\"\""),
+            marks,
             span: token.span,
         }
+    }
+
+    /// The `#` a text wears between its prefix and the quote that opens it,
+    /// read off the source the token was written in.
+    fn marks_written(token: &Token, sources: &SourceMap) -> u32 {
+        token
+            .text(sources)
+            .get(1..)
+            .map(|written| written.bytes().take_while(|byte| *byte == b'#').count() as u32)
+            .unwrap_or(0)
     }
 
     /// Where a hole ends: its `}` is the one that closes the `{` that opened
     /// it, so a struct value written inside a hole — `$"{area(S { w: 6 })}"` —
     /// keeps its own braces. Quoted text is skipped, because a `}` in a string
-    /// is a character and nothing else.
-    fn hole_len(inner: &str) -> Option<usize> {
+    /// is a character and nothing else. Where the text reads its escapes a `\`
+    /// stands for the character after it, so `\{` is a brace and not the hole
+    /// a brace written for itself would double into.
+    fn hole_len(inner: &str, reads_escapes: bool) -> Option<usize> {
         let bytes = inner.as_bytes();
         let mut depth = 0usize;
         let mut index = 0;
         while index < bytes.len() {
             match bytes[index] {
+                b'\\' if reads_escapes && index + 1 < bytes.len() => index += 2,
                 b'"' | b'\'' => {
                     let quote = bytes[index];
                     index += 1;
@@ -2661,13 +2684,13 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.interpolation(&token)
             }
-            TokenKind::Str | TokenKind::RawStr | TokenKind::CString | TokenKind::TripleStr => {
+            TokenKind::Str | TokenKind::RawStr | TokenKind::CString => {
                 self.bump();
+                let marks = Self::marks_written(&token, self.sources);
                 let kind = match token.kind {
-                    TokenKind::Str => StrKind::Utf8,
-                    TokenKind::RawStr => StrKind::Raw,
-                    TokenKind::TripleStr => StrKind::Triple,
-                    _ => StrKind::CString,
+                    TokenKind::RawStr => StrKind::Raw(marks),
+                    TokenKind::CString => StrKind::CString(marks),
+                    _ => StrKind::Utf8,
                 };
                 match token.literal {
                     Some(Literal::Text(text)) => Expr::Str {
@@ -3279,6 +3302,7 @@ impl<'a> Parser<'a> {
     fn literal_value(&mut self) -> Expr {
         let token = self.peek().clone();
         self.bump();
+        let marks = Self::marks_written(&token, self.sources);
         match token.literal {
             Some(Literal::Int(value)) => Expr::Int {
                 value,
@@ -3295,9 +3319,8 @@ impl<'a> Parser<'a> {
             Some(Literal::Text(text)) => Expr::Str {
                 text,
                 kind: match token.kind {
-                    TokenKind::RawStr => StrKind::Raw,
-                    TokenKind::TripleStr => StrKind::Triple,
-                    TokenKind::CString => StrKind::CString,
+                    TokenKind::RawStr => StrKind::Raw(marks),
+                    TokenKind::CString => StrKind::CString(marks),
                     _ => StrKind::Utf8,
                 },
                 span: token.span,

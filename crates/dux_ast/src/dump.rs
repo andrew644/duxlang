@@ -4,6 +4,7 @@
 //! across files that differ only in whitespace.
 
 use crate::*;
+use dux_lexer::hash_marks;
 
 pub fn dump(program: &Program) -> String {
     let mut out = String::new();
@@ -628,10 +629,15 @@ fn dump_expr(expr: &Expr) -> String {
         Expr::Int { value, .. } => value.to_string(),
         Expr::Float { value, .. } => format!("{value}"),
         Expr::Str { text, kind, .. } => match kind {
-            StrKind::Raw => format!("r\"{text}\""),
-            StrKind::Triple => format!("\"\"\"{text}\"\"\""),
-            StrKind::CString => format!("c\"{text}\""),
-            _ => format!("\"{text}\""),
+            StrKind::Raw(marks) => {
+                let written = hash_marks(*marks);
+                format!("r{written}\"{text}\"{written}")
+            }
+            StrKind::CString(marks) => {
+                let written = hash_marks(*marks);
+                format!("c{written}\"{text}\"{written}")
+            }
+            StrKind::Utf8 => format!("\"{text}\""),
         },
         Expr::Char { value, .. } => format!("'{value}'"),
         Expr::Bool { value, .. } => value.to_string(),
@@ -702,7 +708,7 @@ fn dump_expr(expr: &Expr) -> String {
             format!("({} := {})", dump_pattern(pattern), dump_expr(value))
         }
         Expr::Match { subject, arms, .. } => dump_match(subject, arms),
-        Expr::InterpString { parts, triple, .. } => {
+        Expr::InterpString { parts, marks, .. } => {
             let body = parts
                 .iter()
                 .map(|part| match part {
@@ -716,11 +722,8 @@ fn dump_expr(expr: &Expr) -> String {
                     InterpolationPart::Hole { written: None, .. } => "{}".to_string(),
                 })
                 .collect::<String>();
-            if *triple {
-                format!("$\"\"\"{body}\"\"\"")
-            } else {
-                format!("$\"{body}\"")
-            }
+            let written = hash_marks(*marks);
+            format!("${written}\"{body}\"{written}")
         }
         Expr::If {
             cond,

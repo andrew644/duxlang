@@ -9051,7 +9051,7 @@ impl Emitter {
                 return Typed::error();
             }
         };
-        if matches!(kind, dux_ast::StrKind::CString) {
+        if matches!(kind, dux_ast::StrKind::CString(_)) {
             return Typed::pointer(bytes, DuxType::Ptr);
         }
         let length = self.context.i64_type().const_int(text.len() as u64, false);
@@ -12798,7 +12798,7 @@ impl Scan {
     /// The value a name will hold, as far as a nameless walk can tell.
     fn is_text(&self, expr: &Expr) -> bool {
         match expr {
-            Expr::Str { kind, .. } => !matches!(kind, dux_ast::StrKind::CString),
+            Expr::Str { kind, .. } => !matches!(kind, dux_ast::StrKind::CString(_)),
             Expr::InterpString { .. } => true,
             Expr::Ident { name, .. } => self.text.contains(name),
             Expr::Paren { inner, .. } => self.is_text(inner),
