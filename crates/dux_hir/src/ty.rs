@@ -614,7 +614,9 @@ impl Coverage {
                     ),
                 )
                 .with_label("no pattern covers a value here")
-                .with_help("add an arm that reaches everything the others leave: `_ => todo!()`"),
+                .with_help(
+                    "add an arm that reaches everything the others leave: `_ => panic(\"not yet\")`",
+                ),
             );
             return;
         }
@@ -642,7 +644,7 @@ impl Coverage {
                 "ensure every value is handled: add {}",
                 missing
                     .iter()
-                    .map(|variant| format!("`{variant} => todo!()`"))
+                    .map(|variant| format!("`{variant} => panic(\"not yet\")`"))
                     .collect::<Vec<_>>()
                     .join(" and ")
             )),

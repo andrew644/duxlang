@@ -147,7 +147,7 @@ fn main() {
         found[0]
             .help
             .as_deref()
-            .is_some_and(|help| help.contains("`Shape::Rect { .. } => todo!()`")),
+            .is_some_and(|help| help.contains("`Shape::Rect { .. } => panic(\"not yet\")`")),
         "the help says which arm to write: {:?}",
         found[0]
     );
@@ -974,7 +974,7 @@ fn a_number_tested_inside_a_variant_owes_every_number_it_holds() {
         found[0]
             .help
             .as_deref()
-            .is_some_and(|help| help.contains("`Boxed::Number(_) => todo!()`")),
+            .is_some_and(|help| help.contains("`Boxed::Number(_) => panic(\"not yet\")`")),
         "{:?}",
         found[0].help
     );
