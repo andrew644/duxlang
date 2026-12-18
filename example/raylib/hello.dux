@@ -12,7 +12,7 @@ package main
 
 #[c_include("raylib.h")]
 #[c_pkgconfig("raylib")]
-mod rl;
+namespace rl;
 
 fn main() {
     rl.InitWindow(800, 450, c"dux on raylib")

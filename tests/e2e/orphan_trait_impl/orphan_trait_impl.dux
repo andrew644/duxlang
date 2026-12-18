@@ -1,29 +1,11 @@
 //@expect-error E0306
-//@stderr this module may not write `impl show.Show for shapes.Vec3`
+//@stderr this package may not write `impl show.Show for shapes.Vec3`
 package main
+
+import other
 
 // An `impl` is written where the trait lives or where the type lives. `other`
 // wrote neither `show.Show` nor `shapes.Vec3`, so it has no say over them.
-
-mod shapes {
-    struct Vec3 {
-        x: i32,
-    }
-}
-
-mod show {
-    trait Show {
-        fn show(self) -> i32
-    }
-}
-
-mod other {
-    impl show.Show for shapes.Vec3 {
-        fn show(self) -> i32 {
-            return self.x
-        }
-    }
-}
 
 fn main() {
     println("never reaches here")

@@ -1541,9 +1541,7 @@ impl Emitter {
                         self.aliases
                             .entry(alias.name.name.clone())
                             .or_insert(Box::leak(Box::new(alias.aliased.clone())));
-                        self.alias_homes
-                            .entry(alias.name.name.clone())
-                            .or_default();
+                        self.alias_homes.entry(alias.name.name.clone()).or_default();
                     }
                 }
                 decls.push(entry.decl.clone());
@@ -1553,12 +1551,16 @@ impl Emitter {
             self.remember_privacy(&entry.home, entry.decl);
             match entry.decl {
                 Decl::Const(what) => {
-                    self.decl_home
-                        .insert(format!("{}{}", entry.home, what.name.name), entry.home.clone());
+                    self.decl_home.insert(
+                        format!("{}{}", entry.home, what.name.name),
+                        entry.home.clone(),
+                    );
                 }
                 Decl::Global(shared) => {
-                    self.decl_home
-                        .insert(format!("{}{}", entry.home, shared.name.name), entry.home.clone());
+                    self.decl_home.insert(
+                        format!("{}{}", entry.home, shared.name.name),
+                        entry.home.clone(),
+                    );
                 }
                 _ => {}
             }
@@ -1633,16 +1635,13 @@ impl Emitter {
         };
         let door = owner.trim_end_matches('.');
         self.diagnostics.push(
-            Diagnostic::error(
-                code::PRIVATE,
-                format!("`{name}` is `private` to `{door}`"),
-            )
-            .with_span(span)
-            .with_label("the package keeps this name to itself")
-            .with_help(format!(
-                "`{name}` is declared `private` in `{door}`; drop the `private` to let \
+            Diagnostic::error(code::PRIVATE, format!("`{name}` is `private` to `{door}`"))
+                .with_span(span)
+                .with_label("the package keeps this name to itself")
+                .with_help(format!(
+                    "`{name}` is declared `private` in `{door}`; drop the `private` to let \
                  another package reach it"
-            )),
+                )),
         );
         false
     }
@@ -9412,7 +9411,11 @@ impl Emitter {
         let (DuxType::Enum(one), DuxType::Enum(other)) = (left.ty, right.ty) else {
             return None;
         };
-        if one != other || self.operator_unit(one.name, "Eq", "same", Some(right.ty)).is_some() {
+        if one != other
+            || self
+                .operator_unit(one.name, "Eq", "same", Some(right.ty))
+                .is_some()
+        {
             return None;
         }
         if one
@@ -12134,10 +12137,7 @@ impl Emitter {
         let Some(value) = value.checked(ty, decl.span, self) else {
             return;
         };
-        if self.struct_of(ty).is_none()
-            && ty.array_info().is_none()
-            && self.enum_of(ty).is_none()
-        {
+        if self.struct_of(ty).is_none() && ty.array_info().is_none() && self.enum_of(ty).is_none() {
             self.consts.insert(name, Const { ty, value });
             return;
         }
@@ -14167,7 +14167,9 @@ fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String
             }
         }
         Decl::Trait(definition) => definition.name.name = format!("{home}{}", definition.name.name),
-        Decl::Module(namespace) => namespace.name.name = format!("{home}{}", namespace.name.name),
+        Decl::Namespace(namespace) => {
+            namespace.name.name = format!("{home}{}", namespace.name.name)
+        }
         _ => {}
     }
     decl

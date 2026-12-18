@@ -1,7 +1,7 @@
 package main
 
 #[c_include("crec.h")]
-mod rec;
+namespace rec;
 
 fn main() {
     p := rec.make_point(3, 4)

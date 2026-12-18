@@ -555,11 +555,11 @@ impl Printer {
                     closing(decl.span.end(), level + 1)
                 )
             }
-            Decl::Module(decl) => {
+            Decl::Namespace(decl) => {
                 let attributes = self.attributes_inline(&decl.attributes);
                 let marker = self.private(decl.private);
                 if decl.decls.is_empty() {
-                    return format!("{attributes}{marker}mod {};", decl.name.name);
+                    return format!("{attributes}{marker}namespace {};", decl.name.name);
                 }
                 let body = decl
                     .decls
@@ -572,7 +572,7 @@ impl Printer {
 ",
                     );
                 format!(
-                    "{attributes}{marker}mod {} {{\n{body}\n{}{p}}}",
+                    "{attributes}{marker}namespace {} {{\n{body}\n{}{p}}}",
                     decl.name.name,
                     closing(decl.span.end(), level + 1)
                 )

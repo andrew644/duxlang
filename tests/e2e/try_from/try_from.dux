@@ -1,5 +1,7 @@
 package main
 
+import gfx
+
 // The L-11 probe: `?` takes a written step from one error type to
 // another. The step is an `impl From` with a `from` in it; the pairing
 // is the signature of the `from` itself.
@@ -20,32 +22,6 @@ impl From {
         }
     }
 }
-
-mod gfx {
-    enum Tiny {
-        Gone,
-    }
-
-    enum Wide {
-        Swallowed,
-    }
-
-    impl From<Tiny, Wide> {
-        fn from(_t: Tiny) -> Wide {
-            return Wide::Swallowed
-        }
-    }
-
-    fn deep() -> Result<i32, Tiny> {
-        return Err(Tiny::Gone)
-    }
-
-    fn shallow() -> Result<i32, Wide> {
-        v := gfx.deep()?
-        return Ok(v)
-    }
-}
-
 fn small_step() -> Result<i32, Small> {
     return Err(Small::Missing("nothing here"))
 }
@@ -63,6 +39,6 @@ fn main() {
     }
     match gfx.shallow() {
         Ok(_v) => println("shallow ok"),
-        Err(_e) => println("swallowed across modules"),
+        Err(_e) => println("swallowed across packages"),
     }
 }

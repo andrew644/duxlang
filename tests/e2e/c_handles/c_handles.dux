@@ -7,7 +7,7 @@ package main
 // to the one number C computes for it.
 
 #[c_include("chandles.h")]
-mod ch;
+namespace ch;
 
 fn main() {
     widgets := make(ch.Widget, 3)

@@ -1,3 +1,4 @@
+use dux_ast::Program;
 use dux_diag::Diagnostic;
 use dux_hir::resolve;
 use dux_source::SourceMap;
@@ -552,15 +553,88 @@ fn main() {
     );
 }
 
+/// One `.dux` file, read and parsed on its own.
+fn parsed_file(path: &std::path::Path) -> dux_parser::Parsed {
+    let source = std::fs::read_to_string(path).expect("example is readable");
+    let mut sources = SourceMap::new();
+    let file = sources.add(path.display().to_string(), source);
+    let lexed = dux_lexer::lex(&sources, file);
+    dux_parser::parse(&sources, &lexed.tokens)
+}
+
+/// A directory gathered the way a build gathers it: the entry file's own
+/// declarations at the front, and every other package of the directory under
+/// the name its header ends with. A program is one directory, and resolving a
+/// file of it alone would say `main` is missing.
+fn gathered(entry: &std::path::Path) -> Program {
+    let mut program = parsed_file(entry).program;
+    let here = entry.parent().expect("a program is a directory");
+    let mut siblings: Vec<PathBuf> = std::fs::read_dir(here)
+        .expect("a program directory is readable")
+        .flatten()
+        .map(|item| item.path())
+        .filter(|path| path.extension().is_some_and(|end| end == "dux"))
+        .filter(|path| path != entry)
+        .collect();
+    siblings.sort();
+    for path in siblings {
+        let parsed = parsed_file(&path);
+        let package = parsed
+            .program
+            .package
+            .clone()
+            .map(|name| name.name)
+            .unwrap_or_else(|| "main".to_string());
+        if package == "main" {
+            program.decls.extend(parsed.program.decls);
+            continue;
+        }
+        let binding = package.rsplit('.').next().unwrap_or(&package).to_string();
+        let span = parsed
+            .program
+            .package
+            .map(|name| name.span)
+            .unwrap_or_else(|| dux_source::Span::new(dux_source::FileId(0), 0, 0));
+        program
+            .decls
+            .push(dux_ast::Decl::Namespace(dux_ast::NamespaceDecl {
+                attributes: Vec::new(),
+                private: false,
+                name: dux_ast::Ident {
+                    name: binding,
+                    span,
+                },
+                decls: parsed.program.decls,
+                span,
+            }));
+    }
+    program
+}
+
+/// The programs of a directory: each is a directory holding the file it is
+/// named for.
+fn programs(dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = dux_files(dir)
+        .into_iter()
+        .filter(|path| {
+            path.file_stem().is_some_and(|stem| {
+                stem == path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|d| d.to_os_string())
+                    .unwrap_or_default()
+            })
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 #[test]
 fn the_normative_corpus_resolves_without_a_single_diagnostic() {
     let mut offenders = Vec::new();
-    for path in dux_files(EXAMPLE_DIR) {
-        let source = std::fs::read_to_string(&path).expect("example is readable");
-        let mut sources = SourceMap::new();
-        let file = sources.add(path.display().to_string(), source);
-        let lexed = dux_lexer::lex(&sources, file);
-        let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    for path in programs(EXAMPLE_DIR) {
+        let parsed = parsed_file(&path);
         let blocking: Vec<&Diagnostic> = parsed
             .diagnostics
             .iter()
@@ -572,7 +646,7 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
         if !blocking.is_empty() {
             continue;
         }
-        let mut program = parsed.program.clone();
+        let mut program = gathered(&path);
         program.decls = prelude_decls().into_iter().chain(program.decls).collect();
         let diagnostics = resolve(&program).diagnostics;
         if !diagnostics.is_empty() {
@@ -591,7 +665,7 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
         "the resolver must stay silent on the review samples:\n{}",
         offenders.join("\n")
     );
-    let example_count = dux_files(EXAMPLE_DIR).len();
+    let example_count = programs(EXAMPLE_DIR).len();
     assert!(
         example_count >= 12,
         "the corpus should still be reviewed as a whole: {example_count} files"

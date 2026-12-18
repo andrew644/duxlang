@@ -6,7 +6,7 @@ package main
 // value. The layout questions are answered by C reading its own bytes.
 
 #[c_include("cunion.h")]
-mod cu;
+namespace cu;
 
 fn main() {
     println($"sizes={} {}", cu.cvalue_size(), cu.cclear_size())

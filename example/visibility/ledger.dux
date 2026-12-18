@@ -1,0 +1,17 @@
+package ledger
+
+// Private to the ledger: nobody outside can say these names, and the ledger
+// is free to change them.
+private const OPENED: i32 = 1
+
+private global taken: i32 = 0
+
+private fn stamp() -> i32 {
+    taken += 1
+    return taken + OPENED
+}
+
+// The opening: the one name the rest of the program says.
+fn entries() -> i32 {
+    return stamp()
+}

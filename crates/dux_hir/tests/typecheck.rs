@@ -652,13 +652,31 @@ fn codes_of(diagnostics: &[Diagnostic]) -> Vec<&'static str> {
     diagnostics.iter().map(|d| d.code).collect()
 }
 
+/// The programs of a directory: each is a directory holding the file it is
+/// named for, and a build reads the whole directory at once.
+fn programs(dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = dux_files(dir)
+        .into_iter()
+        .filter(|path| {
+            path.file_stem().is_some_and(|stem| {
+                stem == path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .unwrap_or_default()
+            })
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 #[test]
+// The examples lean on `std`: a slot in `std/algo` is what answers a
+// closure written without its types, so the corpus is read the way the
+// compiler reads it — imports and all — rather than file by file.
 fn the_normative_corpus_typechecks_without_a_single_diagnostic() {
-    // The examples lean on `std`: a slot in `std/algo` is what answers a
-    // closure written without its types, so the corpus is read the way the
-    // compiler reads it — imports and all — rather than file by file.
     let mut offenders = Vec::new();
-    for path in dux_files(EXAMPLE_DIR) {
+    for path in programs(EXAMPLE_DIR) {
         let analyzed = match dux_driver::analyze(&path) {
             Ok(analyzed) => analyzed,
             Err(failure) => {

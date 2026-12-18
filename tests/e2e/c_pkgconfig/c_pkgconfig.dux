@@ -8,7 +8,7 @@ package main
 
 #[c_include("zlib.h")]
 #[c_pkgconfig("zlib")]
-mod z;
+namespace z;
 
 fn main() {
     text := "dux compresses through pkg-config, pkg-config, pkg-config"

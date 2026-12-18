@@ -1,9 +1,67 @@
 //! The whole-program trait rules: coherence, the orphan rule, and an `impl`
 //! answering what its trait asks.
 
+use dux_ast::{Decl, Ident, NamespaceDecl, Program};
 use dux_diag::Diagnostic;
 use dux_hir::{check, resolve};
-use dux_source::SourceMap;
+use dux_source::{FileId, SourceMap, Span};
+
+/// The shape the driver gathers a program into: each piece is one package's
+/// declarations, and the piece named `""` is the entry package.
+fn gathered(pieces: &[(&str, &str)]) -> Program {
+    let mut program = Program::default();
+    for (name, text) in pieces {
+        let parsed = dux_parser::parse_text("t.dux", text);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "fixture must parse: {:?}",
+            parsed.diagnostics
+        );
+        if name.is_empty() {
+            program.decls.extend(parsed.program.decls);
+            continue;
+        }
+        program.decls.push(Decl::Namespace(NamespaceDecl {
+            attributes: Vec::new(),
+            private: false,
+            name: Ident {
+                name: name.to_string(),
+                span: Span::new(FileId(0), 0, 0),
+            },
+            decls: parsed.program.decls,
+            span: Span::new(FileId(0), 0, 0),
+        }));
+    }
+    program
+}
+
+fn ask(pieces: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let mut program = gathered(pieces);
+    let mut diagnostics = resolve(&program).diagnostics;
+    diagnostics.extend(check(&mut program));
+    diagnostics
+}
+
+const SHOW_TRAIT: &str = "trait Show {
+    fn show(self) -> string
+}
+";
+
+const SHAPE: &str = "struct Shape {
+    sides: i32,
+}
+";
+
+const IMPL_AWAY: &str = "fn main() {
+    return
+}
+
+impl kinds.Show for shapes.Shape {
+    fn show(self) -> string {
+        return \"shape\"
+    }
+}
+";
 
 const SHOW: &str = "trait Show {
     fn show(self) -> string
@@ -22,6 +80,10 @@ fn completed(source: &str) -> String {
 }
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {
+    ask(&[("", source)])
+}
+
+fn diagnosed(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", completed(source));
     let lexed = dux_lexer::lex(&sources, file);
@@ -37,7 +99,7 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
-    diagnose(source)
+    diagnosed(source)
         .iter()
         .filter(|diagnostic| {
             diagnostic.message.contains("impl")
@@ -173,26 +235,8 @@ fn a_trait_written_twice_is_refused() {
 }
 
 #[test]
-fn a_module_that_owns_neither_the_trait_nor_the_type_may_not_write_the_impl() {
-    let source = "mod kinds {
-    trait Show {
-        fn show(self) -> string
-    }
-}
-
-mod shapes {
-    struct Shape {
-        sides: i32,
-    }
-}
-
-impl kinds.Show for shapes.Shape {
-    fn show(self) -> string {
-        return \"shape\"
-    }
-}
-";
-    let found = diagnose(source);
+fn a_package_that_owns_neither_the_trait_nor_the_type_may_not_write_the_impl() {
+    let found = ask(&[("kinds", SHOW_TRAIT), ("shapes", SHAPE), ("", IMPL_AWAY)]);
     assert!(
         found.iter().any(|d| d.code == "E0306"
             && d.message
@@ -202,100 +246,66 @@ impl kinds.Show for shapes.Shape {
 }
 
 #[test]
-fn the_module_that_declares_the_type_may_implement_a_foreign_trait() {
-    let source = "mod kinds {
-    trait Show {
-        fn show(self) -> string
-    }
-}
-
-mod shapes {
-    struct Shape {
-        sides: i32,
-    }
-
-    impl kinds.Show for Shape {
-        fn show(self) -> string {
-            return \"shape\"
-        }
-    }
-}
-";
-    let found = diagnose(source);
+fn the_package_that_declares_the_type_may_implement_a_foreign_trait() {
+    let found = ask(&[
+        ("kinds", SHOW_TRAIT),
+        (
+            "shapes",
+            "struct Shape {\n    sides: i32,\n}\n\nimpl kinds.Show for Shape {\n    fn show(self) -> string {\n        return \"shape\"\n    }\n}\n",
+        ),
+        ("", "fn main() {\n    return\n}"),
+    ]);
     assert!(
         !found.iter().any(|d| d.code == "E0306"),
-        "the type's own module is where an impl belongs: {found:?}"
+        "the type's own package is where an impl belongs: {found:?}"
     );
 }
 
 #[test]
 fn a_trait_the_program_ships_may_be_implemented_from_anywhere() {
-    let source = "mod shapes {
-    struct Shape {
-        sides: i32,
-    }
-
-    impl Show for Shape {
-        fn show(self) -> string {
-            return \"shape\"
-        }
-    }
-}
-
-trait Show {
-    fn show(self) -> string
-}
-";
-    let found = diagnose(source);
+    let found = ask(&[
+        (
+            "shapes",
+            "struct Shape {\n    sides: i32,\n}\n\nimpl Show for Shape {\n    fn show(self) -> string {\n        return \"shape\"\n    }\n}\n",
+        ),
+        (
+            "",
+            "trait Show {\n    fn show(self) -> string\n}\n\nfn main() {\n    return\n}",
+        ),
+    ]);
     assert!(
         !found.iter().any(|d| d.code == "E0306"),
-        "a trait the whole program is read on top of belongs to every module: {found:?}"
+        "a trait the whole program is read on top of belongs to every package: {found:?}"
     );
 }
 
 #[test]
-fn a_primitive_belongs_to_no_module() {
-    let source = "mod numbers {
-    impl Ord for i32 {
-        fn less(self, other: i32) -> bool {
-            return self < other
-        }
-    }
-}
-
-trait Ord {
-    fn less(self, other: i32) -> bool
-}
-";
-    let found = diagnose(source);
+fn a_primitive_belongs_to_no_package() {
+    let found = ask(&[
+        (
+            "numbers",
+            "impl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n",
+        ),
+        ("", "trait Ord {\n    fn less(self, other: i32) -> bool\n}\n\nfn main() {\n    return\n}"),
+    ]);
     assert!(
         !found.iter().any(|d| d.code == "E0306"),
-        "no module owns `i32`, so any module may teach it: {found:?}"
+        "no package owns `i32`, so any package may teach it: {found:?}"
     );
 }
 
 #[test]
 fn a_private_trait_is_not_implemented_elsewhere() {
-    let source = "mod kinds {
-    private trait Show {
-        fn show(self) -> string
-    }
-}
-
-struct Point {
-    x: i32,
-}
-
-impl kinds.Show for Point {
-    fn show(self) -> string {
-        return \"point\"
-    }
-}
-";
-    let found = diagnose(source);
+    let found = ask(&[
+        ("kinds", "private trait Show {\n    fn show(self) -> string\n}\n"),
+        (
+            "",
+            "struct Point {\n    x: i32,\n}\n\nimpl kinds.Show for Point {\n    fn show(self) -> string {\n        return \"point\"\n    }\n}\n\nfn main() {\n    return\n}",
+        ),
+    ]);
     assert!(
         found.iter().any(|d| d.code == "E0113"),
-        "a trait another module keeps is not the program's to implement: {found:?}"
+        "a trait another package keeps is not the program's to implement: {found:?}"
     );
 }
 

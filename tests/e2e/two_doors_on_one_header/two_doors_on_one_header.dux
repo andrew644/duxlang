@@ -7,11 +7,11 @@ package main
 
 #[c_include("zlib.h")]
 #[c_pkgconfig("zlib")]
-mod z;
+namespace z;
 
 #[c_include("zlib.h")]
 #[c_pkgconfig("zlib")]
-mod z2;
+namespace z2;
 
 fn main() {
     room := z.compressBound(64)

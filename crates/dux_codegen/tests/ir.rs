@@ -1,5 +1,44 @@
+use dux_ast::{Decl, Ident, NamespaceDecl, Program};
 use dux_codegen::{CompiledModule, OptLevel, Options};
-use dux_source::SourceMap;
+use dux_source::{FileId, SourceMap, Span};
+
+/// The shape the driver gathers a program into: each piece is one package's
+/// declarations, and the piece named `""` is the entry package the program is
+/// read from. A test below the driver says it by hand.
+fn gathered(pieces: &[(&str, &str)]) -> (Program, SourceMap) {
+    let mut sources = SourceMap::new();
+    let here = sources.add("t.dux", "");
+    let mut program = Program::default();
+    for (name, text) in pieces {
+        let parsed = dux_parser::parse_text(name, text);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "the fixture should parse: {:?}",
+            parsed.diagnostics
+        );
+        if name.is_empty() {
+            program.decls.extend(parsed.program.decls);
+            continue;
+        }
+        program.decls.push(Decl::Namespace(NamespaceDecl {
+            attributes: Vec::new(),
+            private: false,
+            name: Ident {
+                name: name.to_string(),
+                span: Span::new(FileId(0), 0, 0),
+            },
+            decls: parsed.program.decls,
+            span: Span::new(FileId(0), 0, 0),
+        }));
+    }
+    let _ = here;
+    (program, sources)
+}
+
+fn built_from(pieces: &[(&str, &str)]) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
+    let (program, sources) = gathered(pieces);
+    CompiledModule::build_with_line_tables(&program, Options::default(), &sources)
+}
 
 fn build(source: &str) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     build_with(source, Options::default())
@@ -290,27 +329,41 @@ fn a_string_crosses_the_boundary_as_its_bytes() {
 }
 
 #[test]
-fn an_extern_inside_a_module_is_called_by_module_and_links_by_symbol() {
-    let ir = build(
-        "package main\nmod c {\n    extern \"C\" {\n        fn strlen(s: *c_char) -> usize\n    }\n}\nfn main() {\n    text := \"dux\"\n    n := c.strlen(text)\n    println($\"{}\", n)\n}",
-    )
+fn an_extern_in_a_package_is_called_through_it_and_links_by_symbol() {
+    let ir = built_from(&[
+        (
+            "c",
+            "extern \"C\" {\n    fn strlen(s: *c_char) -> usize\n}\n",
+        ),
+        (
+            "",
+            "fn main() {\n    text := \"dux\"\n    n := c.strlen(text)\n    println($\"{}\", n)\n}",
+        ),
+    ])
     .expect("builds")
     .ir_text();
     assert!(
         ir.contains("@strlen(ptr %view.data)"),
-        "the module qualifies the name in Dux, never in the object file:\n{ir}"
+        "the package qualifies the name in Dux, never in the object file:\n{ir}"
     );
     assert!(
         !ir.contains("c.strlen"),
-        "the module path must not leak into the symbol:\n{ir}"
+        "the package path must not leak into the symbol:\n{ir}"
     );
 }
 
 #[test]
-fn an_alias_in_a_module_signature_reads_as_the_type_it_names() {
-    let ir = build(
-        "package main\nmod c {\n    type byte = c_uchar\n    extern \"C\" {\n        fn give() -> Option<*byte>\n    }\n}\nfn main() {\n    p := c.give()\n    match p {\n        Some(q) => {\n            n := *q\n            println($\"{}\", n)\n        }\n    }\n}",
-    )
+fn an_alias_in_a_package_signature_reads_as_the_type_it_names() {
+    let ir = built_from(&[
+        (
+            "c",
+            "type byte = c_uchar\n\nextern \"C\" {\n    fn give() -> Option<*byte>\n}\n",
+        ),
+        (
+            "",
+            "fn main() {\n    p := c.give()\n    match p {\n        Some(q) => {\n            n := *q\n            println($\"{}\", n)\n        }\n    }\n}",
+        ),
+    ])
     .expect("builds")
     .ir_text();
     assert!(
@@ -2066,9 +2119,10 @@ fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
 
 #[test]
 fn a_name_a_package_keeps_is_refused_from_outside() {
-    let failure = build(
-        "package main\nmod vault {\n    private fn secret() -> i32 {\n        return 42\n    }\n}\nfn main() {\n    println($\"{}\", vault.secret())\n}",
-    )
+    let failure = built_from(&[
+        ("vault", "private fn secret() -> i32 {\n    return 42\n}\n"),
+        ("", "fn main() {\n    println($\"{}\", vault.secret())\n}"),
+    ])
     .expect_err("a name kept private is not sayable from outside");
     assert!(
         failure
@@ -2081,9 +2135,13 @@ fn a_name_a_package_keeps_is_refused_from_outside() {
 
 #[test]
 fn a_private_name_still_answers_its_own_package() {
-    let ir = build(
-        "package main\nmod vault {\n    private fn secret() -> i32 {\n        return 42\n    }\n    fn shown() -> i32 {\n        return secret()\n    }\n}\nfn main() {\n    println($\"{}\", vault.shown())\n}",
-    )
+    let ir = built_from(&[
+        (
+            "vault",
+            "private fn secret() -> i32 {\n    return 42\n}\n\nfn shown() -> i32 {\n    return secret()\n}\n",
+        ),
+        ("", "fn main() {\n    println($\"{}\", vault.shown())\n}"),
+    ])
     .expect("builds")
     .ir_text();
     assert!(
@@ -2093,10 +2151,17 @@ fn a_private_name_still_answers_its_own_package() {
 }
 
 #[test]
-fn main_hands_its_context_down_to_an_allocating_module_function() {
-    let ir = build(
-        "package main\nmod bld {\n    fn build(n: usize) -> []u8 {\n        return make(u8, n)\n    }\n}\nfn main() {\n    p := bld.build(4)\n    println($\"{}\", p.len())\n}",
-    )
+fn main_hands_its_context_down_to_an_allocating_package_function() {
+    let ir = built_from(&[
+        (
+            "bld",
+            "fn build(n: usize) -> []u8 {\n    return make(u8, n)\n}\n",
+        ),
+        (
+            "",
+            "fn main() {\n    p := bld.build(4)\n    println($\"{}\", p.len())\n}",
+        ),
+    ])
     .expect("builds")
     .ir_text();
     assert!(

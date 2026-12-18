@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use dux_ast::{Block, Decl, FnDecl, Program, Stmt, Type, VariantBody};
+use dux_ast::{Block, Decl, FnDecl, NamespaceDecl, Program, Stmt, Type, VariantBody};
 use dux_diag::{Diagnostic, Severity};
 use dux_driver::Analyzed;
 use dux_source::{FileId, SourceMap, Span};
@@ -259,6 +259,15 @@ fn declaration(program: &Program, focus: &Focus) -> Option<Answer> {
     found
 }
 
+/// What a gathered group of declarations is called: a C namespace answers to
+/// headers, and anything else is a package the driver gathered.
+fn worded(group: &NamespaceDecl) -> &'static str {
+    match group.attributes.is_empty() {
+        true => "package",
+        false => "namespace",
+    }
+}
+
 fn visit_decls(
     decls: &[Decl],
     home: &str,
@@ -271,10 +280,10 @@ fn visit_decls(
             return;
         }
         match decl {
-            Decl::Module(module) => {
+            Decl::Namespace(module) => {
                 if home == wanted_home && module.name.name == focus.name {
                     *found = Some(Answer {
-                        signature: format!("mod {}", module.name.name),
+                        signature: format!("{} {}", worded(module), module.name.name),
                         file: module.name.span.file,
                         span: module.name.span,
                     });

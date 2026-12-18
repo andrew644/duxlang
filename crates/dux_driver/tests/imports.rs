@@ -48,7 +48,7 @@ fn modules(program: &Program) -> Vec<(String, usize)> {
         .decls
         .iter()
         .filter_map(|decl| match decl {
-            Decl::Module(decl) => Some((decl.name.name.clone(), decl.decls.len())),
+            Decl::Namespace(decl) => Some((decl.name.name.clone(), decl.decls.len())),
             _ => None,
         })
         .collect()

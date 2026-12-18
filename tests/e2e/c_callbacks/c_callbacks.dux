@@ -6,7 +6,7 @@ package main
 // called here (the loaded entry-point table).
 
 #[c_include("cback.h")]
-mod cb;
+namespace cb;
 
 #[no_context]
 fn add_one(x: c_int) -> c_int {

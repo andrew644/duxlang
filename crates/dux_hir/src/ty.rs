@@ -249,7 +249,10 @@ impl Ty {
     /// unbounded parameter, a shape a later milestone will name. Every rule
     /// that touches one stays silent.
     fn is_quiet(&self) -> bool {
-        matches!(self, Ty::Opaque | Ty::Param { .. } | Ty::Infer | Ty::Unwritten { .. })
+        matches!(
+            self,
+            Ty::Opaque | Ty::Param { .. } | Ty::Infer | Ty::Unwritten { .. }
+        )
     }
 
     /// Do two types agree? A type the checker does not model — an unbounded
@@ -1680,9 +1683,11 @@ impl<'a> Checker<'a> {
         if self.reading.contains(named) || !self.filled.contains_key(named) {
             return;
         }
-        let Some(index) = self.deferred.iter().position(|(home, function)| {
-            format!("{home}{}", function.name.name) == named
-        }) else {
+        let Some(index) = self
+            .deferred
+            .iter()
+            .position(|(home, function)| format!("{home}{}", function.name.name) == named)
+        else {
             return;
         };
         let (home, function) = self.deferred.remove(index);
@@ -1758,7 +1763,8 @@ impl<'a> Checker<'a> {
             None => return,
         };
         let mut params = table.params.clone();
-        let mut spelled_params: Vec<Type> = declaration.params.iter().map(|p| p.ty.clone()).collect();
+        let mut spelled_params: Vec<Type> =
+            declaration.params.iter().map(|p| p.ty.clone()).collect();
         for (index, parameter) in declaration.params.iter().enumerate() {
             if !matches!(parameter.ty, Type::Infer { .. }) {
                 continue;
@@ -1838,8 +1844,7 @@ impl<'a> Checker<'a> {
                 // A `return` of something the body already said is broken
                 // does not get told twice.
                 let told = self.diagnostics.iter().any(|done| {
-                    done.severity == dux_diag::Severity::Error
-                        && done.span == Some(*span)
+                    done.severity == dux_diag::Severity::Error && done.span == Some(*span)
                 });
                 if !told {
                     self.report(
@@ -3087,9 +3092,9 @@ impl<'a> Checker<'a> {
                     // when no local answers to it, and the one after is the
                     // function that lives there.
                     Expr::Field { base, name, .. } => match base.as_ref() {
-                        Expr::Ident { name: qualifier, .. }
-                            if self.lookup(qualifier).is_none() =>
-                        {
+                        Expr::Ident {
+                            name: qualifier, ..
+                        } if self.lookup(qualifier).is_none() => {
                             Some(format!("{qualifier}.{}", name.name))
                         }
                         _ => None,
@@ -5156,7 +5161,10 @@ impl<'a> Checker<'a> {
                             dux_diag::counted(args.len(), "argument"),
                         ),
                     )
-                    .with_note(format!("the value is a `{}`", Ty::Function { params, result }.name())),
+                    .with_note(format!(
+                        "the value is a `{}`",
+                        Ty::Function { params, result }.name()
+                    )),
                 );
                 for arg in args {
                     let _ = self.infer(arg);
@@ -7032,11 +7040,12 @@ impl<'a> Checker<'a> {
                     // A `fn` whose parameters were left unwritten is read
                     // only once some use has answered them — and a use may
                     // itself stand in a function still waiting.
-                    if !self.filled.contains_key(&format!("{}{}", self.home, function.name.name))
+                    if !self
+                        .filled
+                        .contains_key(&format!("{}{}", self.home, function.name.name))
                         && left_unwritten(function)
                     {
-                        self.deferred
-                            .push((self.home.clone(), function.clone()));
+                        self.deferred.push((self.home.clone(), function.clone()));
                         continue;
                     }
                     // A body is read with its own parameters in it: bounded
@@ -7244,8 +7253,16 @@ fn float_fold(op: BinaryOp, a: f64, b: f64) -> Option<Ty> {
 /// must be the same type, and what neither side knows the other does not
 /// contradict.
 fn shapes_agree(got: &Ty, want: &Ty) -> bool {
-    let (Ty::Function { params: mine, result: mine_answer },
-         Ty::Function { params: theirs, result: their_answer }) = (got, want)
+    let (
+        Ty::Function {
+            params: mine,
+            result: mine_answer,
+        },
+        Ty::Function {
+            params: theirs,
+            result: their_answer,
+        },
+    ) = (got, want)
     else {
         return false;
     };

@@ -1,0 +1,24 @@
+package gfx
+
+enum Tiny {
+    Gone,
+}
+
+enum Wide {
+    Swallowed,
+}
+
+impl From<Tiny, Wide> {
+    fn from(_t: Tiny) -> Wide {
+        return Wide::Swallowed
+    }
+}
+
+fn deep() -> Result<i32, Tiny> {
+    return Err(Tiny::Gone)
+}
+
+fn shallow() -> Result<i32, Wide> {
+    v := deep()?
+    return Ok(v)
+}

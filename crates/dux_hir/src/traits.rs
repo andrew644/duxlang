@@ -265,9 +265,11 @@ fn impl_block(
         diagnostics.push(
             Diagnostic::error(
                 code::PRIVATE,
-                format!("`{named}` is a private trait of another module"),
+                format!("`{named}` is a `private` trait of another package"),
             )
-            .with_note("a trait is implemented elsewhere only while it is not written `private trait`")
+            .with_note(
+                "a trait is implemented elsewhere only while it is not written `private trait`",
+            )
             .with_span(trait_name.span),
         );
     }
@@ -356,7 +358,7 @@ fn impl_block(
             Diagnostic::error(
                 code::ORPHAN_IMPL,
                 format!(
-                    "this module may not write `impl {named} for {}`",
+                    "this package may not write `impl {named} for {}`",
                     block.type_name.name
                 ),
             )

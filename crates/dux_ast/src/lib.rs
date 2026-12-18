@@ -1049,7 +1049,7 @@ pub struct TraitDecl {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ModuleDecl {
+pub struct NamespaceDecl {
     pub attributes: Vec<Attribute>,
     pub private: bool,
     pub name: Ident,
@@ -1079,7 +1079,7 @@ pub enum Decl {
     TypeAlias(TypeAliasDecl),
     Trait(TraitDecl),
     Impl(ImplDecl),
-    Module(ModuleDecl),
+    Namespace(NamespaceDecl),
     Extern(ExternBlock),
     Error { span: Span },
 }
@@ -1095,7 +1095,7 @@ impl Decl {
             Decl::Global(decl) => Some(&decl.name),
             Decl::TypeAlias(decl) => Some(&decl.name),
             Decl::Trait(decl) => Some(&decl.name),
-            Decl::Module(decl) => Some(&decl.name),
+            Decl::Namespace(decl) => Some(&decl.name),
             Decl::Impl(_) | Decl::Extern(_) | Decl::Error { .. } => None,
         }
     }
@@ -1110,7 +1110,7 @@ impl Decl {
             Decl::TypeAlias(decl) => decl.span,
             Decl::Trait(decl) => decl.span,
             Decl::Impl(decl) => decl.span,
-            Decl::Module(decl) => decl.span,
+            Decl::Namespace(decl) => decl.span,
             Decl::Extern(decl) => decl.span,
             Decl::Error { span } => *span,
         }
@@ -1123,7 +1123,7 @@ impl Decl {
             Decl::Enum(decl) => &decl.attributes,
             Decl::Const(decl) => &decl.attributes,
             Decl::Global(decl) => &decl.attributes,
-            Decl::Module(decl) => &decl.attributes,
+            Decl::Namespace(decl) => &decl.attributes,
             Decl::Trait(decl) => &decl.attributes,
             Decl::Extern(decl) => &decl.attributes,
             Decl::TypeAlias(_) | Decl::Impl(_) | Decl::Error { .. } => &[],
@@ -1160,7 +1160,7 @@ impl Program {
     fn collect_scoped<'a>(decls: &'a [Decl], home: &str, out: &mut Vec<Scoped<'a>>) {
         for decl in decls {
             match decl {
-                Decl::Module(module) => {
+                Decl::Namespace(module) => {
                     // The module itself is a declaration too: `mod c;` says
                     // nothing else, and a module with a body still names the
                     // place its contents live.
@@ -1244,7 +1244,7 @@ impl Program {
         if !homes.is_empty() {
             for home in homes.split('.') {
                 decls = decls.iter_mut().find_map(|decl| match decl {
-                    Decl::Module(namespace) if namespace.name.name == home => {
+                    Decl::Namespace(namespace) if namespace.name.name == home => {
                         Some(&mut namespace.decls)
                     }
                     _ => None,
@@ -1261,7 +1261,7 @@ impl Program {
         let mut decls = &self.decls;
         for home in homes.split('.') {
             decls = decls.iter().find_map(|decl| match decl {
-                Decl::Module(namespace) if namespace.name.name == home => Some(&namespace.decls),
+                Decl::Namespace(namespace) if namespace.name.name == home => Some(&namespace.decls),
                 _ => None,
             })?;
         }

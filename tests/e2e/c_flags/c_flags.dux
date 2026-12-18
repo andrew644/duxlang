@@ -5,7 +5,7 @@ package main
 // expression is computed twice — once by clang in `cf_ledger`, once here.
 
 #[c_include("cflags.h")]
-mod cf;
+namespace cf;
 
 fn main() {
     println($"read={cf.CF_READ} write={cf.CF_WRITE} low={cf.CF_LOW}")

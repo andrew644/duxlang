@@ -33,7 +33,7 @@ impl Decl {
                     method.name_the_anonymous();
                 }
             }
-            Decl::Module(module) => {
+            Decl::Namespace(module) => {
                 for decl in &mut module.decls {
                     decl.name_the_anonymous();
                 }

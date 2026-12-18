@@ -1,9 +1,0 @@
-//@expect-error E0005
-//@stderr a quoted path is an `import`, not a `mod`
-package main
-
-mod "std/strings"
-
-fn main() {
-    println("ok")
-}

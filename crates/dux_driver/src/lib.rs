@@ -1,6 +1,6 @@
 use dux_ast::{
-    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, MatchArm, MatchBody, ModuleDecl,
-    Pattern, Program, Stmt, Type,
+    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, MatchArm, MatchBody,
+    NamespaceDecl, Pattern, Program, Stmt, Type,
 };
 use dux_codegen::{CompiledModule, OptLevel, Options};
 use dux_diag::{code, render, similar_name, Diagnostic, Severity};
@@ -326,7 +326,7 @@ fn highest_closure(program: &dux_ast::Program) -> usize {
                         }
                     }
                 }
-                dux_ast::Decl::Module(namespace) => scan(&namespace.decls, highest),
+                dux_ast::Decl::Namespace(namespace) => scan(&namespace.decls, highest),
                 _ => {}
             }
         }
@@ -856,7 +856,7 @@ fn load_packages(
             }
             decls.append(&mut file.program.decls);
         }
-        namespaces.push(Decl::Module(ModuleDecl {
+        namespaces.push(Decl::Namespace(NamespaceDecl {
             attributes: Vec::new(),
             private: false,
             name: Ident {
@@ -1666,7 +1666,7 @@ fn fill_c_modules(
     let mut units: Vec<CUnit> = Vec::new();
     let mut doors: Vec<(Vec<String>, Vec<String>, dux_source::Span, String)> = Vec::new();
     for decl in &mut program.decls {
-        if let Decl::Module(module) = decl {
+        if let Decl::Namespace(module) = decl {
             fill_module(
                 module,
                 entry,
@@ -1689,7 +1689,7 @@ fn fill_c_modules(
 /// the whole view of the C the library was written against.
 #[allow(clippy::too_many_arguments)]
 fn fill_module(
-    module: &mut ModuleDecl,
+    module: &mut NamespaceDecl,
     entry: &Path,
     home: &Path,
     spelled: &str,
@@ -1708,7 +1708,7 @@ fn fill_module(
         .collect();
     if headers.is_empty() {
         for decl in &mut module.decls {
-            if let Decl::Module(inner) = decl {
+            if let Decl::Namespace(inner) = decl {
                 let nested = format!("{spelled}{}.", module.name.name);
                 fill_module(
                     inner,
@@ -1783,7 +1783,7 @@ fn fill_module(
             .with_span(module.name.span)
             .with_related(*first_span, "the first import of these headers is here")
             .with_help(
-                "two imports of one header spell two distinct types; let one module \
+                "two namespaces of one header spell two distinct types; let one package \
                  hold the `#[c_include]` and the other `import` that module",
             ),
         );
@@ -1870,7 +1870,7 @@ fn libraries(program: &Program, entry: &Path) -> Vec<String> {
         }
     }
     for entry in program.scoped() {
-        let Decl::Module(module) = entry.decl else {
+        let Decl::Namespace(module) = entry.decl else {
             continue;
         };
         for attribute in &module.attributes {

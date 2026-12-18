@@ -1,0 +1,5 @@
+package shapes
+
+struct Vec3 {
+    x: i32,
+}

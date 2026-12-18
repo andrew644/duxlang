@@ -1,0 +1,5 @@
+package show
+
+trait Show {
+    fn show(self) -> i32
+}

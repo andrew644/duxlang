@@ -188,16 +188,16 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out.push_str(&format!("{pad}}}\n"));
             out
         }
-        Decl::Module(decl) => {
+        Decl::Namespace(decl) => {
             let head = format!(
                 "{}{}",
                 dump_attributes(&decl.attributes),
                 dump_private(decl.private)
             );
             if decl.decls.is_empty() {
-                return format!("{pad}{head}mod {};\n", decl.name.name);
+                return format!("{pad}{head}namespace {};\n", decl.name.name);
             }
-            let mut out = format!("{pad}{head}mod {} {{\n", decl.name.name);
+            let mut out = format!("{pad}{head}namespace {} {{\n", decl.name.name);
             for inner in &decl.decls {
                 out.push_str(&dump_decl(inner, level + 1));
             }

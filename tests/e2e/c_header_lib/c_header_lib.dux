@@ -6,7 +6,7 @@ package main
 // float C has — `long double` — crosses as `c_long_double`, whole.
 
 #[c_include("cedge.h")]
-mod edge;
+namespace edge;
 
 fn main() {
     println($"service={}", edge.cedge_service(2))

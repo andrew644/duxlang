@@ -2,15 +2,7 @@
 //@stderr `vault.secret` is `private` to `vault`
 package main
 
-mod vault {
-    private fn secret() -> i32 {
-        return 42
-    }
-
-    fn shown() -> i32 {
-        return secret()
-    }
-}
+import vault
 
 fn main() {
     println($"{}", vault.shown())

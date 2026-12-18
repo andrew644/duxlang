@@ -1,0 +1,9 @@
+package vault
+
+fn shown() -> i32 {
+    return secret()
+}
+
+private fn secret() -> i32 {
+    return 42
+}

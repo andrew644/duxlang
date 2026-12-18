@@ -88,7 +88,7 @@ impl Lift {
                         self.expression(value, &mut Vec::new(), &mut added);
                     }
                 }
-                Decl::Module(namespace) => self.decls(&mut namespace.decls),
+                Decl::Namespace(namespace) => self.decls(&mut namespace.decls),
                 _ => {}
             }
         }
@@ -228,9 +228,7 @@ impl Lift {
                 // A `fn` written where a value goes and says nothing about
                 // what it answers leaves the answer for the place it lands
                 // in, or for its own `return`s, to say.
-                return_ty: Some(
-                    std::mem::take(return_ty).unwrap_or(Type::Infer { span: place }),
-                ),
+                return_ty: Some(std::mem::take(return_ty).unwrap_or(Type::Infer { span: place })),
                 has_body: true,
                 body,
                 span: place,

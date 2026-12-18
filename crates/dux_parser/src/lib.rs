@@ -1,7 +1,7 @@
 use dux_ast::{
     AssignOp, Attribute, AttributeArgument, BinaryOp, Block, ConstDecl, Decl, EnumDecl, Expr,
     ExternBlock, Field, FieldPattern, FnDecl, ForKind, GlobalDecl, Ident, ImplDecl, Import,
-    InterpolationPart, MatchArm, MatchBody, ModuleDecl, Param, Pattern, Program, Stmt, StrKind,
+    InterpolationPart, MatchArm, MatchBody, NamespaceDecl, Param, Pattern, Program, Stmt, StrKind,
     StructDecl, TraitDecl, Type, TypeAliasDecl, TypeParam, UnaryOp, Variant, VariantBody,
 };
 use dux_diag::Diagnostic;
@@ -47,6 +47,16 @@ struct Parser<'a> {
     cursor: usize,
     last_span: Span,
     diagnostics: Vec<Diagnostic>,
+}
+
+/// One file of source, lexed and parsed together. For the tools and tests
+/// that work below a driver and have no directory to read: the `SourceMap`
+/// is built and dropped with it, so nothing here outlives the call.
+pub fn parse_text(name: &str, text: &str) -> Parsed {
+    let mut sources = SourceMap::new();
+    let file = sources.add(name, text);
+    let lexed = dux_lexer::lex(&sources, file);
+    parse(&sources, &lexed.tokens)
 }
 
 pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
@@ -290,7 +300,7 @@ impl<'a> Parser<'a> {
                         | Keyword::Type
                         | Keyword::Trait
                         | Keyword::Impl
-                        | Keyword::Mod
+                        | Keyword::Namespace
                         | Keyword::Extern
                 )) | Some(TokenKind::Punct(Punct::Hash))
             );
@@ -313,10 +323,9 @@ impl<'a> Parser<'a> {
             TokenKind::Keyword(Keyword::Type) => Decl::TypeAlias(self.type_alias()),
             TokenKind::Keyword(Keyword::Trait) => Decl::Trait(self.trait_decl(attributes)),
             TokenKind::Keyword(Keyword::Impl) => Decl::Impl(self.impl_block()),
-            TokenKind::Keyword(Keyword::Mod) if self.path_written_for_a_module() => {
-                self.mod_named_by_its_path()
+            TokenKind::Keyword(Keyword::Namespace) => {
+                Decl::Namespace(self.namespace_decl(attributes))
             }
-            TokenKind::Keyword(Keyword::Mod) => Decl::Module(self.module_decl(attributes)),
             TokenKind::Keyword(Keyword::Extern) => Decl::Extern(self.extern_block(attributes)),
             TokenKind::Keyword(Keyword::Import) => {
                 let token = self.peek().clone();
@@ -339,7 +348,7 @@ impl<'a> Parser<'a> {
                 Decl::TypeAlias(alias) => alias.private = true,
                 Decl::Trait(definition) => definition.private = true,
                 Decl::Impl(impl_block) => impl_block.private = true,
-                Decl::Module(module) => module.private = true,
+                Decl::Namespace(module) => module.private = true,
                 Decl::Extern(block) => block.private = true,
                 Decl::Error { .. } => {}
             }
@@ -1133,74 +1142,41 @@ impl<'a> Parser<'a> {
 
     /// Whether the word after `mod` is a quoted path, which is an `import`
     /// wearing another language's word.
-    fn path_written_for_a_module(&self) -> bool {
-        matches!(
-            self.peek_at(1).map(|token| token.kind),
-            Some(TokenKind::Str | TokenKind::RawStr | TokenKind::CString)
-        )
-    }
-
-    /// `mod "std/strings"`: the file is wanted, the word is not. The line is
-    /// swallowed so the declarations after it read whole.
-    fn mod_named_by_its_path(&mut self) -> Decl {
+    /// `#[c_include("time.h")] namespace clock;`: the name C's declarations
+    /// are kept under. A namespace is a name and its attributes and nothing
+    /// else -- what fills it is answered by the headers, not by the file.
+    fn namespace_decl(&mut self, attributes: Vec<Attribute>) -> NamespaceDecl {
         let start = self.peek().span;
         self.bump();
-        let path = self.peek().clone();
-        self.bump();
-        self.diagnostics.push(
-            Diagnostic::error(
-                CODE_UNEXPECTED_TOKEN,
-                "`mod` names a C module; it takes no quoted path",
-            )
-            .with_span(path.span)
-            .with_label("`mod` names a C module to link")
-            .with_help("a Dux package is brought in with `import`: `import std.strings`"),
+        let name = self.expect_ident("the namespace's name");
+        let end = self.expect_punct(
+            Punct::Semicolon,
+            "expected `;` after the namespace name: `namespace clock;`",
         );
-        if self.at_punct(Punct::Semicolon) {
-            self.bump();
+        if !attributes
+            .iter()
+            .any(|attribute| matches!(attribute.name.as_str(), "c_include" | "c_link" | "c_define"))
+        {
+            let token = self.peek().clone();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    CODE_UNEXPECTED_TOKEN,
+                    "a namespace is the name C's declarations answer to",
+                )
+                .with_span(start.merge(name.span))
+                .with_label("this namespace promises no header")
+                .with_help(
+                    "write `#[c_include(\"time.h\")]` above it, or make a package: \
+                     `package clock` at the top of a file",
+                ),
+            );
+            let _ = token;
         }
-        Decl::Error {
-            span: start.merge(path.span),
-        }
-    }
-
-    fn module_decl(&mut self, attributes: Vec<Attribute>) -> ModuleDecl {
-        let start = self.peek().span;
-        self.bump();
-        let name = self.expect_ident("module name");
-        let mut decls = Vec::new();
-        let end = if self.at_punct(Punct::LBrace) {
-            self.bump();
-            while !self.at_punct(Punct::RBrace) && !self.at_end() {
-                let before = self.cursor;
-                let attributes = self.attributes();
-                match self.declaration(attributes) {
-                    Some(decl) => decls.push(decl),
-                    None => {
-                        let token = self.peek().clone();
-                        self.error(
-                            &token,
-                            "a module holds declarations: `fn`, `struct`, `enum`, `const`, `global`, `type` or `impl`",
-                        );
-                        self.recover_to_top_level();
-                    }
-                }
-                if self.cursor == before {
-                    self.bump();
-                }
-            }
-            self.expect_punct(Punct::RBrace, "expected `}` to close the module")
-        } else {
-            self.expect_punct(
-                Punct::Semicolon,
-                "expected `;` or `{` after the module name",
-            )
-        };
-        ModuleDecl {
+        NamespaceDecl {
             attributes,
             private: false,
             name,
-            decls,
+            decls: Vec::new(),
             span: start.merge(end),
         }
     }
@@ -3691,6 +3667,10 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         "switch" | "case" | "unless" => {
             Some("a value is answered arm by arm with `match`: `match value { other => ... }`")
         }
+        "mod" | "module" => Some(
+            "a C namespace is written `#[c_include(\"time.h\")] namespace time;`, and a \
+             Dux package is the name at the top of a file",
+        ),
         "pub" | "public" | "export" => Some(
             "a name reaches every package that imports the one that wrote it; write \
              `private` to keep one to itself",
@@ -3698,7 +3678,7 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         "use" | "using" | "include" | "require" => {
             Some("a package is brought in with `import`: `import std.strings`")
         }
-        "namespace" | "module" | "package_name" => {
+        "package_name" => {
             Some("a package is a name, and it is brought in with `import`: `import std.strings`")
         }
         _ => None,
@@ -3862,7 +3842,7 @@ mod tests {
     #[test]
     fn a_declaration_is_open_until_it_says_private() {
         let (program, diagnostics) = parse_text(
-            "private fn hidden() -> i32 {\n    return 1\n}\nprivate struct Hold {\n    v: i32,\n}\nprivate enum Side {\n    A,\n}\nprivate const K: i32 = 2\nprivate global g: i32 = 0\nprivate type Word = i32\nprivate mod inner {\n}\nprivate extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] private fn attributed() -> i32 {\n    return 2\n}\nprivate #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn open() {\n}\n",
+            "private fn hidden() -> i32 {\n    return 1\n}\nprivate struct Hold {\n    v: i32,\n}\nprivate enum Side {\n    A,\n}\nprivate const K: i32 = 2\nprivate global g: i32 = 0\nprivate type Word = i32\n#[c_include(\"legacy.h\")] private namespace inner;\nprivate extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] private fn attributed() -> i32 {\n    return 2\n}\nprivate #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn open() {\n}\n",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let kept = program
@@ -3875,7 +3855,7 @@ mod tests {
                 Decl::Const(definition) => definition.private,
                 Decl::Global(variable) => variable.private,
                 Decl::TypeAlias(alias) => alias.private,
-                Decl::Module(module) => module.private,
+                Decl::Namespace(module) => module.private,
                 Decl::Extern(block) => block.private,
                 Decl::Trait(definition) => definition.private,
                 Decl::Impl(_) | Decl::Error { .. } => false,
@@ -4737,24 +4717,45 @@ struct Block {
     }
 
     #[test]
-    fn a_module_body_holds_the_declarations_it_was_given() {
-        let (program, diagnostics) = parse_text(
-            "mod math {\n    fn sqrt(x: f64) -> f64 { return x }\n\n    struct Meters { v: f64 }\n}\n\nmod c;\n",
-        );
+    fn a_namespace_is_a_name_and_its_attributes_and_nothing_else() {
+        let (program, diagnostics) =
+            parse_text("#[c_include(\"time.h\")]\n#[c_link(\"c\")]\nnamespace clock;\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let Decl::Module(decl) = &program.decls[0] else {
-            panic!("a module")
+        let Decl::Namespace(decl) = &program.decls[0] else {
+            panic!("a namespace")
         };
-        assert_eq!((decl.name.name.as_str(), decl.decls.len()), ("math", 2));
-        let Decl::Module(forward) = &program.decls[1] else {
-            panic!("a forward-declared namespace")
-        };
+        assert_eq!(decl.name.name, "clock");
         assert!(
-            forward.decls.is_empty(),
-            "`mod c;` says the namespace exists and nothing more"
+            decl.decls.is_empty(),
+            "the headers answer what a namespace holds, not the file"
+        );
+        assert_eq!(decl.attributes.len(), 2, "{:?}", decl.attributes);
+    }
+
+    #[test]
+    fn a_namespace_that_promises_no_header_is_refused() {
+        let (_, diagnostics) = parse_text("namespace clock;\n");
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.label
+                    .as_deref()
+                    .is_some_and(|label| label.contains("promises no header"))
+            }),
+            "{diagnostics:?}"
         );
     }
 
+    #[test]
+    fn the_word_mod_says_how_a_namespace_is_written_now() {
+        let (_, diagnostics) = parse_text("mod clock;\n");
+        assert!(
+            diagnostics.iter().any(|d| d
+                .help
+                .as_ref()
+                .is_some_and(|help| help.contains("namespace time;"))),
+            "the advice should say what to write instead: {diagnostics:?}"
+        );
+    }
     #[test]
     fn an_impl_block_can_be_written_over_parameters() {
         let (program, diagnostics) = parse_text(

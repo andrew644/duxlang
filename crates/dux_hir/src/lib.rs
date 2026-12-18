@@ -255,7 +255,7 @@ impl<'a> Resolver<'a> {
                 Decl::TypeAlias(decl) => {
                     self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
                 }
-                Decl::Module(decl) => self.namespace(&named(&decl.name.name), decl.name.span),
+                Decl::Namespace(decl) => self.namespace(&named(&decl.name.name), decl.name.span),
                 Decl::Const(decl) => self.declare(
                     &named(&decl.name.name),
                     Item::Callable(Callable::Opaque),

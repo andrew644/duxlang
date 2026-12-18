@@ -1,0 +1,10 @@
+package other
+
+import shapes
+import show
+
+impl show.Show for shapes.Vec3 {
+    fn show(self) -> i32 {
+        return self.x
+    }
+}

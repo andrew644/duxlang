@@ -5,7 +5,7 @@ package main
 // compare against its values.
 
 #[c_include("c_enum.h")]
-mod ce;
+namespace ce;
 
 fn main() {
     s: ce.cstatus = ce.c_flip(-1)

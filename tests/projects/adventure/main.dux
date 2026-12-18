@@ -7,7 +7,7 @@ package main
 import greet
 
 #[c_include("zlib.h")]
-mod z;
+namespace z;
 
 fn main() {
     word := greet.hello("adventure")

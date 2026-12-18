@@ -1,0 +1,13 @@
+package vault
+
+// Kept at home: nobody outside says these names, and the vault is free to
+// change them.
+private const MASK: i32 = 0xF
+
+private fn seed() -> i32 {
+    return 40
+}
+
+fn shown() -> i32 {
+    return seed() + MASK
+}
