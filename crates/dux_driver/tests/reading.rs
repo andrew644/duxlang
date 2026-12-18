@@ -1,4 +1,4 @@
-use dux_diag::{code, Diagnostic, Severity};
+use dux_diag::{code, Severity};
 use dux_driver::analyze;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

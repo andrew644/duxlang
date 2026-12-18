@@ -43,13 +43,6 @@ fn twice(x: i32) -> i32 {
 }
 ";
 
-fn completed(source: &str) -> String {
-    match source.contains("fn main") {
-        true => source.to_string(),
-        false => format!("{source}\nfn main() {{ return }}\n"),
-    }
-}
-
 fn reported(pieces: &[(&str, &str)]) -> Vec<Diagnostic> {
     let mut program = gathered(pieces);
     let mut diagnostics = resolve(&program).diagnostics;
