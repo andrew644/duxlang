@@ -1,0 +1,9 @@
+//@expect-error E0110
+//@stderr `ledger` is a package this file did not import
+package main
+
+import game
+
+fn main() {
+    println($"{game.walk()}")
+}

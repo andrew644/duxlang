@@ -1,0 +1,10 @@
+//@expect-error E0110
+//@stderr cannot find `book` in this scope
+package main
+
+import ledger as book
+import game
+
+fn main() {
+    println($"{book.total()} {game.walk()}")
+}

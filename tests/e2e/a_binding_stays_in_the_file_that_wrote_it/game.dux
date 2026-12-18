@@ -1,0 +1,7 @@
+package game
+
+import ledger
+
+fn walk() -> i32 {
+    return book.total()
+}

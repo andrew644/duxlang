@@ -1,0 +1,7 @@
+package ledger
+
+const TAX: i32 = 7
+
+fn total() -> i32 {
+    return 40 + TAX
+}

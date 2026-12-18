@@ -368,3 +368,90 @@ fn a_file_that_writes_a_std_package_name_is_refused() {
         "`std` is the standard library's name space to give: {reported:?}"
     );
 }
+
+#[test]
+fn a_word_written_shorter_reaches_types_and_patterns_too() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\
+             import ledger as book\n\
+             \n\
+             fn main() {\n    \
+                 row := book.Row { count: 2 }\n    \
+                 println($\"{}\", shown(row))\n    \
+                 match book.Shade::Red {\n        \
+                     book.Shade::Red => println($\"{}\", 1),\n        \
+                     book.Shade::Blue => println($\"{}\", 2),\n    \
+                 }\n\
+             }\n\
+             \n\
+             fn shown(row: book.Row) -> i32 {\n    \
+                 return row.count\n\
+             }\n",
+        ),
+        (
+            "ledger.dux",
+            "package ledger\n\
+             \n\
+             struct Row {\n    \
+                 count: i32,\n\
+             }\n\
+             \n\
+             enum Shade {\n    \
+                 Red,\n    \
+                 Blue,\n\
+             }\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        Vec::<String>::new(),
+        "the file says `book` and every name written through it means `ledger`"
+    );
+}
+
+#[test]
+fn a_package_word_a_file_never_wrote_is_said_there() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nimport game\n\nfn main() {\n    println($\"{}\", game.walk())\n}\n",
+        ),
+        (
+            "game.dux",
+            "package game\n\nfn walk() -> i32 {\n    return ledger.total()\n}\n",
+        ),
+        (
+            "ledger.dux",
+            "package ledger\n\nfn total() -> i32 {\n    return 40\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        vec!["`ledger` is a package this file did not import".to_string()],
+        "`game` did not write that import, and no other file may write it for it"
+    );
+}
+
+#[test]
+fn a_package_reaches_its_own_names_the_way_it_says_them() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nimport game\n\nfn main() {\n    println($\"{}\", game.walk())\n}\n",
+        ),
+        (
+            "game.dux",
+            "package game\n\nfn walk() -> i32 {\n    return game.seen() + 1\n}\n\nfn seen() -> i32 {\n    return 41\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    assert_eq!(
+        errors(&analyzed.diagnostics),
+        Vec::<String>::new(),
+        "a package's own files may say its name: nothing else has to"
+    );
+}

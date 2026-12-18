@@ -1,0 +1,11 @@
+package game
+
+import ledger
+
+fn walk() -> i32 {
+    return game.seen() + ledger.row()
+}
+
+fn seen() -> i32 {
+    return 1
+}

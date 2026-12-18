@@ -1,0 +1,5 @@
+package game
+
+fn walk() -> i32 {
+    return ledger.total()
+}

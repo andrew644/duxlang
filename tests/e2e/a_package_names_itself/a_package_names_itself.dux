@@ -1,0 +1,11 @@
+package main
+
+import game
+
+fn main() {
+    println($"{game.walk() + main.twice(2)}")
+}
+
+fn twice(n: i32) -> i32 {
+    return n + n
+}

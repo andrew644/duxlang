@@ -1,0 +1,12 @@
+package main
+
+import std.strings as s
+
+fn main() {
+    if s.contains("duxc", "ux") {
+        println("held")
+    }
+    if s.less("apple", "pear") {
+        println("ordered")
+    }
+}

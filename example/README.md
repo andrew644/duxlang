@@ -68,7 +68,9 @@ Decided across two review rounds, written down so a disagreement is easy to poin
 15a. **A package is a name a file writes for itself** — `package game.render` on its first line,
     the dots being only how a person reads it. A build gathers the program's directory and every
     `--deps` root, so `import std.strings` names a package it already read; `as text` binds another
-    word for it. A name is open unless it says `private`, which keeps it in the package that wrote
+    word for it, in the file that wrote it and nowhere else. A package's own files may say the
+    package's own word: inside `std.strings`, `strings.less(..)` is the function written there.
+    A name is open unless it says `private`, which keeps it in the package that wrote
     it. `std` is the standard library's to give. A C header's declarations answer to a
     `namespace`, written with the `#[c_include]` above it — there is no `mod` and no `pub` anymore,
     and an old one written in a file is answered with what to write now.

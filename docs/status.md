@@ -151,9 +151,10 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   program's directory and everything under it, plus every `--deps` root and the
   manifest's `[deps]`; the headers those files write are the whole set of names an
   import may reach, and there is no path to resolve and no cycle to look for. What a
-  package declares is known as `shapes.Size`, `shapes.area`, `shapes.LIMIT` — inside
-  the package the same names are bare — and `import gfx.shapes as shapes` chooses the
-  word that qualifies them. A name is open unless it says `private`, which keeps it in
+  package declares is known as `shapes.Size`, `shapes.area`, `shapes.LIMIT` — its own
+  files may say `shapes` too, and bare names reach them as well — and
+  `import gfx.shapes as shapes` chooses the word *that file* qualifies them with: no
+  other file of the program sees the alias. A name is open unless it says `private`, which keeps it in
   the package that wrote it; `std` is the standard library's to give, so a program that
   writes `package std.anything` is refused (D53). What waits: `private` marking a
   variant, a method or a field.

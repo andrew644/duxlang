@@ -1,6 +1,6 @@
-use dux_ast::Program;
+use dux_ast::{Imports, Program};
 use dux_diag::Diagnostic;
-use dux_hir::resolve;
+use dux_hir::resolve_imports;
 use dux_source::SourceMap;
 use std::path::PathBuf;
 
@@ -62,7 +62,26 @@ fn diagnose(source: &str) -> Vec<Diagnostic> {
         "fixture must parse: {:?}",
         parsed.diagnostics
     );
-    resolve(&parsed.program).diagnostics
+    let mut program = parsed.program;
+    resolve_reached(&mut program).diagnostics
+}
+
+/// Resolve a program the way a build does: the words its imports wrote reached
+/// a package, and each package is one word — its own (D53). A test's names all
+/// belong to one file, so one table says everything that file wrote.
+fn resolve_reached(program: &mut Program) -> dux_hir::Resolution {
+    let mut reaches = Imports::default();
+    let own = program
+        .package
+        .clone()
+        .map(|name| name.name)
+        .unwrap_or_else(|| "main".to_string());
+    reaches.home_of(dux_source::FileId(0), &own, "");
+    for import in &program.imports {
+        reaches.write(import.span.file, import.binding(), &import.package);
+        reaches.hold(&import.package);
+    }
+    resolve_imports(program, &reaches)
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
@@ -564,10 +583,14 @@ fn parsed_file(path: &std::path::Path) -> dux_parser::Parsed {
 
 /// A directory gathered the way a build gathers it: the entry file's own
 /// declarations at the front, every other `package main` file merged in beside
-/// them, and each package an import names arriving under the word that import
-/// wrote. A program is one directory, and resolving a file of it alone would
+/// them, and each package an import names arriving under the package's own
+/// word. A program is one directory, and resolving a file of it alone would
 /// say `main` is missing.
-fn gathered(entry: &std::path::Path) -> Program {
+///
+/// The table that comes back says what the files wrote; every file of a test
+/// directory shares one file number, so it records bindings and nothing else —
+/// which files may name which packages is the driver's business to say.
+fn gathered(entry: &std::path::Path) -> (Program, Imports) {
     let mut program = parsed_file(entry).program;
     let here = entry.parent().expect("a program is a directory");
     let mut siblings: Vec<PathBuf> = std::fs::read_dir(here)
@@ -579,7 +602,7 @@ fn gathered(entry: &std::path::Path) -> Program {
         .collect();
     siblings.sort();
     let mut held: std::collections::BTreeMap<String, Vec<dux_ast::Decl>> = Default::default();
-    let mut seen: std::collections::HashSet<(String, String)> = Default::default();
+    let mut seen: std::collections::HashSet<String> = Default::default();
     let mut imports: Vec<(dux_ast::Import, dux_source::Span)> = Vec::new();
     let mut read = siblings.clone();
     read.push(entry.to_path_buf());
@@ -602,9 +625,11 @@ fn gathered(entry: &std::path::Path) -> Program {
         }
         held.insert(package, parsed.program.decls);
     }
+    let mut reaches = Imports::default();
     for (import, span) in imports {
-        let binding = import.binding().to_string();
-        if !seen.insert((import.package.clone(), binding.clone())) {
+        reaches.write(dux_source::FileId(0), import.binding(), &import.package);
+        let own = dux_ast::own_word(&import.package).to_string();
+        if !seen.insert(own.clone()) {
             continue;
         }
         let Some(decls) = held.get(&import.package) else {
@@ -615,15 +640,12 @@ fn gathered(entry: &std::path::Path) -> Program {
             .push(dux_ast::Decl::Namespace(dux_ast::NamespaceDecl {
                 attributes: Vec::new(),
                 private: false,
-                name: dux_ast::Ident {
-                    name: binding,
-                    span,
-                },
+                name: dux_ast::Ident { name: own, span },
                 decls: decls.clone(),
                 span,
             }));
     }
-    program
+    (program, reaches)
 }
 
 /// The programs of a directory: each is a directory holding the file it is
@@ -661,9 +683,9 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
         if !blocking.is_empty() {
             continue;
         }
-        let mut program = gathered(&path);
+        let (mut program, reaches) = gathered(&path);
         program.decls = prelude_decls().into_iter().chain(program.decls).collect();
-        let diagnostics = resolve(&program).diagnostics;
+        let diagnostics = resolve_imports(&mut program, &reaches).diagnostics;
         if !diagnostics.is_empty() {
             offenders.push(format!(
                 "{}: {:?}",

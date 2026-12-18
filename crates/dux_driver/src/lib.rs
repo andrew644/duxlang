@@ -1,5 +1,5 @@
 use dux_ast::{
-    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, MatchArm, MatchBody,
+    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, Imports, MatchArm, MatchBody,
     NamespaceDecl, Pattern, Program, Stmt, Type,
 };
 use dux_codegen::{CompiledModule, OptLevel, Options};
@@ -185,9 +185,16 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
         &mut diagnostics,
         &mut highest,
     );
+    // Every file belongs to a package, and a package's own files may name it
+    // (D53). The package the program is built from sits at the top of the
+    // program, so what its files name is not filed under a word at all.
+    let mut reaches = Imports::default();
+    reaches.home_of(file, &own, "");
+    build.tell_names(&own, &mut reaches);
     // An import brings a package in beside the one that was named, and what it
-    // brings is a namespace: the declarations arrive under the name the import
-    // wrote, so `import std.math` makes `math.sqrt` mean something.
+    // brings is a namespace under the package's own word: `import std.math`
+    // makes `math.sqrt` mean something, and `import std.math as m` says how
+    // one file reaches it, not what the program calls it.
     let mut imported = load_packages(
         &build,
         &own,
@@ -195,12 +202,26 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
         &mut program,
         &mut diagnostics,
         &mut highest,
+        &mut reaches,
     );
     program.decls.append(&mut imported);
-    // A `#[c_include("...")] mod ns;` keeps its promise the slow way: the
-    // header is read here, once, and the namespace fills with the Dux
+    // A `#[c_include("...")] namespace ns;` keeps its promise the slow way:
+    // the header is read here, once, and the namespace fills with the Dux
     // declarations the mapping table writes. From this point the importer's
     // output travels the same road as any other module body, because it is.
+    // Such a namespace is a header spoken in Dux, not a package: its word is
+    // set aside, so the rule about package words does not speak over it.
+    for decl in &program.decls {
+        if let Decl::Namespace(namespace) = decl {
+            if namespace
+                .attributes
+                .iter()
+                .any(|attribute| attribute.name.starts_with("c_"))
+            {
+                reaches.aside(&namespace.name.name);
+            }
+        }
+    }
     let mut c_namespaces = Vec::new();
     let c_units = fill_c_modules(
         path,
@@ -220,7 +241,7 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
         .iter()
         .all(|d| d.severity != Severity::Error || d.code == code::UNSUPPORTED_IN_BUILD);
     if syntax_clean {
-        let resolved = dux_hir::resolve(&program);
+        let resolved = dux_hir::resolve_imports(&mut program, &reaches);
         // A test file has no `main` of its own — the harness brings one — so
         // the missing entry point must not silence the type checker, which is
         // the same gate for `duxc test` as for `duxc build`.
@@ -647,6 +668,27 @@ struct Build {
 }
 
 impl Build {
+    /// What each file of this build belongs to. A package's own files may name
+    /// it (D53), and every package read off disk arrives as a namespace under
+    /// its own word — except the package the program is built from, whose
+    /// declarations are the top of the program and are filed under nothing.
+    fn tell_names(&self, own: &str, reaches: &mut Imports) {
+        let carried = self.carries.keys().copied();
+        for package in self.written.keys().map(String::as_str).chain(carried) {
+            reaches.hold(package);
+        }
+        for (package, read) in &self.written {
+            let filed_under = if package == own {
+                ""
+            } else {
+                dux_ast::own_word(package)
+            };
+            for file in &read.files {
+                reaches.home_of(file.file, package, filed_under);
+            }
+        }
+    }
+
     fn with_standard_library(roots: Vec<PathBuf>) -> Build {
         let carries = dux_std::packages()
             .into_iter()
@@ -826,6 +868,7 @@ fn load_packages(
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
     highest: &mut usize,
+    reaches: &mut Imports,
 ) -> Vec<Decl> {
     let mut queue: VecDeque<(Import, String)> = program
         .imports
@@ -835,6 +878,7 @@ fn load_packages(
         .collect();
     let mut held: HashMap<String, Vec<Decl>> = HashMap::new();
     let mut bound: HashSet<(String, String)> = HashSet::new();
+    let mut delivered: HashMap<String, (String, Span)> = HashMap::new();
     let mut namespaces = Vec::new();
     while let Some((import, importer)) = queue.pop_front() {
         if import.package == importer {
@@ -849,6 +893,10 @@ fn load_packages(
             continue;
         }
         let binding = import.binding().to_string();
+        // The word belongs to the file that wrote it, and the package it
+        // stands for is one this build holds, which is what tells a package
+        // the file never imported from a name that answers nothing.
+        reaches.write(import.span.file, &binding, &import.package);
         if bound.contains(&(import.package.clone(), binding.clone())) {
             continue;
         }
@@ -861,8 +909,14 @@ fn load_packages(
                     continue;
                 };
                 diagnostics.extend(package.pending.drain(..));
+                reaches.hold(&import.package);
                 let mut decls = Vec::new();
                 for file in &mut package.files {
+                    reaches.home_of(
+                        file.file,
+                        &import.package,
+                        dux_ast::own_word(&import.package),
+                    );
                     diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
                     *highest = (*highest).max(highest_closure(&file.program));
                     for nested in file.program.imports.iter().cloned() {
@@ -874,11 +928,31 @@ fn load_packages(
                 decls
             }
         };
+        // The package arrives under its own word, once however many files
+        // reached it. Two packages whose names end alike would be written
+        // under one word, which is what they were not told.
+        let own = dux_ast::own_word(&import.package).to_string();
+        if let Some((other, first)) = delivered.get(&own) {
+            if *other != import.package {
+                diagnostics.push(
+                    Diagnostic::error(
+                        code::DUPLICATE_DEFINITION,
+                        format!("two packages answer to `{own}`"),
+                    )
+                    .with_span(import.span)
+                    .with_label(format!("`{}` reaches here under `{own}`", import.package))
+                    .with_related(*first, format!("`{other}` was imported here first"))
+                    .with_help("write one of them under another word with `import .. as name`"),
+                );
+            }
+            continue;
+        }
+        delivered.insert(own.clone(), (import.package.clone(), import.span));
         namespaces.push(Decl::Namespace(NamespaceDecl {
             attributes: Vec::new(),
             private: false,
             name: Ident {
-                name: binding,
+                name: own,
                 span: import.span,
             },
             decls,

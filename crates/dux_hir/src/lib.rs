@@ -9,7 +9,9 @@
 //! annotation. Silence is the contract: no normative example may gain a
 //! diagnostic here, because `--emit=ast` and `check` run on the whole corpus.
 
-use dux_ast::{Block, Decl, Expr, FnDecl, ForKind, InterpolationPart, Program, Scoped, Stmt, Type};
+use dux_ast::{
+    Block, Decl, Expr, FnDecl, ForKind, Imports, InterpolationPart, Program, Scoped, Stmt, Type,
+};
 use dux_diag::{code, similar_name, Diagnostic};
 use dux_source::Span;
 use names::{argument_names, parameter_names};
@@ -56,8 +58,27 @@ pub struct Resolution {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Resolve names over a program that reached no packages: every name means
+/// what it says where it was written.
 pub fn resolve(program: &Program) -> Resolution {
-    let mut resolution = Resolver::new(program).run();
+    let mut program = program.clone();
+    resolve_imports(&mut program, &Imports::default())
+}
+
+/// Resolve a program whose files reached their packages (D53). An import binds
+/// a word in the file that wrote it and nowhere else, so a name written
+/// through that word is settled to the package it belongs to before anything
+/// reads the names, and a file that says a package word it never wrote is
+/// answered where it wrote it.
+pub fn resolve_imports(program: &mut Program, imports: &Imports) -> Resolution {
+    let (mut resolution, settled) = {
+        let mut resolver = Resolver::new(program);
+        resolver.imports = imports.clone();
+        resolver.run()
+    };
+    resolution
+        .diagnostics
+        .extend(program.settle_qualifiers(imports, &settled));
     resolution.diagnostics.extend(traits::check(program));
     resolution
 }
@@ -104,6 +125,14 @@ struct Resolver<'a> {
     /// The parameters of the function being read, while its defaults are read.
     /// A default cannot name one: the call has not supplied it yet.
     owed: Vec<String>,
+    /// What the files reached: the words each file wrote for a package (D53).
+    imports: Imports,
+    /// The package words the walk sent to the package they belong to, and what
+    /// each is filed under. The walk over the tree rewrites them afterwards.
+    settled: Vec<(Span, String)>,
+    /// The heads read as package words already, so the walk does not look for
+    /// a name it knows the file reached for a package.
+    reaching: Vec<Span>,
 }
 
 impl<'a> Resolver<'a> {
@@ -117,10 +146,13 @@ impl<'a> Resolver<'a> {
             diagnostics: Vec::new(),
             home: String::new(),
             owed: Vec::new(),
+            imports: Imports::default(),
+            settled: Vec::new(),
+            reaching: Vec::new(),
         }
     }
 
-    fn run(mut self) -> Resolution {
+    fn run(mut self) -> (Resolution, Vec<(Span, String)>) {
         self.collect();
         self.check_main();
         for scoped in self.program.scoped() {
@@ -201,9 +233,12 @@ impl<'a> Resolver<'a> {
             }
         }
         self.home.clear();
-        Resolution {
-            diagnostics: self.diagnostics,
-        }
+        (
+            Resolution {
+                diagnostics: self.diagnostics,
+            },
+            self.settled,
+        )
     }
 
     fn collect(&mut self) {
@@ -214,11 +249,9 @@ impl<'a> Resolver<'a> {
         for name in PRIMITIVES {
             self.top_level.insert(name.to_string(), Item::Namespace);
         }
-        for import in &self.program.imports {
-            if !import.package.is_empty() {
-                self.namespace(import.binding(), import.span);
-            }
-        }
+        // An import binds a word in the file that wrote it and nowhere else,
+        // so it registers nothing here: what a file reaches is read at the
+        // names it wrote, and the package's own word arrives with the package.
         for scoped in self.program.scoped() {
             let Scoped { home, decl } = &scoped;
             let named = |name: &str| format!("{home}{name}");
@@ -623,7 +656,11 @@ impl<'a> Resolver<'a> {
 
     fn expr(&mut self, expr: &Expr) {
         match expr {
-            Expr::Ident { name, span } => self.use_name(name, *span),
+            Expr::Ident { name, span } => {
+                if !self.reaching.contains(span) {
+                    self.use_name(name, *span);
+                }
+            }
             Expr::Call { callee, args, .. } => {
                 let arity = match callee.as_ref() {
                     Expr::Ident { name, span } => {
@@ -631,6 +668,7 @@ impl<'a> Resolver<'a> {
                         self.callable(name)
                     }
                     Expr::Field { base, .. } => {
+                        self.settle_head(base);
                         self.expr(base);
                         Callable::Opaque
                     }
@@ -662,7 +700,10 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            Expr::Field { base, .. } => self.expr(base),
+            Expr::Field { base, .. } => {
+                self.settle_head(base);
+                self.expr(base);
+            }
             Expr::Index { base, index, .. } => {
                 self.expr(base);
                 self.expr(index);
@@ -770,6 +811,50 @@ impl<'a> Resolver<'a> {
             | Expr::Bool { .. }
             | Expr::Error { .. } => {}
         }
+    }
+
+    /// A name written before a dot reaches through a package when the file
+    /// reached a package under that word and nothing it bound itself answers
+    /// to it. Such a head is not a name to look for; an alias is settled to
+    /// the package's own word, which is what the declaration is called by, and
+    /// a package word the file never wrote is answered here.
+    fn settle_head(&mut self, base: &Expr) {
+        let Expr::Ident { name, span } = base else {
+            return;
+        };
+        if self.bound(name) {
+            return;
+        }
+        if self.imports.reaches(*span, name) {
+            self.reaching.push(*span);
+            if let Some(filed_under) = self.imports.settled(*span, name) {
+                self.settled.push((*span, filed_under));
+            }
+            return;
+        }
+        if !self.imports.speaks(*span) {
+            return;
+        }
+        let Some(package) = self.imports.name_of(name) else {
+            return;
+        };
+        self.reaching.push(*span);
+        self.diagnostics.push(
+            Diagnostic::error(
+                code::UNDECLARED,
+                format!("`{name}` is a package this file did not import"),
+            )
+            .with_span(*span)
+            .with_label("this file never wrote that import")
+            .with_help(format!("write `import {package}` to reach it from here")),
+        );
+    }
+
+    /// Whether the file has bound this word itself, as a parameter or a place.
+    /// What the program files under a word of its own is not what a dot
+    /// reaches through.
+    fn bound(&self, name: &str) -> bool {
+        self.scopes.iter().flatten().any(|bound| bound == name)
     }
 
     fn use_name(&mut self, name: &str, span: Span) {
