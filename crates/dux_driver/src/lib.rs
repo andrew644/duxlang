@@ -9,7 +9,7 @@ pub mod manifest;
 
 use dux_source::{FileId, Span};
 pub use manifest::{find_manifest, parse_manifest, Manifest};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 pub use dux_codegen::BoundsCheck;
@@ -88,10 +88,17 @@ pub fn report(sources: &SourceMap, diagnostics: &[Diagnostic], stderr: &mut impl
 }
 
 pub fn analyze(path: &std::path::Path) -> Result<Analyzed, Failure> {
+    analyze_with(path, &[])
+}
+
+/// As `analyze`, for a build that was told about packages living outside the
+/// directory it is rooted at. Each directory `deps` names is walked whole,
+/// exactly as the root itself is.
+pub fn analyze_with(path: &std::path::Path, deps: &[PathBuf]) -> Result<Analyzed, Failure> {
     let entry = entry_file(path);
     let text = std::fs::read_to_string(&entry)
         .map_err(|error| Failure::bare(vec![cannot_read(path, &entry, error)]))?;
-    analyze_text(&entry, text)
+    analyze_text_with(&entry, text, deps)
 }
 
 /// A file the command named is not there. The directory it was looked for in
@@ -140,32 +147,55 @@ fn cannot_read(named: &Path, entry: &Path, error: std::io::Error) -> Diagnostic 
 }
 
 /// Analyze a program whose entry text is already in hand — the editor's
-/// unsaved buffer, say. The path still matters: it is where the module
-/// roots, the prelude and the manifest are looked for; only the entry
-/// file's contents come from the caller instead of the disk.
+/// unsaved buffer, say. The path still matters: it is where the build is
+/// rooted, and so where the rest of the entry's package and every other
+/// package is looked for; only the entry file's contents come from the caller
+/// instead of the disk.
 pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
+    analyze_text_with(path, text, &[])
+}
+
+pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<Analyzed, Failure> {
     let path = &entry_file(path);
     let mut sources = SourceMap::new();
     let file = sources.add(path.display().to_string(), text);
-    let lexed = dux_lexer::lex(&sources, file);
-    let mut diagnostics = lexed.diagnostics;
-    let parsed = parse(&sources, &lexed.tokens);
-    let mut program = parsed.program;
-    diagnostics.extend(parsed.diagnostics);
+    let mut diagnostics = Vec::new();
+    let mut program = parse_file(&mut sources, file, &mut diagnostics);
     // A parameter written `impl Trait` is the caller's type with a promise on
     // it, which is a bounded parameter by another name. Everything after this
     // line sees only the bounded parameter.
     program.name_the_anonymous();
     diagnostics.extend(lift_the_closures(&mut program));
-    // `std/prelude` is read into every program (DESIGN 3.1). Its declarations
+    let mut highest = highest_closure(&program);
+    // The file that was named is one file of a package. The rest of that
+    // package is whatever else in the build wrote the same name, and every
+    // package the build can see is read here, whether or not it is imported —
+    // a directory `--deps` named keeps its complaints until something asks.
+    let own = named_package(&program);
+    let build = Build::gather(path, deps, &mut sources, &mut diagnostics);
+    diagnostics.extend(build.merge_package(&own, &mut program, &mut highest));
+    // The prelude is read into every program (DESIGN 3.1). Its declarations
     // arrive bare, not under a namespace: the prelude is not a place names
     // live in, it is the set of names every program starts with. Where it is
     // not there, the universe scope is what the program has, as it was.
-    let prelude = read_prelude(path, &mut sources, &mut program, &mut diagnostics);
-    // An import brings a file in beside the one that was named, and what it
+    let prelude = read_prelude(
+        &build,
+        &mut sources,
+        &mut program,
+        &mut diagnostics,
+        &mut highest,
+    );
+    // An import brings a package in beside the one that was named, and what it
     // brings is a namespace: the declarations arrive under the name the import
-    // wrote, so `import "std/math"` makes `math.sqrt` mean something.
-    let mut imported = load_imports(path, &mut sources, &mut program, &mut diagnostics);
+    // wrote, so `import std.math` makes `math.sqrt` mean something.
+    let mut imported = load_packages(
+        &build,
+        &own,
+        &mut sources,
+        &mut program,
+        &mut diagnostics,
+        &mut highest,
+    );
     program.decls.append(&mut imported);
     // A `#[c_include("...")] mod ns;` keeps its promise the slow way: the
     // header is read here, once, and the namespace fills with the Dux
@@ -219,10 +249,34 @@ pub fn analyze_text(path: &Path, text: String) -> Result<Analyzed, Failure> {
     })
 }
 
+/// One file read, lexed and parsed. What the lexer and the parser say goes to
+/// the caller's list; here it is kept back, because a package the build only
+/// walked past has no business complaining.
+fn parse_file(sources: &mut SourceMap, file: FileId, diagnostics: &mut Vec<Diagnostic>) -> Program {
+    let lexed = dux_lexer::lex(sources, file);
+    diagnostics.extend(lexed.diagnostics);
+    let parsed = parse(sources, &lexed.tokens);
+    diagnostics.extend(parsed.diagnostics);
+    parsed.program
+}
+
 /// What the program's C imports saw, without compiling anything. The road
 /// runs the same analysis the build runs; only the report differs.
 pub fn cimports(path: &Path) -> Result<Vec<CNamespace>, Failure> {
-    Ok(analyze(path)?.c_namespaces)
+    cimports_with(path, &[])
+}
+
+pub fn cimports_with(path: &Path, deps: &[PathBuf]) -> Result<Vec<CNamespace>, Failure> {
+    Ok(analyze_with(path, deps)?.c_namespaces)
+}
+
+/// The package a program belongs to: the name its header wrote, or `main`.
+pub fn entry_package(program: &Program) -> &str {
+    program
+        .package
+        .as_ref()
+        .map(|name| name.name.as_str())
+        .unwrap_or(DEFAULT_PACKAGE)
 }
 
 /// A `fn` written where a value goes becomes a function of the scope that
@@ -238,13 +292,11 @@ fn lift_the_closures(program: &mut dux_ast::Program) -> Vec<Diagnostic> {
 }
 
 /// As `lift_the_closures`, for a file read into a program that is already
-/// carrying lifted closures of its own: the names must not meet twice.
-fn lift_the_closures_into(
-    host: &dux_ast::Program,
-    program: &mut dux_ast::Program,
-) -> Vec<Diagnostic> {
+/// carrying lifted closures of its own: the names must not meet twice, so the
+/// numbering starts where that program left off.
+fn lift_the_closures_from(first: usize, program: &mut dux_ast::Program) -> Vec<Diagnostic> {
     program
-        .lift_closures_from(highest_closure(host))
+        .lift_closures_from(first)
         .into_iter()
         .map(the_one_that_cannot_travel)
         .collect()
@@ -284,33 +336,21 @@ fn highest_closure(program: &dux_ast::Program) -> usize {
     highest
 }
 
-/// `std/prelude`, spliced in as though it were written above every program's
-/// own declarations. It travels inside this binary, so every program has one.
+/// The prelude, spliced in as though it were written above every program's own
+/// declarations. It travels inside this binary, so every program has one.
 fn read_prelude(
-    entry: &Path,
+    build: &Build,
     sources: &mut SourceMap,
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
+    highest: &mut usize,
 ) -> Option<FileId> {
-    let found = find_module(&module_roots(entry), PRELUDE)?;
-    let shown = found.shown(PRELUDE);
-    let Ok(text) = found.text() else {
-        diagnostics.push(Diagnostic::error(
-            code::SOURCE_IO,
-            format!("cannot read {shown}: {PRELUDE}"),
-        ));
-        return None;
-    };
-    let id = sources.add(shown, text);
-    let lexed = dux_lexer::lex(sources, id);
-    diagnostics.extend(lexed.diagnostics);
-    let parsed = parse(sources, &lexed.tokens);
-    diagnostics.extend(parsed.diagnostics);
-    let mut imported = parsed.program;
-    diagnostics.extend(lift_the_closures_into(program, &mut imported));
-    program.imports.extend(imported.imports);
-    program.decls.extend(imported.decls);
-    Some(id)
+    let mut package = build.read(PRELUDE, sources, diagnostics)?;
+    let prelude = package.files.first()?.file;
+    for file in &mut package.files {
+        file.merge(program, highest, diagnostics);
+    }
+    Some(prelude)
 }
 
 /// A name the program declares over one the prelude declares makes every
@@ -458,17 +498,29 @@ fn written_in(diagnostic: &Diagnostic, file: FileId) -> bool {
         || diagnostic.related.iter().any(|(span, _)| span.file == file)
 }
 
-/// Where `import "a/b"` looks on disk: every directory above the file that was
-/// named, nearest first; the `[deps]` directories of the nearest `dux.mod`,
-/// wherever it lives; and, for anyone who sets it, the standard library root
-/// `$DUX_STDLIB` names. A `std/..` import normally lands instead on the
-/// standard library this binary carries, which `find_module` consults before
-/// any of these.
-pub fn module_roots(entry: &Path) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = entry
-        .parent()
-        .map(|dir| dir.ancestors().map(|root| root.to_path_buf()).collect())
-        .unwrap_or_default();
+/// Where a build looks for packages: the directory it is rooted at — the
+/// directory that was named, or the directory of the file that was named —
+/// then every directory `--deps` named and every `[deps]` directory the nearest
+/// `dux.mod` names. Nothing above the root is looked at: a build sees its own
+/// directory tree, plus what it was told about. Where a file sits answers
+/// nothing; a package's name answers an import.
+pub fn package_roots(entry: &Path, deps: &[PathBuf]) -> Vec<PathBuf> {
+    let home = match entry.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let mut roots: Vec<PathBuf> = vec![home];
+    let here = std::env::current_dir().unwrap_or_default();
+    for root in deps {
+        let root = if root.is_absolute() {
+            root.clone()
+        } else {
+            here.join(root)
+        };
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
     if let Some((at, manifest)) = find_manifest(entry) {
         let home = at.parent().unwrap_or(Path::new("."));
         for root in manifest.dep_roots(home) {
@@ -477,17 +529,13 @@ pub fn module_roots(entry: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    if let Some(library) = library_root() {
-        if !roots.contains(&library) {
-            roots.push(library);
-        }
-    }
     roots
 }
 
 /// The standard library root the environment names, if it names one. It is how
 /// a standard library under development is tried out against a compiler that
-/// already carries one.
+/// already carries one, and the packages it holds answer before the carried
+/// ones of the same name.
 fn library_root() -> Option<PathBuf> {
     std::env::var_os("DUX_STDLIB").map(PathBuf::from)
 }
@@ -502,151 +550,382 @@ fn entry_file(path: &Path) -> PathBuf {
     }
 }
 
-/// The module every program is read on top of.
-const PRELUDE: &str = "std/prelude";
+/// The package every program is read on top of.
+const PRELUDE: &str = "std.prelude";
 
-/// Where a module's text comes from: a file on disk, or the standard library
-/// written into this binary.
-enum Found {
-    File(PathBuf),
-    BuiltIn(&'static str),
+/// The package a file belongs to when its header wrote no name.
+const DEFAULT_PACKAGE: &str = "main";
+
+/// The name space the standard library's own. A program that wrote
+/// `package std.strings` would answer its own import and leave behind the
+/// library this binary carries, which is a mistake nobody would ever see.
+fn reserved(name: &str) -> bool {
+    name == "std" || name.starts_with("std.")
 }
 
-impl Found {
-    /// What the module is called where a diagnostic names it.
-    fn shown(&self, path: &str) -> String {
-        match self {
-            Found::File(file) => file.display().to_string(),
-            Found::BuiltIn(_) => format!("{path}.dux"),
+/// The name a file's header wrote, or `main` when it wrote no header.
+fn named_package(program: &Program) -> String {
+    program
+        .package
+        .as_ref()
+        .map(|name| name.name.clone())
+        .unwrap_or_else(|| DEFAULT_PACKAGE.to_string())
+}
+
+/// Why a package written outside the standard library is refused. The name is
+/// the standard library's to give, and a build that let a program take it would
+/// compile two answers to the same import.
+fn reserved_package(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        code::UNDECLARED,
+        format!("`{name}` is a name the standard library owns"),
+    )
+    .with_span(span)
+    .with_label("this file wrote that package name")
+    .with_help("only the standard library writes names under `std`; write yours under another")
+}
+
+/// One file of a package, read and parsed.
+#[derive(Clone)]
+struct Parsed {
+    /// The file's place in this build's sources, which is what a diagnostic
+    /// renders a span from.
+    file: FileId,
+    program: Program,
+}
+
+impl Parsed {
+    /// Add this file's declarations to the program its package is making. Its
+    /// closures carry on the numbering that program has reached, so two files
+    /// of one package never make two `closure$1`s.
+    fn merge(
+        &mut self,
+        into: &mut Program,
+        highest: &mut usize,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for capture in self.program.lift_closures_from(*highest) {
+            diagnostics.push(the_one_that_cannot_travel(capture));
+        }
+        *highest = (*highest).max(highest_closure(&self.program));
+        into.imports.extend(self.program.imports.drain(..));
+        into.decls.extend(self.program.decls.drain(..));
+    }
+}
+
+/// Every file that wrote one package's name. A package is a name, not a
+/// directory: the files that wrote it are the package, wherever they sit.
+#[derive(Clone, Default)]
+struct Package {
+    files: Vec<Parsed>,
+    /// What the file itself said — the lexer's and the parser's own words. A
+    /// directory `--deps` named is only this build's business once something
+    /// imports what it holds, so those words wait here until then.
+    pending: Vec<Diagnostic>,
+}
+
+/// Everything a build may import: the packages written under its roots, and the
+/// standard library written into this binary.
+struct Build {
+    /// Read off disk, by the name their headers wrote.
+    written: BTreeMap<String, Package>,
+    /// The standard library this binary carries, by package name. A package of
+    /// the same name in `$DUX_STDLIB` takes the place out of here.
+    carries: BTreeMap<&'static str, (&'static str, &'static str)>,
+    /// The directories the build walked, for the times a package is not there
+    /// and the writer wants to know where it was looked for.
+    roots: Vec<PathBuf>,
+}
+
+impl Build {
+    fn with_standard_library(roots: Vec<PathBuf>) -> Build {
+        let carries = dux_std::packages()
+            .into_iter()
+            .map(|package| (package.name, (package.shown, package.source)))
+            .collect();
+        Build {
+            written: BTreeMap::new(),
+            carries,
+            roots,
         }
     }
 
-    fn text(&self) -> std::io::Result<String> {
-        match self {
-            Found::File(file) => std::fs::read_to_string(file),
-            Found::BuiltIn(text) => Ok((*text).to_string()),
+    /// Read every file the roots hold and group the files by the package each
+    /// one wrote. The file that was named is not read again: its text is
+    /// already in hand, from the command line or from the editor.
+    fn gather(
+        entry: &Path,
+        deps: &[PathBuf],
+        sources: &mut SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Build {
+        let roots = package_roots(entry, deps);
+        let home = roots.first().expect("a build is rooted somewhere").clone();
+        let library = library_root();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for root in &roots {
+            collect_dux_files(root, &mut files);
+        }
+        if let Some(library) = &library {
+            collect_dux_files(library, &mut files);
+        }
+        files.sort();
+        files.dedup();
+        let mut build = Build::with_standard_library(roots.clone());
+        for path in files {
+            if same_file(&path, entry) {
+                continue;
+            }
+            let shown = path.display().to_string();
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                diagnostics.push(Diagnostic::error(
+                    code::SOURCE_IO,
+                    format!("cannot read {shown}"),
+                ));
+                continue;
+            };
+            let own_library = library.as_ref().is_some_and(|root| path.starts_with(root));
+            // A file under the build's own directory is the build's own
+            // business whether or not anything imports it: a program should
+            // hear about what sits beside it. A directory `--deps` named keeps
+            // its complaints until something asks for what it holds.
+            let beside = path.starts_with(&home);
+            let mut kept = Vec::new();
+            let file = sources.add(shown.clone(), text);
+            let program = parse_file(sources, file, &mut kept);
+            let name = named_package(&program);
+            let wrote = program
+                .package
+                .as_ref()
+                .map(|name| name.span)
+                .unwrap_or(Span::new(file, 0, 0));
+            if own_library {
+                build.carries.remove(name.as_str());
+            } else if reserved(&name) || build.carries.contains_key(name.as_str()) {
+                kept.push(reserved_package(&name, wrote));
+            }
+            let package = build.written.entry(name).or_default();
+            if beside {
+                diagnostics.extend(kept);
+            } else {
+                package.pending.extend(kept);
+            }
+            package.files.push(Parsed { file, program });
+        }
+        build
+    }
+
+    /// The package an import names: the files that wrote its name, or the one
+    /// this binary's standard library carries.
+    fn read(
+        &self,
+        name: &str,
+        sources: &mut SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Package> {
+        if let Some(package) = self.written.get(name) {
+            return Some(package.clone());
+        }
+        let (shown, text) = *self.carries.get(name)?;
+        let mut kept = Vec::new();
+        let file = sources.add(shown.to_string(), text.to_string());
+        let program = parse_file(sources, file, &mut kept);
+        if !kept.is_empty() {
+            // A standard library file this build cannot read is the compiler's
+            // own bug, not the program's.
+            diagnostics.extend(kept);
+        }
+        Some(Package {
+            files: vec![Parsed { file, program }],
+            pending: Vec::new(),
+        })
+    }
+
+    /// Every package name the build knows, which is what a writer who guessed
+    /// an import's name is offered.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.written.keys().cloned().collect();
+        names.extend(self.carries.keys().map(|name| name.to_string()));
+        names.sort();
+        names
+    }
+
+    /// Bring the rest of a package — every file that wrote its name but the one
+    /// that was named — into the program the build is making, and say what
+    /// those files said.
+    fn merge_package(
+        &self,
+        name: &str,
+        program: &mut Program,
+        highest: &mut usize,
+    ) -> Vec<Diagnostic> {
+        let Some(package) = self.written.get(name) else {
+            return Vec::new();
+        };
+        let mut diagnostics = package.pending.clone();
+        let mut files = package.files.clone();
+        for file in &mut files {
+            if file.program.decls.is_empty() && file.program.imports.is_empty() {
+                continue;
+            }
+            file.merge(program, highest, &mut diagnostics);
+        }
+        diagnostics
+    }
+}
+
+/// Every `.dux` under a directory. A dot directory is somebody else's
+/// business — the build cache, the checkout — and `target` is where the
+/// toolchain's own scratch work lands, none of it anybody's program.
+fn collect_dux_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(reading) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in reading.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with('.') && name != "target" {
+                collect_dux_files(&path, found);
+            }
+            continue;
+        }
+        if path.extension().is_some_and(|end| end == "dux") {
+            found.push(path);
         }
     }
 }
 
-/// A module is looked for in this order: the root `$DUX_STDLIB` names, because
-/// the person who set it means it; the standard library this binary carries,
-/// which is what a `std/..` import lands on and which is why a program's own
-/// `std/` directory cannot quietly stand in for the standard library; and then
-/// the roots on disk, nearest first.
-fn find_module(roots: &[PathBuf], path: &str) -> Option<Found> {
-    if let Some(library) = library_root() {
-        let candidate = library.join(path).with_extension("dux");
-        if candidate.is_file() {
-            return Some(Found::File(candidate));
-        }
+/// The same place reached by two different paths, which is how a root and a
+/// `--deps` directory can name one file twice, and how `app.dux` written
+/// beside the current directory is found where `./app.dux` would look.
+fn same_file(one: &Path, other: &Path) -> bool {
+    fn real(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
     }
-    if let Some(text) = dux_std::source(path) {
-        return Some(Found::BuiltIn(text));
-    }
-    roots
-        .iter()
-        .map(|root| root.join(path).with_extension("dux"))
-        .find(|candidate| candidate.is_file())
-        .map(Found::File)
+    real(one) == real(other)
 }
 
-/// Every module the program imports, and every module those import, each one
-/// wrapped in the namespace it was asked for. A file two modules import is
+/// The package every import names, and every package those import, each one
+/// arrived as the namespace the import wrote. A package two files import is
 /// read once, which is also what stops a cycle.
-fn load_imports(
-    entry: &Path,
+fn load_packages(
+    build: &Build,
+    entry: &str,
     sources: &mut SourceMap,
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
+    highest: &mut usize,
 ) -> Vec<Decl> {
-    let roots = module_roots(entry);
-    let mut queue: Vec<(Import, usize)> = program
+    let mut queue: VecDeque<(Import, String)> = program
         .imports
         .iter()
         .cloned()
-        .enumerate()
-        .map(|(depth, import)| (import, depth))
+        .map(|import| (import, entry.to_string()))
         .collect();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut modules = Vec::new();
-    while let Some((import, depth)) = queue.pop() {
-        let Some(found) = find_module(&roots, &import.path) else {
-            let mut searched: Vec<String> = Vec::new();
-            if import.path.starts_with("std/") {
-                searched.push(format!("<this build's std>/{}.dux", import.path));
-            }
-            searched.extend(
-                roots
-                    .iter()
-                    .map(|root| root.join(&import.path).with_extension("dux"))
-                    .map(|candidate| candidate.display().to_string()),
-            );
-            let searched = searched.join(", ");
-            // A `std/..` path names this compiler's own standard library,
-            // which arrives a piece at a time: what is not here yet is a
-            // milestone gap, not a verdict on the program. Any other path is
-            // the program's own module root, and a miss there is its error.
-            let missing = format!("there is no module `{}`", import.path);
-            let diagnostic = if import.path.starts_with("std/") {
-                Diagnostic::error(
-                    code::UNSUPPORTED_IN_BUILD,
-                    format!(
-                        "the standard library does not ship `{}` in this build yet",
-                        import.path
-                    ),
-                )
-            } else {
-                Diagnostic::error(code::UNDECLARED, missing)
-            };
+    seen.insert(entry.to_string());
+    let mut namespaces = Vec::new();
+    while let Some((import, importer)) = queue.pop_front() {
+        if import.package == importer {
             diagnostics.push(
-                diagnostic
-                    .with_span(import.span)
-                    .with_note(format!("looked for it at: {searched}")),
+                Diagnostic::error(
+                    code::UNDECLARED,
+                    format!("`{}` imports itself", import.package),
+                )
+                .with_span(import.span)
+                .with_help("a package's files already see each other's names"),
             );
             continue;
-        };
-        let shown = found.shown(&import.path);
-        if !seen.insert(shown.clone()) {
+        }
+        if seen.contains(&import.package) {
             continue;
         }
-        let Ok(text) = found.text() else {
-            diagnostics.push(Diagnostic::error(
-                code::SOURCE_IO,
-                format!("cannot read {shown}: {}", import.path),
-            ));
+        let Some(mut package) = build.read(&import.package, sources, diagnostics) else {
+            diagnostics.push(missing_package(build, &import));
             continue;
         };
-        let namespace = import.path.rsplit('/').next().unwrap_or(&import.path);
-        let id = sources.add(shown, text);
-        let lexed = dux_lexer::lex(sources, id);
-        diagnostics.extend(lexed.diagnostics);
-        let parsed = parse(sources, &lexed.tokens);
-        let mut imported = parsed.program;
-        diagnostics.extend(parsed.diagnostics);
-        diagnostics.extend(lift_the_closures_into(program, &mut imported));
-        if depth > 32 {
-            diagnostics.push(Diagnostic::error(
-                code::UNDECLARED,
-                format!("`{}` imports too deeply to resolve", import.path),
-            ));
-            continue;
+        seen.insert(import.package.clone());
+        diagnostics.extend(package.pending.drain(..));
+        let mut decls = Vec::new();
+        for file in &mut package.files {
+            diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
+            *highest = (*highest).max(highest_closure(&file.program));
+            for nested in file.program.imports.iter().cloned() {
+                queue.push_back((nested, import.package.clone()));
+            }
+            decls.append(&mut file.program.decls);
         }
-        for nested in &imported.imports {
-            queue.push((nested.clone(), depth + 1));
-        }
-        modules.push(Decl::Module(ModuleDecl {
+        namespaces.push(Decl::Module(ModuleDecl {
             attributes: Vec::new(),
             public: false,
             name: Ident {
-                name: namespace.to_string(),
+                name: import.binding().to_string(),
                 span: import.span,
             },
-            decls: std::mem::take(&mut imported.decls),
+            decls,
             span: import.span,
         }));
     }
-    modules
+    namespaces
+}
+
+/// An import that answered nothing. A name under `std` is this compiler's own
+/// standard library arriving a piece at a time, so what is not there yet is a
+/// milestone gap, not a verdict on the program; any other name is the
+/// program's, and the packages the build does know are worth listing.
+fn missing_package(build: &Build, import: &Import) -> Diagnostic {
+    if reserved(&import.package) {
+        return Diagnostic::error(
+            code::UNSUPPORTED_IN_BUILD,
+            format!(
+                "the standard library does not ship `{}` in this build yet",
+                import.package
+            ),
+        )
+        .with_span(import.span);
+    }
+    let names = build.names();
+    let mut diagnostic = Diagnostic::error(
+        code::UNDECLARED,
+        format!("there is no package `{}`", import.package),
+    )
+    .with_span(import.span);
+    let near: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            name.starts_with(&format!("{}.", import.package))
+                || name.ends_with(&format!(".{}", import.package))
+        })
+        .collect();
+    if !near.is_empty() {
+        let said = near
+            .iter()
+            .take(3)
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diagnostic = diagnostic.with_help(format!(
+            "a package's whole name is what an import writes: {said}"
+        ));
+    } else {
+        let said = names
+            .iter()
+            .take(8)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        diagnostic = diagnostic.with_note(format!("the packages this build can see: {said}"));
+    }
+    diagnostic.with_note(format!(
+        "it looked in: {}",
+        build
+            .roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
 }
 
 #[derive(Debug)]
@@ -702,6 +981,9 @@ pub enum Emit {
 
 pub struct BuildRequest<'a> {
     pub source: &'a std::path::Path,
+    /// Directories to scan for packages besides the one the build is rooted
+    /// at. Each is walked whole, exactly as the root is.
+    pub deps: Vec<std::path::PathBuf>,
     pub out_dir: std::path::PathBuf,
     pub emit: Emit,
     pub opt_level: OptLevel,
@@ -720,7 +1002,7 @@ pub struct BuiltArtifact {
 }
 
 fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArtifact), Failure> {
-    let analyzed = analyze(request.source)?;
+    let analyzed = analyze_with(request.source, &request.deps)?;
     if analyzed.has_errors() {
         return Err(Failure {
             sources: analyzed.sources,
@@ -997,9 +1279,10 @@ pub fn run_tests(
     source: &Path,
     out_dir: &Path,
     verbose: bool,
+    deps: &[PathBuf],
     stdout: &mut impl std::io::Write,
 ) -> Result<(usize, usize), Failure> {
-    let mut analyzed = analyze(source)?;
+    let mut analyzed = analyze_with(source, deps)?;
     // A test file is entered through its tests, not through a `main` it is
     // not expected to have; the harness supplies the entry either way.
     analyzed
@@ -1022,6 +1305,7 @@ pub fn run_tests(
     }
     let request = BuildRequest {
         source,
+        deps: deps.to_vec(),
         out_dir: out_dir.to_path_buf(),
         emit: Emit::Execute,
         opt_level: OptLevel::None,
@@ -1494,9 +1778,7 @@ fn fill_module(
         diagnostics.push(
             Diagnostic::warning(
                 code::DUPLICATE_C_IMPORT,
-                format!(
-                    "`{spelled_door}` imports the same C headers as `{first_door}`"
-                ),
+                format!("`{spelled_door}` imports the same C headers as `{first_door}`"),
             )
             .with_span(module.name.span)
             .with_related(*first_span, "the first import of these headers is here")

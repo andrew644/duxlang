@@ -1,6 +1,7 @@
+//@deps _packages
 package main
 
-import "sidecar/records"
+import sidecar.records
 
 fn main() {
     made := records.build(20)

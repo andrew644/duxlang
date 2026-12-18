@@ -1,6 +1,6 @@
 package main
 
-import "std/mem"
+import std.mem
 
 // `List`, `String`, `HashMap`, `Option`, `Result` need no import: they live in
 // the implicitly-imported prelude.

@@ -1,3 +1,5 @@
+package main
+
 // Closures: a `fn` written where a value goes. The shape is a declaration's
 // without the name, and the value it makes is a `fn` — an address, one word,
 // the same shape `&named_function` gives. A closure is therefore a function
@@ -6,8 +8,8 @@
 // function writing it. Where the place a closure lands in says what the
 // parameters hold and what the `fn` answers, neither needs to be written.
 
-import "std/algo"
-import "std/sort"
+import std.algo
+import std.sort
 
 global tally: i64 = 0
 

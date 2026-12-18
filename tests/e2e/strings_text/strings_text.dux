@@ -1,6 +1,6 @@
 package main
 
-import "std/strings"
+import std.strings
 
 // The questions text answers, and the byte classes under them. Every one of
 // these is `#[no_context]`, so `&strings.less` is a comparator a generic

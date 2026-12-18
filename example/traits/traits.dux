@@ -1,6 +1,6 @@
 package main
 
-import "std/strings"
+import std.strings
 
 // Traits, from the outside. Four of them come with the language — `Show`,
 // `Eq`, `Ord` and `Key` (std/prelude.dux) — and a program writes more of its

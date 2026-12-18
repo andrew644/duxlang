@@ -1,3 +1,5 @@
+package main
+
 //@stderr_empty
 // The condition loop is `for cond { }`. There is no `while`: `for` reads a
 // `bool`, a pattern that binds in the head, or nothing at all before its block.

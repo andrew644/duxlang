@@ -1,6 +1,6 @@
 package main
 
-import "std/fmt"
+import std.fmt
 
 // `string` is an immutable UTF-8 view: { data: *u8, len: usize }, no NUL.
 // Concatenation allocates, so it uses `context`'s allocator (see memory.dux).

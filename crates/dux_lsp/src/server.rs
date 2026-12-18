@@ -8,8 +8,15 @@ use serde_json::{json, Value};
 use crate::features::{self, Focus};
 use crate::jsonrpc;
 
-/// Speak the protocol until the editor says `exit` or closes the pipe.
-pub fn serve(input: impl Read, mut output: impl Write) -> std::io::Result<()> {
+/// Speak the protocol until the editor says `exit` or closes the pipe. The
+/// directories `deps` names are scanned for packages, exactly as `duxc
+/// --deps` scans them, so the editor sees what a build of the same program
+/// would see.
+pub fn serve(
+    input: impl Read,
+    mut output: impl Write,
+    deps: &[std::path::PathBuf],
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(input);
     let mut open: HashMap<String, String> = HashMap::new();
     while let Some(message) = jsonrpc::read_message(&mut reader)? {
@@ -35,14 +42,14 @@ pub fn serve(input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                 if let Some((uri, text)) = opened(&params) {
                     open.insert(uri.clone(), text);
                     let text = open.get(&uri).expect("just stored").clone();
-                    publish(&mut output, &uri, &text)?;
+                    publish(&mut output, &uri, &text, deps)?;
                 }
             }
             "textDocument/didChange" => {
                 if let Some((uri, text)) = changed(&params) {
                     open.insert(uri.clone(), text);
                     let text = open.get(&uri).expect("just stored").clone();
-                    publish(&mut output, &uri, &text)?;
+                    publish(&mut output, &uri, &text, deps)?;
                 }
             }
             "textDocument/didClose" => {
@@ -51,7 +58,7 @@ pub fn serve(input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                 }
             }
             "textDocument/hover" | "textDocument/definition" => {
-                let answer = ask(&open, &params);
+                let answer = ask(&open, &params, deps);
                 let result = match (method, answer) {
                     ("textDocument/hover", Some((signature, _, range))) => Some(json!({
                         "contents": {"kind": "markdown", "value": format!("```dux\n{signature}\n```")},
@@ -125,8 +132,13 @@ fn document_uri(params: &Value) -> Option<String> {
 
 /// Re-read the program as the compiler would and tell the editor what
 /// came back for this file.
-fn publish(output: &mut impl Write, uri: &str, text: &str) -> std::io::Result<()> {
-    let diagnostics = match analyzed(uri, text) {
+fn publish(
+    output: &mut impl Write,
+    uri: &str,
+    text: &str,
+    deps: &[std::path::PathBuf],
+) -> std::io::Result<()> {
+    let diagnostics = match analyzed(uri, text, deps) {
         Ok(analyzed) => features::diagnostics(&analyzed, uri),
         Err(message) => {
             vec![json!({
@@ -144,10 +156,14 @@ fn publish(output: &mut impl Write, uri: &str, text: &str) -> std::io::Result<()
     )
 }
 
-fn analyzed(uri: &str, text: &str) -> Result<dux_driver::Analyzed, String> {
+fn analyzed(
+    uri: &str,
+    text: &str,
+    deps: &[std::path::PathBuf],
+) -> Result<dux_driver::Analyzed, String> {
     let path = features::path_of_uri(uri)
         .ok_or_else(|| "the server only understands `file:` documents".to_string())?;
-    dux_driver::analyze_text(&path, text.to_string()).map_err(|failure| {
+    dux_driver::analyze_text_with(&path, text.to_string(), deps).map_err(|failure| {
         failure
             .diagnostics
             .first()
@@ -158,14 +174,18 @@ fn analyzed(uri: &str, text: &str) -> Result<dux_driver::Analyzed, String> {
 
 /// Hover and go-to-definition share the question — what is this name? —
 /// and differ only in the answer they keep.
-fn ask(open: &HashMap<String, String>, params: &Value) -> Option<(String, Value, Value)> {
+fn ask(
+    open: &HashMap<String, String>,
+    params: &Value,
+    deps: &[std::path::PathBuf],
+) -> Option<(String, Value, Value)> {
     let uri = document_uri(params)?;
     let text = open.get(&uri)?;
     let position = params.get("position")?;
     let line = position.get("line")?.as_u64()? as usize;
     let character = position.get("character")?.as_u64()? as usize;
     let focus: Focus = features::focus_at(text, line, character)?;
-    let analyzed = analyzed(&uri, text).ok()?;
+    let analyzed = analyzed(&uri, text, deps).ok()?;
     let answer = features::lookup(&analyzed, &focus)?;
     let range = features::range_of(&analyzed.sources, answer.span);
     let location = json!({
@@ -184,9 +204,9 @@ fn target_uri(analyzed: &dux_driver::Analyzed, file: dux_source::FileId) -> Valu
 
 /// The server reads the standard input until told to stop; this is what
 /// `duxc lsp` runs.
-pub fn stdio() -> std::io::Result<()> {
+pub fn stdio(deps: &[std::path::PathBuf]) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let reader = std::io::BufReader::new(stdin.lock());
-    serve(reader, stdout.lock())
+    serve(reader, stdout.lock(), deps)
 }

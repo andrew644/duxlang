@@ -1,3 +1,5 @@
+package std.strings
+
 // `std/strings`. The questions a `string` view answers, written in Dux
 // against the primitives the language already gives: `.len()`, byte indexing,
 // `[a..b]`, `==` and `+`. Ordering is `less` rather than `<` — the checker

@@ -1,0 +1,9 @@
+//@expect-error E0005
+//@stderr `mod` names a C module; it takes no quoted path
+package main
+
+mod "std/strings"
+
+fn main() {
+    println("ok")
+}

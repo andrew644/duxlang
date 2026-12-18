@@ -1,6 +1,6 @@
 package main
 
-import "std/math"
+import std.math
 
 struct Vec3 {
     x: f32,

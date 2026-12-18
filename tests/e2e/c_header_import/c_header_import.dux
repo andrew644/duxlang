@@ -1,5 +1,6 @@
+//@deps _packages
 package main
-import "cns/doubling"
+import cns.doubling
 //@stderr_empty
 
 fn main() {

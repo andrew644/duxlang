@@ -1,8 +1,9 @@
+//@deps _packages
 //@expect-error E0110
 //@stderr no `opne` is written in `tally`
 //@stderr `tally` has `open`
 package main
-import "defs/tally"
+import defs.tally
 
 fn main() {
     t := tally.opne(5)

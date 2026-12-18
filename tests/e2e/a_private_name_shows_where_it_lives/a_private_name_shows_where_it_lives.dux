@@ -1,7 +1,8 @@
+//@deps _packages
 //@expect-error E0113
 //@stderr is not `pub`
 package main
-import "defs/tally"
+import defs.tally
 
 fn main() {
     tally.kept_back()

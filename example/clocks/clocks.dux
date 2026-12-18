@@ -5,7 +5,7 @@ package main
 // and answers what time. A frame budget is measured on the first; a log
 // line is stamped with the second.
 
-import "std/time"
+import std.time
 
 fn main() {
     before := time.monotonic_ns()

@@ -1,3 +1,5 @@
+package std.vec
+
 // `std/vec`. The vector arithmetic for the things a program moves around:
 // a position, a velocity, a direction. Everything here is a value — two or
 // three `f32`s that copy, travel in registers and live in a slot like any
@@ -14,7 +16,7 @@
 //
 // `normalize` is total: the zero vector has no direction to keep and comes
 // back zero rather than as a lane full of `NaN`.
-import "std/math"
+import std.math
 
 // The lesser and the greater of two numbers — the component-wise `min`
 // and `max` below read one per component, and `std/search`'s `min` asks a

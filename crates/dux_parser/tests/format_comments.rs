@@ -56,8 +56,8 @@ fn a_comment_above_a_field_or_an_arm_stays_above_it() {
 #[test]
 fn a_comment_above_an_import_survives_it() {
     assert_eq!(
-        shaped("package main\n// where the thing comes from.\nimport \"std/io\"\n"),
-        "package main\n// where the thing comes from.\nimport \"std/io\"\n"
+        shaped("package main\n// where the thing comes from.\nimport std.io\n"),
+        "package main\n// where the thing comes from.\nimport std.io\n"
     );
 }
 

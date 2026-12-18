@@ -838,8 +838,28 @@ pub struct FnDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import {
-    pub path: String,
+    /// The whole name of the package, dots and all: `std.strings`. It is a
+    /// name, never a path — no directory answers it.
+    pub package: String,
+    /// The name `as` wrote for it, when the file would rather say it shorter
+    /// or under something of its own.
+    pub alias: Option<Ident>,
     pub span: Span,
+}
+
+impl Import {
+    /// The name the import binds: what the file writes before a dot.
+    pub fn binding(&self) -> &str {
+        self.alias
+            .as_ref()
+            .map(|alias| alias.name.as_str())
+            .unwrap_or_else(|| {
+                self.package
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(self.package.as_str())
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

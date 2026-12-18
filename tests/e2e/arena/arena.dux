@@ -1,5 +1,5 @@
 package main
-import "std/mem"
+import std.mem
 
 fn spare() -> i64 {
     p := new(i64)

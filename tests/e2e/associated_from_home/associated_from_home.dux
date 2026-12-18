@@ -1,6 +1,7 @@
+//@deps _packages
 package main
 
-import "home/kind"
+import home.kind
 
 pub fn main() {
     quiet := kind.Kind.missing()

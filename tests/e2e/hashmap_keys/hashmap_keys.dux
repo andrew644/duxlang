@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/strings"
+import std.strings
 
 // The prelude's table keyed by a type the prelude has never heard of. `Key` is
 // what the table probes by and `Eq` is how it knows it found the key; both are

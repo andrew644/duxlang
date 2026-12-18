@@ -1,3 +1,5 @@
+package main
+
 //@release
 // A release build pays nothing for the debug allocator: a leak is not caught,
 // so this prints no report.

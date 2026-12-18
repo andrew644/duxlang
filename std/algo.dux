@@ -1,3 +1,5 @@
+package std.algo
+
 // `std/algo`. Walking, filling, and reshaping a slice. The question that
 // separates this from `std/search` and `std/sort` is "make something else
 // out of them": the answer is written, not found or ordered.

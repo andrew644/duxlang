@@ -5,8 +5,8 @@ package main
 // walks to what the universe scope already gives; and `.bytes()` says what a
 // `string` is a view of.
 
-import "std/math"
-import "std/fmt"
+import std.math
+import std.fmt
 
 fn main() {
     total: i64 = 0

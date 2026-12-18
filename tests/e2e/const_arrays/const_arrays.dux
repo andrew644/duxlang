@@ -1,6 +1,7 @@
+//@deps _packages
 package main
 
-import "tables/words"
+import tables.words
 
 pub fn count(words: []u32) -> u64 {
     return words.len()

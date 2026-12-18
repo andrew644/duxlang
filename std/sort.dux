@@ -1,3 +1,5 @@
+package std.sort
+
 // `std/sort`. Putting a slice in order, in place, on the view it was handed:
 // `sort.sort(grid.slice(), &by_score)` sorts a `List`'s filled prefix and a
 // fixed array alike — the slice is the interface, and there is no `List`

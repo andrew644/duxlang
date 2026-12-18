@@ -4,7 +4,7 @@ package main
 // per-module `#[c_pkgconfig]` is written below, yet the header is found,
 // the -D it asks for is said, and -lz reaches the link.
 
-import "greet"
+import greet
 
 #[c_include("zlib.h")]
 mod z;

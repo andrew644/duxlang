@@ -1,6 +1,6 @@
 package main
 
-import "std/c"
+import std.c
 
 // One attribute block, one namespace: the declarations in the header are
 // *there*. No binding file, no generated crate, no build step to commit. The

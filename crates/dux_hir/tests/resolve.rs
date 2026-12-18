@@ -446,8 +446,8 @@ fn universe_names_are_always_available() {
 fn imports_and_c_namespaces_resolve_as_namespaces() {
     assert_eq!(
         codes(
-            "import \"std/fmt\"
-import \"std/mem\"
+            "import std.fmt
+import std.mem
 
 fn main() {
     fmt.println(\"x\")

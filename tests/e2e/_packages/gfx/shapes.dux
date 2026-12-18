@@ -1,3 +1,5 @@
+package gfx.shapes
+
 pub struct Size {
     w: i32,
     h: i32,

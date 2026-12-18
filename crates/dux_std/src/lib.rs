@@ -1,35 +1,37 @@
 //! The standard library, in the binary.
 //!
 //! `std` lives in this repository as Dux source beside the compiler that reads
-//! it. A build script walks it and writes the text of every module into the
-//! executable, so a program asks for `std/strings` and gets the very source
-//! this `duxc` was built with — no environment variable naming where the
-//! standard library lives, and no way for a compiler and its `std` to disagree
-//! about which one is meant.
+//! it. A build script walks it and writes every package it holds into the
+//! executable, keyed by the package name each file's own header wrote: a
+//! program asks for `std.strings` and gets the very source this `duxc` was
+//! built with, with no environment variable naming where the standard library
+//! lives and no way for a compiler and its `std` to disagree about which one is
+//! meant.
+
+/// One package the binary carries: the name it answers, the file it came from,
+/// and the source the file holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Package {
+    pub name: &'static str,
+    pub shown: &'static str,
+    pub source: &'static str,
+}
 
 include!(concat!(env!("OUT_DIR"), "/table.rs"));
 
-/// The source of the module an `import` names, when this build's standard
-/// library carries it.
-pub fn source(path: &str) -> Option<&'static str> {
-    MODULES
+/// The package an `import` names, when this build's standard library carries
+/// it.
+pub fn package(name: &str) -> Option<Package> {
+    PACKAGES
         .iter()
-        .find(|(module, _, _)| *module == path)
-        .map(|(_, _, text)| *text)
+        .copied()
+        .find(|package| package.name == name)
 }
 
-/// What that module is called where a diagnostic names it.
-pub fn name(path: &str) -> Option<&'static str> {
-    MODULES
-        .iter()
-        .find(|(module, _, _)| *module == path)
-        .map(|(_, shown, _)| *shown)
-}
-
-/// Every module the binary carries, which is what a report of what `std` ships
-/// reads from.
-pub fn paths() -> Vec<&'static str> {
-    MODULES.iter().map(|(module, _, _)| *module).collect()
+/// Every package the binary carries, which is what a report of what `std`
+/// ships reads from.
+pub fn packages() -> Vec<Package> {
+    PACKAGES.to_vec()
 }
 
 #[cfg(test)]
@@ -38,22 +40,24 @@ mod tests {
 
     #[test]
     fn the_prelude_is_in_the_binary() {
-        let prelude = source("std/prelude").expect("the prelude travels with the compiler");
+        let prelude = package("std.prelude").expect("the prelude travels with the compiler");
         assert!(
-            prelude.contains("struct HashMap"),
+            prelude.source.contains("struct HashMap"),
             "the prelude that came out of the binary is not the one beside the compiler"
         );
     }
 
     #[test]
-    fn a_module_this_standard_library_does_not_have_answers_none() {
-        assert!(source("std/never_written").is_none());
-        assert!(source("world/physics").is_none());
+    fn a_package_this_standard_library_does_not_have_answers_none() {
+        assert_eq!(package("std.never_written"), None);
+        assert_eq!(package("world.physics"), None);
     }
 
     #[test]
-    fn a_module_is_named_the_way_it_is_written() {
-        assert_eq!(name("std/strings"), Some("std/strings.dux"));
-        assert_eq!(name("std/prelude"), Some("std/prelude.dux"));
+    fn a_package_is_named_the_way_its_header_wrote_it() {
+        assert_eq!(
+            package("std.strings").map(|package| package.shown),
+            Some("std/strings.dux")
+        );
     }
 }

@@ -4,7 +4,7 @@ package main
 // whole, write one back. Everything the module does is the C boundary —
 // the point of the module is that a program asks in Dux.
 
-import "std/fs"
+import std.fs
 
 fn main() {
     path := fs.join("/tmp", "dux_files_example.txt")

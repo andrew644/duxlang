@@ -1,3 +1,5 @@
+package main
+
 //@stderr dux: leaked 1 allocation(s)
 // The debug allocator reports what is still live when the program exits.
 

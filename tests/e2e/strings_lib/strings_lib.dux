@@ -5,7 +5,7 @@ package main
 // `.len()`, byte indexing, `[a..b]`, `==` and `+`. `repeat` is one block
 // now, so the program that `del`s its answer owes the allocator nothing.
 
-import "std/strings"
+import std.strings
 
 fn main() {
     println($"{} {} {}", strings.less("apple", "pear"), strings.less("b", "a"), strings.less("dux", "dux"))

@@ -1,3 +1,4 @@
+//@deps _packages
 //@stderr_empty
 package main
 
@@ -6,7 +7,7 @@ package main
 // own functions change it too. A plain sum type leaves its module by its
 // qualified name and answers `==` from wherever it is stood on.
 
-import "town/square"
+import town.square
 
 fn main() {
     println($"{square.hero.hp} {}", square.hero.shield)

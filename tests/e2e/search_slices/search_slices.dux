@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/search"
+import std.search
 
 // Every finder on four answers an empty slice, a hit, a miss, and duplicates
 // can give. The predicates are `#[no_context]` — that is what gives them an

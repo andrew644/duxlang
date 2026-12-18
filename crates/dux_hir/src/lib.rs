@@ -215,8 +215,8 @@ impl<'a> Resolver<'a> {
             self.top_level.insert(name.to_string(), Item::Namespace);
         }
         for import in &self.program.imports {
-            if let Some(namespace) = import.path.rsplit('/').next() {
-                self.namespace(namespace, import.span);
+            if !import.package.is_empty() {
+                self.namespace(import.binding(), import.span);
             }
         }
         for scoped in self.program.scoped() {

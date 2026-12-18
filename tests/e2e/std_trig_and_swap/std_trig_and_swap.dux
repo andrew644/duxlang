@@ -4,7 +4,7 @@ package main
 // `std/math` carries the angle math a game reaches for every frame, and a
 // `List` answers `swap_remove` for the list whose order nobody reads.
 
-import "std/math"
+import std.math
 
 fn main() {
     xs := List<i32>.new()

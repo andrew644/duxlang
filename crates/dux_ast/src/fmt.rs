@@ -253,7 +253,7 @@ pub fn format(program: &Program, comments: &[Comment], source: &str) -> Formatte
     }
     for import in &program.imports {
         out.push_str(&opener(import.span, 0));
-        out.push_str(&format!("import \"{}\"\n", import.path));
+        out.push_str(&format!("import {}\n", said(import)));
     }
     for decl in &program.decls {
         if !out.is_empty() {
@@ -263,6 +263,15 @@ pub fn format(program: &Program, comments: &[Comment], source: &str) -> Formatte
         out.push('\n');
     }
     place(out, comments, source)
+}
+
+/// How an import is written back out: the name it names, and the name it
+/// binds when `as` wrote one.
+fn said(import: &Import) -> String {
+    match &import.alias {
+        Some(alias) => format!("{} as {}", import.package, alias.name),
+        None => import.package.clone(),
+    }
 }
 
 struct Printer;

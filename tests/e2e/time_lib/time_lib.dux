@@ -1,6 +1,6 @@
 package main
 
-import "std/time"
+import std.time
 
 fn main() {
     before := time.monotonic_ns()

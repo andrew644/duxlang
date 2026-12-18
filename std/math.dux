@@ -1,3 +1,5 @@
+package std.math
+
 // `std/math`. The numeric toolbox: what an Advent input reaches for after
 // the parsing — the ring arithmetic, the roots, the factors, the counts.
 //

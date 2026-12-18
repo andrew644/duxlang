@@ -1,3 +1,5 @@
+package defs.tally
+
 pub struct Tally {
     v: i32,
 }

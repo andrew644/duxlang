@@ -1,5 +1,6 @@
+package greet
 // A vendored module: the manifest lends its directory to the module roots,
-// and `import "greet"` finds it a directory away from the program.
+// and `import greet` names it, a directory away from the program.
 pub fn hello(name: string) -> string {
     return $"hello {name}"
 }

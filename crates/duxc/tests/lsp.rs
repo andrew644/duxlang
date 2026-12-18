@@ -233,11 +233,11 @@ fn definition_walks_into_an_imported_module() {
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     std::fs::write(
         dir.join("halberd.dux"),
-        "fn poke(n: i32) -> i32 {\n    return n * 2\n}\n",
+        "package halberd\n\npub fn poke(n: i32) -> i32 {\n    return n * 2\n}\n",
     )
     .expect("the module is written");
     let path = dir.join("app.dux");
-    let text = "package main\n\nimport \"halberd\"\n\nfn main() {\n    x := halberd.poke(2)\n    println(x)\n}\n";
+    let text = "package main\n\nimport halberd\n\nfn main() {\n    x := halberd.poke(2)\n    println(x)\n}\n";
     std::fs::write(&path, text).expect("the program is written");
     let uri = uri_of(&path);
     let module_uri = uri_of(&dir.join("halberd.dux"));
@@ -258,7 +258,7 @@ fn definition_walks_into_an_imported_module() {
     );
     assert_eq!(
         replied(&messages, 2)["result"][0]["range"]["start"],
-        json!({"line": 0, "character": 3}),
+        json!({"line": 2, "character": 7}),
         "on `poke`, as it was written there"
     );
     assert!(

@@ -1,3 +1,5 @@
+package home.kind
+
 pub struct Kind {
     code: u32,
 }

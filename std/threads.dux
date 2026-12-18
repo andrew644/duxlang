@@ -1,3 +1,5 @@
+package std.threads
+
 // `std/threads`. A worker is a function the machine runs alongside the one
 // that made it. `spawn` says which function, `join` waits for the worker to
 // finish; between them, the program's own discipline says who may touch

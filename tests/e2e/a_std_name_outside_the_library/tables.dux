@@ -1,0 +1,5 @@
+package std.tables
+
+pub fn rows() -> i32 {
+    return 3
+}

@@ -3,10 +3,10 @@
 //@stderr_empty
 package main
 
-import "std/fs"
-import "std/strings"
-import "std/search"
-import "std/sort"
+import std.fs
+import std.strings
+import std.search
+import std.sort
 
 // The Advent shape, end to end: a puzzle input in a file, one line of the
 // same kind arriving on stdin, and the library doing the cutting and the

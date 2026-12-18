@@ -170,17 +170,18 @@ impl<'a> Parser<'a> {
     fn program(&mut self) -> Program {
         let mut program = Program::default();
         if self.at_keyword(Keyword::Package) {
-            let start = self.peek().span;
             self.bump();
-            let name = self.expect_ident("package name");
-            program.package = Some(name);
-            let _ = start;
+            program.package = Some(self.expect_path_name("package name"));
         }
         loop {
             let before = self.cursor;
             let attributes = self.attributes();
             match self.peek().kind {
-                TokenKind::Keyword(Keyword::Import) => self.import(&mut program),
+                TokenKind::Keyword(Keyword::Import) => {
+                    if !self.import(&mut program) {
+                        self.bump();
+                    }
+                }
                 TokenKind::Eof => {
                     if !attributes.is_empty() {
                         let token = self.peek().clone();
@@ -236,19 +237,38 @@ impl<'a> Parser<'a> {
         program
     }
 
-    /// One `import "path"`: the path is kept as it was written, and the driver
-    /// is the one that goes and finds the file.
-    fn import(&mut self, program: &mut Program) {
-        self.bump();
+    /// `import std.strings`, or `import std.strings as text` when the file
+    /// would rather say it another way. The name is a package's, never a
+    /// file's: no directory is looked at to answer it.
+    fn import(&mut self, program: &mut Program) -> bool {
+        let start = self.bump_span();
         let token = self.peek().clone();
-        match &token.literal {
-            Some(Literal::Text(path)) => program.imports.push(Import {
-                path: path.clone(),
-                span: token.span,
-            }),
-            _ => self.error(&token, "import expects a string literal path"),
+        if matches!(token.literal, Some(Literal::Text(_))) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    CODE_UNEXPECTED_TOKEN,
+                    "an import names a package, not a file",
+                )
+                .with_span(token.span)
+                .with_help("write the package's name: `import std.strings`"),
+            );
+            return false;
         }
-        self.bump();
+        let package = self.expect_path_name("package name").name;
+        let mut alias = None;
+        if self.at_keyword(Keyword::As) {
+            self.bump();
+            alias = Some(self.expect_ident("the name to say this package as"));
+        }
+        if package.is_empty() {
+            return true;
+        }
+        program.imports.push(Import {
+            package,
+            alias,
+            span: start,
+        });
+        true
     }
 
     /// One declaration. `None` says what follows is not one, which is for the
@@ -1130,11 +1150,11 @@ impl<'a> Parser<'a> {
         self.diagnostics.push(
             Diagnostic::error(
                 CODE_UNEXPECTED_TOKEN,
-                "a quoted path is an `import`, not a `mod`",
+                "`mod` names a C module; it takes no quoted path",
             )
             .with_span(path.span)
             .with_label("`mod` names a C module to link")
-            .with_help("a Dux module is brought in with `import`: `import \"std/strings\"`"),
+            .with_help("a Dux package is brought in with `import`: `import std.strings`"),
         );
         if self.at_punct(Punct::Semicolon) {
             self.bump();
@@ -1260,7 +1280,8 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if !self.at_punct(Punct::Colon) {
-                if !typed_required && (self.at_punct(Punct::Comma) || self.at_punct(Punct::RParen)) {
+                if !typed_required && (self.at_punct(Punct::Comma) || self.at_punct(Punct::RParen))
+                {
                     // A `fn` written where a value goes may leave its
                     // parameter unwritten: the place it lands in says what
                     // it holds.
@@ -3671,11 +3692,11 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
             Some("a value is answered arm by arm with `match`: `match value { other => ... }`")
         }
         "use" | "using" | "include" | "require" => {
-            Some("a module is brought in with `import`: `import \"std/strings\"`")
+            Some("a package is brought in with `import`: `import std.strings`")
         }
-        "module" | "namespace" => Some(
-            "a module is a file of its own, brought in with `import`: `import \"std/strings\"`",
-        ),
+        "namespace" | "module" | "package_name" => {
+            Some("a package is a name, and it is brought in with `import`: `import std.strings`")
+        }
         _ => None,
     }
 }
@@ -5046,10 +5067,40 @@ struct Block {
     }
 
     #[test]
-    fn import_paths_are_recorded() {
-        let (program, diagnostics) = parse_text("package main\nimport \"std/mem\"\nfn main() { }");
+    fn a_package_name_and_its_dots_are_recorded() {
+        let (program, diagnostics) = parse_text("package game.play\nimport std.mem\nfn main() { }");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(program.imports[0].path, "std/mem");
+        assert_eq!(program.package.unwrap().name, "game.play");
+        assert_eq!(program.imports[0].package, "std.mem");
+        assert_eq!(program.imports[0].binding(), "mem");
+    }
+
+    #[test]
+    fn an_import_may_say_the_package_it_names_another_way() {
+        let (program, diagnostics) =
+            parse_text("package main\nimport std.strings as words\nfn main() { }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(program.imports[0].package, "std.strings");
+        assert_eq!(program.imports[0].binding(), "words");
+    }
+
+    #[test]
+    fn a_quoted_import_is_refused_and_says_what_to_write_instead() {
+        let (program, diagnostics) = parse_text("package main\nimport \"std/mem\"\nfn main() { }");
+        assert!(program.imports.is_empty());
+        let said = diagnostics[0].message.clone();
+        assert!(said.contains("names a package"), "{said}");
+        assert!(diagnostics[0]
+            .help
+            .as_ref()
+            .is_some_and(|help| help.contains("import std.strings")));
+    }
+
+    #[test]
+    fn a_package_names_dots_are_one_name() {
+        let (program, diagnostics) = parse_text("package std.mem\nfn main() { }");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(program.package.unwrap().name, "std.mem");
     }
 
     #[test]

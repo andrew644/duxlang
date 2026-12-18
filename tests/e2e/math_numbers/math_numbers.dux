@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/math"
+import std.math
 
 // The toolbox, at the edges each tool promises: the ring, the roots, the
 // factors, and the identity that proves `extended_gcd` earned its keep.

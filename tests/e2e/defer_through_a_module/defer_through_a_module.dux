@@ -1,5 +1,6 @@
+//@deps _packages
 package main
-import "defs/tally"
+import defs.tally
 //@stderr_empty
 
 fn main() {

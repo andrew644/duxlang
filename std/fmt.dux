@@ -1,3 +1,5 @@
+package std.fmt
+
 // `std/fmt`. The universe scope already gives a program `print` and `println`;
 // this module is the same two, for when a program would rather say where they
 // come from.

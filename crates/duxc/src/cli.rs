@@ -9,10 +9,11 @@ const COMMANDS: [&str; 9] = [
 ];
 
 /// What duxc answers to in an option, without the leading marks.
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 10] = [
     "version",
     "help",
     "out-dir",
+    "deps",
     "release",
     "bounds-check",
     "emit",
@@ -41,6 +42,8 @@ COMMANDS:
 OPTIONS:
     -o <path>         write the result to <path>
     --out-dir <dir>   scratch directory for objects (default: .dux-cache)
+    --deps <dir>      a directory to scan for packages, besides the one the build is
+                      rooted at; repeat it for each directory
     --release         optimise (default<O2>) instead of -O0
     -bounds-check=on|off|auto
                       stop at an out-of-bounds index (auto: debug builds only)
@@ -69,6 +72,7 @@ pub enum Command {
     Help,
     Check {
         file: PathBuf,
+        deps: Vec<PathBuf>,
     },
     Build {
         file: PathBuf,
@@ -78,6 +82,7 @@ pub enum Command {
         bounds_check: BoundsCheck,
         emit: Emit,
         target: Option<String>,
+        deps: Vec<PathBuf>,
     },
     Run {
         file: PathBuf,
@@ -86,8 +91,11 @@ pub enum Command {
         bounds_check: BoundsCheck,
         args: Vec<String>,
         target: Option<String>,
+        deps: Vec<PathBuf>,
     },
-    Lsp,
+    Lsp {
+        deps: Vec<PathBuf>,
+    },
     Fmt {
         paths: Vec<PathBuf>,
         check: bool,
@@ -95,11 +103,13 @@ pub enum Command {
     Cimports {
         file: PathBuf,
         json: bool,
+        deps: Vec<PathBuf>,
     },
     Test {
         files: Vec<PathBuf>,
         out_dir: PathBuf,
         verbose: bool,
+        deps: Vec<PathBuf>,
     },
 }
 
@@ -161,8 +171,26 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
         "version" | "--version" | "-V" => Ok(Command::Version),
         "help" | "--help" | "-h" => Ok(Command::Help),
         "check" => {
-            let file = file_arg(rest)?;
-            Ok(Command::Check { file })
+            let mut file = None;
+            let mut deps = Vec::new();
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                index += 1;
+                match arg {
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
+                    "--help" | "-h" => return Ok(Command::Help),
+                    other if other.starts_with('-') && other.len() > 1 => {
+                        return Err(UsageError::ExpectedOption(other.to_string()))
+                    }
+                    other if file.is_none() => file = Some(PathBuf::from(other)),
+                    other => return Err(UsageError::ExpectedOption(other.to_string())),
+                }
+            }
+            Ok(Command::Check {
+                file: file.ok_or(UsageError::MissingFile("check"))?,
+                deps,
+            })
         }
         "build" | "b" => {
             let mut file = None;
@@ -172,6 +200,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
             let mut bounds_check = BoundsCheck::Auto;
             let mut emit = Emit::Exe;
             let mut target = None;
+            let mut deps = Vec::new();
             let mut index = 0;
             while index < rest.len() {
                 let arg = rest[index].as_str();
@@ -179,6 +208,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 match arg {
                     "-o" => out = Some(PathBuf::from(value(rest, &mut index, "-o")?)),
                     "--out-dir" => out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?),
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "--release" => release = true,
                     other if other.starts_with("--target=") => {
                         target = Some(other.trim_start_matches("--target=").to_string())
@@ -213,6 +243,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 bounds_check,
                 emit,
                 target,
+                deps,
             })
         }
         "run" | "r" => {
@@ -222,6 +253,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
             let mut bounds_check = BoundsCheck::Auto;
             let mut args = Vec::new();
             let mut target = None;
+            let mut deps = Vec::new();
             let mut index = 0;
             while index < rest.len() {
                 let arg = rest[index].as_str();
@@ -232,6 +264,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 }
                 match arg {
                     "--out-dir" => out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?),
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "--release" => release = true,
                     other if other.starts_with("--target=") => {
                         target = Some(other.trim_start_matches("--target=").to_string())
@@ -250,6 +283,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 bounds_check,
                 args,
                 target,
+                deps,
             })
         }
         "fmt" | "f" => {
@@ -271,12 +305,14 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
             let mut files = Vec::new();
             let mut out_dir = PathBuf::from(dux_defaults::OUT_DIR);
             let mut verbose = false;
+            let mut deps = Vec::new();
             let mut index = 0;
             while index < rest.len() {
                 let arg = rest[index].as_str();
                 index += 1;
                 match arg {
                     "--out-dir" => out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?),
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "-v" | "--verbose" => verbose = true,
                     "--help" | "-h" => return Ok(Command::Help),
                     other if other.starts_with('-') && other.len() > 1 => {
@@ -292,15 +328,34 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 files,
                 out_dir,
                 verbose,
+                deps,
             })
         }
-        "lsp" => Ok(Command::Lsp),
+        "lsp" => {
+            let mut deps = Vec::new();
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                index += 1;
+                match arg {
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
+                    "--help" | "-h" => return Ok(Command::Help),
+                    other => return Err(UsageError::ExpectedOption(other.to_string())),
+                }
+            }
+            Ok(Command::Lsp { deps })
+        }
         "cimports" => {
             let mut file = None;
             let mut json = false;
-            for arg in rest {
-                match arg.as_str() {
+            let mut deps = Vec::new();
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                index += 1;
+                match arg {
                     "--json" => json = true,
+                    "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "--help" | "-h" => return Ok(Command::Help),
                     other if other.starts_with('-') && other.len() > 1 => {
                         return Err(UsageError::ExpectedOption(other.to_string()))
@@ -311,16 +366,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
             Ok(Command::Cimports {
                 file: file.ok_or(UsageError::MissingFile("cimports"))?,
                 json,
+                deps,
             })
         }
         other => Err(UsageError::UnknownCommand(other.to_string())),
     }
-}
-
-fn file_arg(rest: &[String]) -> Result<PathBuf, UsageError> {
-    rest.first()
-        .map(PathBuf::from)
-        .ok_or(UsageError::MissingFile("check"))
 }
 
 fn value(rest: &[String], index: &mut usize, option: &str) -> Result<String, UsageError> {
@@ -383,6 +433,7 @@ mod tests {
                 files: vec![PathBuf::from(".")],
                 out_dir: PathBuf::from(dux_defaults::OUT_DIR),
                 verbose: false,
+                deps: Vec::new(),
             })
         );
         assert_eq!(
@@ -398,6 +449,7 @@ mod tests {
                 files: vec![PathBuf::from("tests"), PathBuf::from("one.dux")],
                 out_dir: PathBuf::from("scratch"),
                 verbose: true,
+                deps: Vec::new(),
             })
         );
     }
@@ -407,7 +459,8 @@ mod tests {
         assert_eq!(
             parse(argv(&["check", "app.dux"])),
             Ok(Command::Check {
-                file: PathBuf::from("app.dux")
+                file: PathBuf::from("app.dux"),
+                deps: Vec::new(),
             })
         );
         assert_eq!(
@@ -428,6 +481,7 @@ mod tests {
                 bounds_check: BoundsCheck::Auto,
                 emit: Emit::Ast,
                 target: None,
+                deps: Vec::new(),
             })
         );
     }
@@ -451,6 +505,7 @@ mod tests {
                 bounds_check: BoundsCheck::Auto,
                 emit: Emit::Object,
                 target: None,
+                deps: Vec::new(),
             })
         );
     }
@@ -467,6 +522,7 @@ mod tests {
                 bounds_check: BoundsCheck::Auto,
                 emit: Emit::Exe,
                 target: None,
+                deps: Vec::new(),
             }
         );
         let Command::Build { out_dir, .. } =
@@ -488,6 +544,34 @@ mod tests {
     }
 
     #[test]
+    fn deps_repeat_and_reach_the_verb_that_reads_code() {
+        assert_eq!(
+            parse(argv(&[
+                "check",
+                "app.dux",
+                "--deps",
+                "vendor",
+                "--deps",
+                "../shared"
+            ])),
+            Ok(Command::Check {
+                file: PathBuf::from("app.dux"),
+                deps: vec![PathBuf::from("vendor"), PathBuf::from("../shared")],
+            })
+        );
+        let Command::Run { deps, .. } =
+            parse(argv(&["run", "app.dux", "--deps", "libs", "--", "-x"])).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(deps, vec![PathBuf::from("libs")]);
+        let Command::Lsp { deps } = parse(argv(&["lsp", "--deps", "libs"])).unwrap() else {
+            panic!("expected lsp");
+        };
+        assert_eq!(deps, vec![PathBuf::from("libs")]);
+    }
+
+    #[test]
     fn bounds_check_parses_and_rejects_nonsense() {
         let Command::Run { bounds_check, .. } =
             parse(argv(&["run", "app.dux", "-bounds-check=on"])).unwrap()
@@ -505,6 +589,7 @@ mod tests {
                 bounds_check: BoundsCheck::Off,
                 emit: Emit::Exe,
                 target: None,
+                deps: Vec::new(),
             })
         );
         assert_eq!(
@@ -520,6 +605,7 @@ mod tests {
             Ok(Command::Cimports {
                 file: PathBuf::from("app.dux"),
                 json: false,
+                deps: Vec::new(),
             })
         );
         assert_eq!(
@@ -527,6 +613,7 @@ mod tests {
             Ok(Command::Cimports {
                 file: PathBuf::from("app.dux"),
                 json: true,
+                deps: Vec::new(),
             })
         );
         assert_eq!(

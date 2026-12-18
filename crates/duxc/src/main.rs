@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Check { file } => check(&file, &mut err),
+        Command::Check { file, deps } => check(&file, &deps, &mut err),
         Command::Build {
             file,
             out,
@@ -43,6 +43,7 @@ fn main() -> ExitCode {
             bounds_check,
             emit,
             target,
+            deps,
         } => build(
             &BuildArgs {
                 file: &file,
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
                 bounds_check,
                 emit,
                 target: target.as_deref(),
+                deps: &deps,
             },
             &mut err,
         ),
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
             bounds_check,
             args,
             target,
+            deps,
         } => {
             let request = request(
                 &file,
@@ -70,6 +73,7 @@ fn main() -> ExitCode {
                 bounds_check,
                 DriverEmit::Execute,
                 target,
+                &deps,
             );
             let mut stdout = std::io::stdout();
             match dux_driver::run(&request, &args, &mut stdout) {
@@ -80,7 +84,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Lsp => match dux_lsp::stdio() {
+        Command::Lsp { deps } => match dux_lsp::stdio(&deps) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 let _ = writeln!(err, "the language server stopped: {e}");
@@ -88,23 +92,30 @@ fn main() -> ExitCode {
             }
         },
         Command::Fmt { paths, check } => fmt(&paths, check, &mut err),
-        Command::Cimports { file, json } => cimports(&file, json, &mut err),
+        Command::Cimports { file, json, deps } => cimports(&file, json, &deps, &mut err),
         Command::Test {
             files,
             out_dir,
             verbose,
-        } => test(&files, &out_dir, verbose, &mut err),
+            deps,
+        } => test(&files, &out_dir, verbose, &deps, &mut err),
     }
 }
 
-fn test(files: &[PathBuf], out_dir: &Path, verbose: bool, err: &mut impl Write) -> ExitCode {
+fn test(
+    files: &[PathBuf],
+    out_dir: &Path,
+    verbose: bool,
+    deps: &[PathBuf],
+    err: &mut impl Write,
+) -> ExitCode {
     let mut passed = 0;
     let mut failed = 0;
     let mut seen = 0;
     for path in files {
         for file in test_files(path) {
             seen += 1;
-            match dux_driver::run_tests(&file, out_dir, verbose, &mut std::io::stdout()) {
+            match dux_driver::run_tests(&file, out_dir, verbose, deps, &mut std::io::stdout()) {
                 Ok((p, f)) => {
                     passed += p;
                     failed += f;
@@ -179,8 +190,8 @@ fn test_files(path: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn cimports(file: &Path, json: bool, err: &mut impl Write) -> ExitCode {
-    match dux_driver::cimports(file) {
+fn cimports(file: &Path, json: bool, deps: &[PathBuf], err: &mut impl Write) -> ExitCode {
+    match dux_driver::cimports_with(file, deps) {
         Ok(namespaces) => {
             if json {
                 let _ = writeln!(std::io::stdout(), "{}", namespaces_json(&namespaces));
@@ -375,8 +386,8 @@ fn report_io(err: &mut impl Write, path: &Path, error: std::io::Error) {
     dux_driver::report(&dux_driver::SourceMap::new(), &[diagnostic], err);
 }
 
-fn check(file: &Path, err: &mut impl Write) -> ExitCode {
-    match dux_driver::analyze(file) {
+fn check(file: &Path, deps: &[PathBuf], err: &mut impl Write) -> ExitCode {
+    match dux_driver::analyze_with(file, deps) {
         Ok(analyzed) => {
             dux_driver::report(&analyzed.sources, &analyzed.diagnostics, err);
             if analyzed.has_errors() {
@@ -385,12 +396,7 @@ fn check(file: &Path, err: &mut impl Write) -> ExitCode {
             let _ = writeln!(
                 std::io::stdout(),
                 "no errors: package {}, {} function(s), {} warning(s)",
-                analyzed
-                    .program
-                    .package
-                    .as_ref()
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("<none>"),
+                dux_driver::entry_package(&analyzed.program),
                 analyzed.program.functions().count(),
                 dux_driver::warning_count(&analyzed.diagnostics)
             );
@@ -411,6 +417,7 @@ struct BuildArgs<'a> {
     bounds_check: BoundsCheck,
     emit: Emit,
     target: Option<&'a str>,
+    deps: &'a [PathBuf],
 }
 
 fn build(args: &BuildArgs<'_>, err: &mut impl Write) -> ExitCode {
@@ -422,6 +429,7 @@ fn build(args: &BuildArgs<'_>, err: &mut impl Write) -> ExitCode {
         bounds_check,
         emit,
         target,
+        deps,
     } = *args;
     let target = target.map(str::to_string);
     let driver_emit = match emit {
@@ -430,7 +438,15 @@ fn build(args: &BuildArgs<'_>, err: &mut impl Write) -> ExitCode {
         Emit::Ir => DriverEmit::LlvmIr,
         Emit::Ast => DriverEmit::Ast,
     };
-    let request = request(file, out_dir, release, bounds_check, driver_emit, target);
+    let request = request(
+        file,
+        out_dir,
+        release,
+        bounds_check,
+        driver_emit,
+        target,
+        deps,
+    );
     match dux_driver::build(&request, out) {
         Ok(artifact) => {
             let written = match (out, emit) {
@@ -457,9 +473,11 @@ fn request<'a>(
     bounds_check: BoundsCheck,
     emit: DriverEmit,
     target: Option<String>,
+    deps: &[PathBuf],
 ) -> BuildRequest<'a> {
     BuildRequest {
         source: file,
+        deps: deps.to_vec(),
         out_dir: out_dir.to_path_buf(),
         emit,
         bounds_check,

@@ -1,3 +1,5 @@
+package main
+
 //@exit 139
 //@debug_only
 // Guard pages are the debug allocator's promise;

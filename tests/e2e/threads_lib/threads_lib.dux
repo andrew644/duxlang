@@ -1,6 +1,6 @@
 package main
 
-import "std/threads"
+import std.threads
 
 global counted: i32 = 0
 

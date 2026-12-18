@@ -2,7 +2,7 @@
 //@stderr the trait bound `Tag: Ord` is not satisfied
 package main
 
-import "std/sort"
+import std.sort
 
 // `sort.sort_ascending` asks for `Ord`. `Tag` answers nothing, so the call is
 // where the program is wrong — the message lands here, in the file that made

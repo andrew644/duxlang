@@ -1,0 +1,8 @@
+//@expect-error E0110
+//@stderr `std.tables` is a name the standard library owns
+//@stderr only the standard library writes names under `std`
+package main
+
+fn main() {
+    println($"")
+}

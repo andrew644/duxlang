@@ -1,8 +1,8 @@
 //@stderr_empty
 package main
 
-import "std/sort"
-import "std/strings"
+import std.sort
+import std.strings
 
 // Ordering a slice, in place, from the empty slice to seven elements — and
 // stability, where a second sort by another key shows equal elements kept in

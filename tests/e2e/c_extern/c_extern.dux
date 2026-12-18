@@ -6,7 +6,7 @@ package main
 // called directly, a `string` crossing to `char *` as its bytes, a C `NULL`
 // arriving as `Option<*c_char>` and `std/c` turning it back into text.
 
-import "std/c"
+import std.c
 
 #[link(name = "m")]
 extern "C" {

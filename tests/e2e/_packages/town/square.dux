@@ -1,3 +1,5 @@
+package town.square
+
 pub enum Mode {
     Walk,
     Run,

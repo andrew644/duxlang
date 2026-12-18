@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/strings"
+import std.strings
 
 // `for_each_rune` walks the text where it stands: no `[]rune` is built, so
 // there is nothing to `del` afterwards. The callback is `#[no_context]`, which

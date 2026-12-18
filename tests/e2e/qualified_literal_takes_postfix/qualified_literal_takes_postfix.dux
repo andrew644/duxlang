@@ -1,6 +1,7 @@
+//@deps _packages
 package main
 
-import "gfx/shapes"
+import gfx.shapes
 
 pub fn main() {
     println(

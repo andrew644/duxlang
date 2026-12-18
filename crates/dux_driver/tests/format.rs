@@ -124,8 +124,24 @@ fn a_broken_file_is_refused_with_its_diagnostics() {
 }
 
 #[test]
+fn a_package_said_another_way_keeps_its_name_and_its_alias() {
+    let source = "package   game.play\nimport   std.strings   as   words\nfn main() { }\n";
+    assert_eq!(
+        format_text("app.dux", source)
+            .expect("the snippet parses")
+            .text,
+        concat!(
+            "package game.play\n",
+            "import std.strings as words\n",
+            "\n",
+            "fn main() {\n}\n",
+        )
+    );
+}
+
+#[test]
 fn layout_is_canonical_regardless_of_source_layout() {
-    let source = "package   main\nimport \"std/mem\"\nfn  main( ) {\nprintln(  \"hi\" ) ;\nx:=1;\n}\nstruct P{x:i32,y:i32}\n";
+    let source = "package   main\nimport std.mem\nfn  main( ) {\nprintln(  \"hi\" ) ;\nx:=1;\n}\nstruct P{x:i32,y:i32}\n";
     let formatted = format_text("app.dux", source)
         .expect("the snippet parses")
         .text;
@@ -133,7 +149,7 @@ fn layout_is_canonical_regardless_of_source_layout() {
         formatted,
         concat!(
             "package main\n",
-            "import \"std/mem\"\n",
+            "import std.mem\n",
             "\n",
             "fn main() {\n",
             "    println(\"hi\")\n",

@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/strings"
+import std.strings
 
 // A trim answers a view: the answer shares the text it was given, so the only
 // thing that moves is where the view starts and where it stops.

@@ -11,7 +11,10 @@ pub fn dump(program: &Program) -> String {
         out.push_str(&format!("package {}\n", package.name));
     }
     for import in &program.imports {
-        out.push_str(&format!("import \"{}\"\n", import.path));
+        match &import.alias {
+            Some(alias) => out.push_str(&format!("import {} as {}\n", import.package, alias.name)),
+            None => out.push_str(&format!("import {}\n", import.package)),
+        }
     }
     if !program.imports.is_empty() {
         out.push('\n');

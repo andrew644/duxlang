@@ -113,7 +113,11 @@ fn a_gap_in_the_compiler_says_so_in_words_that_need_no_glossary() {
         ),
     ];
     for (name, source, needle) in cases {
-        let file = dir.join(name);
+        // One program to a directory: a build reads everything beside it, and
+        // these are not one program.
+        let stem = name.trim_end_matches(".dux");
+        std::fs::create_dir_all(dir.join(stem)).expect("a directory per program");
+        let file = dir.join(stem).join(name);
         std::fs::write(&file, source).expect("program is written");
         let (stdout, stderr) = duxc(&["build", file.to_str().unwrap()]);
         says_it_in_shorthand(&format!("`duxc build {name}`"), &stdout, &stderr);

@@ -1,9 +1,9 @@
 //@stderr_empty
 package main
 
-import "std/search"
-import "std/sort"
-import "std/strings"
+import std.search
+import std.sort
+import std.strings
 
 // `std` ordering a type it has never heard of. `sort.sort_ascending` and
 // `search.min` ask for `Ord`, and this type answers: no name of the program's

@@ -1,3 +1,5 @@
+package std.time
+
 // `std/time`. The two clocks a program asks for: the monotonic one, which
 // only moves forward and answers "how long", and the wall clock, which is
 // the calendar and answers "what time". Both speak nanoseconds because that

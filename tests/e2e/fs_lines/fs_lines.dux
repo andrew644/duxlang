@@ -2,7 +2,7 @@
 //@stderr_empty
 package main
 
-import "std/fs"
+import std.fs
 
 // The file, as one owned thing: `Lines` keeps the text alive under its
 // parts, and `read` counts what it read rather than stopping at a zero.

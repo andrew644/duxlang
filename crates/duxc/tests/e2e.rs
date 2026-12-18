@@ -21,6 +21,9 @@ struct Spec {
     program_args: Vec<String>,
     stdin: Option<PathBuf>,
     working_dir: Option<PathBuf>,
+    /// Extra directories to scan for packages, as the fixture wrote them —
+    /// relative to `tests/e2e`, where the shared packages live.
+    deps: Vec<PathBuf>,
 }
 
 impl Spec {
@@ -45,6 +48,7 @@ impl Spec {
             program_args: Vec::new(),
             stdin: None,
             working_dir: None,
+            deps: Vec::new(),
         };
         for line in source.lines() {
             let Some(directive) = line.trim().strip_prefix("//@") else {
@@ -82,6 +86,12 @@ impl Spec {
                         .unwrap_or_else(|| panic!("{}: `//@stdin` needs a file", spec.name));
                     spec.stdin = Some(Path::new(FIXTURE_DIR).join(name));
                 }
+                Some("deps") => {
+                    let name = words
+                        .next()
+                        .unwrap_or_else(|| panic!("{}: `//@deps` needs a directory", spec.name));
+                    spec.deps.push(Path::new(FIXTURE_DIR).join(name));
+                }
                 Some("cwd") => {
                     let name = words
                         .next()
@@ -116,11 +126,15 @@ fn programs(dir: &str) -> Vec<PathBuf> {
 }
 
 fn fixture(stem: &str) -> PathBuf {
-    Path::new(FIXTURE_DIR).join(stem).join(format!("{stem}.dux"))
+    Path::new(FIXTURE_DIR)
+        .join(stem)
+        .join(format!("{stem}.dux"))
 }
 
 fn example(stem: &str) -> PathBuf {
-    Path::new(EXAMPLE_DIR).join(stem).join(format!("{stem}.dux"))
+    Path::new(EXAMPLE_DIR)
+        .join(stem)
+        .join(format!("{stem}.dux"))
 }
 
 fn specs() -> Vec<Spec> {
@@ -140,6 +154,9 @@ fn duxc(spec: &Spec, verb: &str) -> Run {
     let _ = std::fs::remove_dir_all(&scratch);
     let mut command = Command::new(env!("CARGO_BIN_EXE_duxc"));
     command.arg(verb).arg(&spec.fixture);
+    for dir in &spec.deps {
+        command.arg("--deps").arg(dir);
+    }
     if spec.release {
         command.arg("--release");
     }
@@ -732,7 +749,9 @@ fn a_manifest_that_vouches_for_a_missing_package_says_so() {
 
 #[test]
 fn dux_test_runs_each_test_alone_and_main_stays_home() {
-    let fixture = Path::new(TESTSRC_DIR).join("passing_test").join("passing_test.dux");
+    let fixture = Path::new(TESTSRC_DIR)
+        .join("passing_test")
+        .join("passing_test.dux");
     let (said, complained, code) = dux_test("passing", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 0, "stdout:{said}stderr:{complained}");
     assert_eq!(
@@ -743,7 +762,9 @@ fn dux_test_runs_each_test_alone_and_main_stays_home() {
 
 #[test]
 fn dux_test_reports_a_failed_assertion_and_keeps_running_the_rest() {
-    let fixture = Path::new(TESTSRC_DIR).join("failing_test").join("failing_test.dux");
+    let fixture = Path::new(TESTSRC_DIR)
+        .join("failing_test")
+        .join("failing_test.dux");
     let (said, _complained, code) = dux_test("failing", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert_eq!(
@@ -758,7 +779,9 @@ fn dux_test_reports_a_failed_assertion_and_keeps_running_the_rest() {
 
 #[test]
 fn dux_test_fails_a_test_that_holds_memory_after_finishing() {
-    let fixture = Path::new(TESTSRC_DIR).join("leaky_test").join("leaky_test.dux");
+    let fixture = Path::new(TESTSRC_DIR)
+        .join("leaky_test")
+        .join("leaky_test.dux");
     let (said, _complained, code) = dux_test("leaky", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert_eq!(
@@ -1055,7 +1078,7 @@ fn a_program_beyond_the_repository_reads_the_std_written_into_the_binary() {
     let program = written(
         &dir,
         "app.dux",
-        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    parts := strings.split(\"a,b,c\", \",\")\n    defer parts.destroy()\n    println($\"count={} first={}\", parts.len(), parts.get(1).unwrap_or(\"?\"))\n    println($\"{}\", strings.parse_int(\"-42\").unwrap_or(0))\n    bag: HashMap<string, i32> = HashMap<string, i32>.new()\n    defer bag.destroy()\n    bag.insert(\"hp\", 30)\n    println($\"hp={}\", bag.get(\"hp\").unwrap_or(0))\n}\n",
+        "package main\n\nimport std.strings\n\nfn main() {\n    parts := strings.split(\"a,b,c\", \",\")\n    defer parts.destroy()\n    println($\"count={} first={}\", parts.len(), parts.get(1).unwrap_or(\"?\"))\n    println($\"{}\", strings.parse_int(\"-42\").unwrap_or(0))\n    bag: HashMap<string, i32> = HashMap<string, i32>.new()\n    defer bag.destroy()\n    bag.insert(\"hp\", 30)\n    println($\"hp={}\", bag.get(\"hp\").unwrap_or(0))\n}\n",
     );
     let (stdout, stderr, code) = run_beyond(&program, &dir, None);
     assert_eq!(
@@ -1074,12 +1097,12 @@ fn the_standard_library_root_the_environment_names_still_answers_first() {
     written(
         &library,
         "std/strings.dux",
-        "pub fn shout() -> string {\n    return \"the root the environment named\"\n}\n",
+        "package std.strings\n\npub fn shout() -> string {\n    return \"the root the environment named\"\n}\n",
     );
     let program = written(
         &dir,
         "app.dux",
-        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
+        "package main\n\nimport std.strings\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
     );
     let (stdout, stderr, code) = run_beyond(&program, &dir, Some(&library));
     assert_eq!(code, 0, "the root that was named answers first: {stderr}");
@@ -1088,38 +1111,26 @@ fn the_standard_library_root_the_environment_names_still_answers_first() {
 }
 
 #[test]
-fn a_std_directory_beside_the_program_does_not_shadow_the_one_in_the_binary() {
-    let dir = beyond_repository("shadow");
+fn a_std_directory_beside_the_program_lends_nothing_to_an_import() {
+    let dir = beyond_repository("stray-std");
     written(
         &dir,
-        "std/strings.dux",
+        "app/std/strings.dux",
         "pub fn shout() -> string {\n    return \"the one beside the program\"\n}\n",
     );
-    let reading = written(
+    let program = written(
         &dir,
-        "reading.dux",
-        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.parse_int(\"42\").unwrap_or(0))\n}\n",
+        "app/app.dux",
+        "package main\n\nimport std.strings\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
     );
-    let (stdout, stderr, code) = run_beyond(&reading, &dir, None);
-    assert_eq!(
-        code, 0,
-        "the binary's own standard library answered: {stderr}"
-    );
-    assert_eq!(stdout, "42\n");
-
-    let calling = written(
-        &dir,
-        "calling.dux",
-        "package main\n\nimport \"std/strings\"\n\nfn main() {\n    println($\"{}\", strings.shout())\n}\n",
-    );
-    let (stdout, stderr, code) = run_beyond(&calling, &dir, None);
+    let (stdout, stderr, code) = run_beyond(&program, &dir, None);
     assert_ne!(
         code, 0,
-        "a `std/` directory beside a program is not the standard library: {stdout}"
+        "a `std` directory beside a program is not the standard library: {stdout}"
     );
     assert!(
         stderr.contains("shout"),
-        "and the complaint names what is missing: {stderr}"
+        "and the complaint names what the binary's own standard library lacks: {stderr}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

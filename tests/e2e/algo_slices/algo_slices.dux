@@ -1,8 +1,8 @@
 //@stderr_empty
 package main
 
-import "std/algo"
-import "std/strings"
+import std.algo
+import std.strings
 
 // Walking, filling, and reshaping: every form here, on a full slice, an
 // empty one, and the edges the docs promise. The callbacks are all

@@ -1,3 +1,5 @@
+package std.prelude
+
 // Four type classes (docs/traits.md). These are the *named* methods a bound
 // asks for, so a generic can say what it needs of a type and a library
 // algorithm can be written once for

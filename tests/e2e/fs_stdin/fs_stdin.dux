@@ -2,8 +2,8 @@
 //@stderr_empty
 package main
 
-import "std/fs"
-import "std/strings"
+import std.fs
+import std.strings
 
 // All of stdin, in one owned record: the reads step until the reader says
 // the end, so a pipe of any length arrives whole.

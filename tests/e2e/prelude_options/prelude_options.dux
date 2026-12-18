@@ -1,6 +1,6 @@
 //@stderr_empty
 package main
-import "std/sort"
+import std.sort
 
 // The prelude answers `Eq`, `Ord` and `Key` for `Option`, and `Eq` and `Key`
 // for `Result`: an `Option` of something comparable is comparable, `None` sorts

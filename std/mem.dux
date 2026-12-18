@@ -1,3 +1,5 @@
+package std.mem
+
 // `std/mem`. Bump allocation: an arena hands out successive blocks from one
 // allocation, and one `destroy` reclaims everything it handed out.
 //

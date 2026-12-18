@@ -1,3 +1,5 @@
+package std.search
+
 // `std/search`. Everything here reads a `[]T` and never writes it: the
 // question is "is it there" and "where". Nothing allocates, so everything
 // carries `#[no_context]` and an address, and the callbacks the

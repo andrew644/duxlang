@@ -1,6 +1,7 @@
+package sidecar.records
+
 // A record with a private companion: laying `Bits` out from the entry
 // package still reads `Piece` where it was written, not out here.
-package sidecar
 
 pub struct Bits {
     part: Piece,

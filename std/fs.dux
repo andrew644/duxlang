@@ -1,3 +1,5 @@
+package std.fs
+
 // `std/fs`. The few things a program asks of the directory tree: is it
 // there, read it, write it, and say where I am. Everything here is the C
 // boundary — the file is the feature, and the C library already speaks it.
@@ -8,7 +10,7 @@
 // other, and the length is what the read reported, not what a `strlen` would
 // stop at.
 
-import "std/strings"
+import std.strings
 
 pub extern "C" {
     fn fopen(path: *c_char, mode: *c_char) -> rawptr

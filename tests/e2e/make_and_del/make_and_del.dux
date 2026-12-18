@@ -1,3 +1,5 @@
+package main
+
 // `make` builds a slice over context-allocated memory; `del` releases it.
 
 fn scaled(count: i64, factor: i32) -> []i32 {

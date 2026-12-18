@@ -1,8 +1,8 @@
 //@stderr_empty
 package main
 
-import "std/search"
-import "std/strings"
+import std.search
+import std.strings
 
 // The halving searches, pinned against their precondition: sorted input.
 // `lower_bound` is the one call for "how many are at most k", and the gap

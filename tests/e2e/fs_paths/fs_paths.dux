@@ -1,7 +1,7 @@
 //@stderr_empty
 package main
 
-import "std/fs"
+import std.fs
 
 // The path questions are pure text: no syscall answers them and no claim of
 // existence comes with them. One separator (`/`) is the rule `join` already

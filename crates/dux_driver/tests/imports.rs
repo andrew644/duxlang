@@ -55,15 +55,15 @@ fn modules(program: &Program) -> Vec<(String, usize)> {
 }
 
 #[test]
-fn an_import_brought_the_file_it_named_in_beside_the_one_read() {
+fn an_import_brought_the_package_it_named_in_beside_the_one_read() {
     let scratch = Scratch::new(&[
         (
             "main.dux",
-            "package main\nimport \"std/helpers\"\nfn main() { println(\"hi\") }\n",
+            "package main\nimport tools.helpers\nfn main() { println(\"hi\") }\n",
         ),
         (
-            "std/helpers.dux",
-            "package helpers\nfn note(x: i32) -> i32 {\n    return x\n}\n",
+            "tools/helpers.dux",
+            "package tools.helpers\nfn note(x: i32) -> i32 {\n    return x\n}\n",
         ),
     ]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
@@ -72,15 +72,24 @@ fn an_import_brought_the_file_it_named_in_beside_the_one_read() {
 }
 
 #[test]
-fn a_module_two_files_import_is_read_once() {
+fn a_package_two_files_import_is_read_once() {
     let scratch = Scratch::new(&[
         (
             "main.dux",
-            "package main\nimport \"std/a\"\nimport \"std/b\"\nfn main() { println(\"hi\") }\n",
+            "package main\nimport tools.a\nimport tools.b\nfn main() { println(\"hi\") }\n",
         ),
-        ("std/a.dux", "import \"std/shared\"\nfn one() { return }\n"),
-        ("std/b.dux", "import \"std/shared\"\nfn two() { return }\n"),
-        ("std/shared.dux", "fn common() { return }\n"),
+        (
+            "tools/a.dux",
+            "package tools.a\nimport tools.shared\nfn one() { return }\n",
+        ),
+        (
+            "tools/b.dux",
+            "package tools.b\nimport tools.shared\nfn two() { return }\n",
+        ),
+        (
+            "tools/shared.dux",
+            "package tools.shared\nfn common() { return }\n",
+        ),
     ]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
     assert_eq!(errors(&analyzed.diagnostics), Vec::<String>::new());
@@ -91,22 +100,22 @@ fn a_module_two_files_import_is_read_once() {
     assert_eq!(
         names.iter().filter(|name| **name == "shared").count(),
         1,
-        "one file, however many asked for it: {names:?}"
+        "one package, however many asked for it: {names:?}"
     );
 }
 
 #[test]
-fn a_module_that_is_not_there_is_said_where_it_was_asked_for() {
+fn an_import_that_named_no_package_is_said_where_it_was_written() {
     let scratch = Scratch::new(&[(
         "main.dux",
-        "package main\nimport \"std/nothing\"\nfn main() { println(\"hi\") }\n",
+        "package main\nimport our.nothing\nfn main() { println(\"hi\") }\n",
     )]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
     let reported = errors(&analyzed.diagnostics);
     assert_eq!(reported.len(), 1, "{reported:?}");
     assert!(
-        reported[0].contains("nothing"),
-        "the complaint names the module: {reported:?}"
+        reported[0].contains("our.nothing"),
+        "the complaint names the package: {reported:?}"
     );
     let span = analyzed.diagnostics[0].span.expect("the import statement");
     assert_eq!(
@@ -117,10 +126,10 @@ fn a_module_that_is_not_there_is_said_where_it_was_asked_for() {
 }
 
 #[test]
-fn a_module_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
+fn a_package_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
     let scratch = Scratch::new(&[(
         "main.dux",
-        "package main\nimport \"std/net\"\nfn main() { println(\"hi\") }\n",
+        "package main\nimport std.net\nfn main() { println(\"hi\") }\n",
     )]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
     let blocking: Vec<String> = analyzed
@@ -137,17 +146,103 @@ fn a_module_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
     assert!(analyzed
         .diagnostics
         .iter()
-        .any(|d| d.message.contains("std/net")));
+        .any(|d| d.message.contains("std.net")));
 }
 
 #[test]
-fn a_module_is_searched_for_nearest_first() {
+fn a_build_sees_its_own_directory_and_the_ones_it_was_told_about() {
     let scratch = Scratch::new(&[("main.dux", "package main\nfn main() { }\n")]);
-    let roots = dux_driver::module_roots(&scratch.entry("main.dux"));
+    let roots = dux_driver::package_roots(&scratch.entry("main.dux"), &[]);
     assert_eq!(
-        roots.first(),
-        Some(&scratch.0),
-        "the directory of the file that was named answers first: {roots:?}"
+        roots,
+        vec![scratch.0.clone()],
+        "the build is rooted where the file was named, and nothing above it is looked at"
+    );
+    let with_deps = dux_driver::package_roots(
+        &scratch.entry("main.dux"),
+        &[
+            PathBuf::from("/somewhere/shared"),
+            PathBuf::from("/again/shared"),
+        ],
+    );
+    assert_eq!(with_deps.len(), 3, "{with_deps:?}");
+    assert_eq!(with_deps[0], scratch.0);
+}
+
+#[test]
+fn two_files_that_wrote_one_package_name_make_one_scope() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nfn main() {\n    println($\"{}\", twice(3))\n}\n",
+        ),
+        (
+            "doubling.dux",
+            "package main\n\nfn twice(n: i32) -> i32 {\n    return n + n\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
+    assert_eq!(errors(&analyzed.diagnostics), Vec::<String>::new());
+}
+
+#[test]
+fn a_package_written_twice_in_one_package_is_refused_once() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\n\nfn twice(n: i32) -> i32 {\n    return n + n\n}\nfn main() { }\n",
+        ),
+        (
+            "again.dux",
+            "package main\n\nfn twice(n: i32) -> i32 {\n    return n + n\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
+    let reported = errors(&analyzed.diagnostics);
+    assert!(
+        reported
+            .iter()
+            .any(|error| error.contains("`twice`") && error.contains("more than once")),
+        "one package holds each name once: {reported:?}"
+    );
+}
+
+#[test]
+fn a_deps_directory_lends_a_package_the_build_never_saw_beside_its_own() {
+    let scratch = Scratch::new(&[
+        (
+            "app/main.dux",
+            "package main\nimport far.greet\n\nfn main() {\n    println(greet.hi())\n}\n",
+        ),
+        (
+            "shared/greet.dux",
+            "package far.greet\n\npub fn hi() -> string {\n    return \"hi\"\n}\n",
+        ),
+    ]);
+    let analyzed =
+        dux_driver::analyze_with(&scratch.entry("app/main.dux"), &[scratch.entry("shared")])
+            .expect("the program reads");
+    assert_eq!(errors(&analyzed.diagnostics), Vec::<String>::new());
+    assert_eq!(modules(&analyzed.program), vec![("greet".to_string(), 1)]);
+}
+
+#[test]
+fn a_directory_that_was_not_offered_lends_nothing() {
+    let scratch = Scratch::new(&[
+        (
+            "app/main.dux",
+            "package main\nimport far.greet\n\nfn main() {\n    println(greet.hi())\n}\n",
+        ),
+        (
+            "shared/greet.dux",
+            "package far.greet\n\npub fn hi() -> string {\n    return \"hi\"\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("app/main.dux")).expect("the program reads");
+    let reported = errors(&analyzed.diagnostics);
+    assert!(
+        reported.iter().any(|error| error.contains("far.greet")),
+        "a directory the build was never told about holds nothing it may take: {reported:?}"
     );
 }
 
@@ -173,15 +268,31 @@ fn the_prelude_a_program_reads_is_the_one_in_the_binary() {
 }
 
 #[test]
-fn a_programs_own_std_directory_does_not_stand_in_for_the_binaries() {
-    let local = "fn shipped() -> i32 {\n    return 6\n}\n";
+fn a_directory_named_std_beside_a_program_lends_no_package() {
+    let local = "fn note(n: i32) -> i32 {\n    return n\n}\n";
+    let main =
+        "package main\n\nimport std.helpers\n\nfn main() {\n    println($\"{}\", helpers.note(6))\n}\n";
+    let scratch = Scratch::new(&[("std/helpers.dux", local), ("main.dux", main)]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
+    let reported = errors(&analyzed.diagnostics);
+    assert!(
+        reported.iter().any(|error| error.contains("std.helpers")),
+        "a directory called `std` says nothing about the packages it holds, and \
+         nothing there is the standard library: {reported:?}"
+    );
+}
+
+#[test]
+fn a_file_that_writes_a_std_package_name_is_refused() {
+    let local = "package std.prelude\n\nfn shipped() -> i32 {\n    return 6\n}\n";
     let main = "package main\n\nfn main() {\n    println($\"{}\", shipped())\n}\n";
     let scratch = Scratch::new(&[("std/prelude.dux", local), ("main.dux", main)]);
     let analyzed = analyze(&scratch.entry("main.dux")).expect("the program reads");
     let reported = errors(&analyzed.diagnostics);
     assert!(
-        reported.iter().any(|error| error.contains("shipped")),
-        "the `std` beside a program is not the standard library, so what it declares \
-         is not in scope: {reported:?}"
+        reported
+            .iter()
+            .any(|error| error.contains("std.prelude") && error.contains("standard library")),
+        "`std` is the standard library's name space to give: {reported:?}"
     );
 }

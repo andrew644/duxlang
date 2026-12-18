@@ -1,3 +1,5 @@
+package main
+
 // Heap allocation through the hidden context.
 
 struct Point {
