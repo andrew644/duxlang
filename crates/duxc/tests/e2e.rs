@@ -96,13 +96,35 @@ impl Spec {
     }
 }
 
-fn specs() -> Vec<Spec> {
-    let mut found: Vec<Spec> = std::fs::read_dir(FIXTURE_DIR)
-        .expect("tests/e2e exists")
-        .filter_map(|entry| entry.expect("readable e2e entry").path().into())
-        .filter(|path: &PathBuf| path.extension().is_some_and(|e| e == "dux"))
-        .map(Spec::load)
+/// A program is a directory and the file the directory is named for:
+/// `tests/e2e/arena/arena.dux`, `example/hello/hello.dux`. A directory with no
+/// file of its own — a shared package, a folder of test input — is nobody's
+/// program.
+fn programs(dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{dir} is readable: {e}"))
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .map(|directory| {
+            let stem = directory.file_name().expect("a named directory");
+            directory.join(stem).with_extension("dux")
+        })
+        .filter(|program| program.is_file())
         .collect();
+    found.sort();
+    found
+}
+
+fn fixture(stem: &str) -> PathBuf {
+    Path::new(FIXTURE_DIR).join(stem).join(format!("{stem}.dux"))
+}
+
+fn example(stem: &str) -> PathBuf {
+    Path::new(EXAMPLE_DIR).join(stem).join(format!("{stem}.dux"))
+}
+
+fn specs() -> Vec<Spec> {
+    let mut found: Vec<Spec> = programs(FIXTURE_DIR).into_iter().map(Spec::load).collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found
 }
@@ -286,7 +308,7 @@ fn evaluate(spec: &Spec) -> Result<(), String> {
 
 #[test]
 fn the_normative_hello_example_compiles_runs_and_prints_exactly_hello_world() {
-    let hello = Path::new(EXAMPLE_DIR).join("hello.dux");
+    let hello = example("hello");
     let scratch = Path::new(SCRATCH_DIR).join("example_hello");
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -308,7 +330,7 @@ fn the_normative_hello_example_compiles_runs_and_prints_exactly_hello_world() {
 
 #[test]
 fn the_normative_sum_types_example_compiles_runs_and_prints_the_shapes() {
-    let sums = Path::new(EXAMPLE_DIR).join("sum_types.dux");
+    let sums = example("sum_types");
     let scratch = Path::new(SCRATCH_DIR).join("example_sum_types");
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -334,7 +356,7 @@ fn the_normative_sum_types_example_compiles_runs_and_prints_the_shapes() {
 
 #[test]
 fn a_built_binary_carries_the_line_table() {
-    let hello = Path::new(EXAMPLE_DIR).join("hello.dux");
+    let hello = example("hello");
     let scratch = Path::new(SCRATCH_DIR).join("example_hello_debug");
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -363,7 +385,7 @@ fn a_built_binary_carries_the_line_table() {
 
 #[test]
 fn the_normative_option_and_result_example_runs_the_whole_way_through() {
-    let sample = Path::new(EXAMPLE_DIR).join("option_result.dux");
+    let sample = example("option_result");
     let scratch = Path::new(SCRATCH_DIR).join("example_option_result");
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -395,11 +417,7 @@ fn every_example_dumps_its_ast_so_milestone_gaps_never_hide_the_tree() {
     let scratch = Path::new(SCRATCH_DIR).join("ast-dumps");
     let _ = std::fs::remove_dir_all(&scratch);
     let mut offenders = Vec::new();
-    for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "dux") {
-            continue;
-        }
+    for path in programs(EXAMPLE_DIR) {
         let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
             .arg("build")
             .arg(&path)
@@ -434,11 +452,7 @@ fn every_example_dumps_its_ast_so_milestone_gaps_never_hide_the_tree() {
 #[test]
 fn every_example_parses_so_the_review_samples_stay_the_target_surface() {
     let mut offenders = Vec::new();
-    for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "dux") {
-            continue;
-        }
+    for path in programs(EXAMPLE_DIR) {
         let run = duxc_check(&path);
         let syntax: Vec<&str> = run
             .stderr
@@ -477,7 +491,7 @@ fn duxc_check(path: &Path) -> Run {
 
 #[test]
 fn the_overloads_example_answers_operators_by_trait_in_both_builds() {
-    let path = Path::new(EXAMPLE_DIR).join("overloads.dux");
+    let path = example("overloads");
     let scratch = Path::new(SCRATCH_DIR).join("overloads-example");
     let _ = std::fs::remove_dir_all(&scratch);
     let expected = "sum 5 7 9\nscaled 2 4 6\ndot 32\nneg -1 -2 -3\neq true false true\nlt true false\nle true false\nge true false\nor 3 and 1 not 4294967294 shl 16\nusage 3\nlattice 7 overloaded\n";
@@ -500,7 +514,7 @@ fn the_overloads_example_answers_operators_by_trait_in_both_builds() {
 
 #[test]
 fn the_generics_example_is_the_m5_proof_that_runs() {
-    let path = Path::new(EXAMPLE_DIR).join("generics.dux");
+    let path = example("generics");
     let scratch = Path::new(SCRATCH_DIR).join("generics-example");
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -524,7 +538,7 @@ fn the_generics_example_is_the_m5_proof_that_runs() {
 
 #[test]
 fn the_bitwise_example_runs_the_flag_set_in_both_builds() {
-    let path = Path::new(EXAMPLE_DIR).join("bitwise.dux");
+    let path = example("bitwise");
     let scratch = Path::new(SCRATCH_DIR).join("bitwise-example");
     let _ = std::fs::remove_dir_all(&scratch);
     let expected = "join=3 meet=1 differ=1\nturned over=4294967292\nset=17\ncleared=16\nsampled\ntoggled=0\nstepped=128 back=16\nuntyped=1099511627776\nimage=640x480 usage=544\nplain usage=8\nreadback=17 wide=4294967313\nseen=255 bits=15\n";
@@ -547,11 +561,7 @@ fn the_bitwise_example_runs_the_flag_set_in_both_builds() {
 
 #[test]
 fn no_example_hangs_or_panics_the_compiler() {
-    for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "dux") {
-            continue;
-        }
+    for path in programs(EXAMPLE_DIR) {
         let output = Command::new("timeout")
             .arg("20")
             .arg(env!("CARGO_BIN_EXE_duxc"))
@@ -610,7 +620,7 @@ fn every_run_fixture_ships_an_expected_file() {
 }
 
 fn run_example(stem: &str) -> Run {
-    let path = Path::new(EXAMPLE_DIR).join(format!("{stem}.dux"));
+    let path = example(stem);
     let scratch = Path::new(SCRATCH_DIR).join(format!("example_{stem}"));
     let _ = std::fs::remove_dir_all(&scratch);
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
@@ -722,7 +732,7 @@ fn a_manifest_that_vouches_for_a_missing_package_says_so() {
 
 #[test]
 fn dux_test_runs_each_test_alone_and_main_stays_home() {
-    let fixture = Path::new(TESTSRC_DIR).join("passing_test.dux");
+    let fixture = Path::new(TESTSRC_DIR).join("passing_test").join("passing_test.dux");
     let (said, complained, code) = dux_test("passing", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 0, "stdout:{said}stderr:{complained}");
     assert_eq!(
@@ -733,7 +743,7 @@ fn dux_test_runs_each_test_alone_and_main_stays_home() {
 
 #[test]
 fn dux_test_reports_a_failed_assertion_and_keeps_running_the_rest() {
-    let fixture = Path::new(TESTSRC_DIR).join("failing_test.dux");
+    let fixture = Path::new(TESTSRC_DIR).join("failing_test").join("failing_test.dux");
     let (said, _complained, code) = dux_test("failing", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert_eq!(
@@ -748,7 +758,7 @@ fn dux_test_reports_a_failed_assertion_and_keeps_running_the_rest() {
 
 #[test]
 fn dux_test_fails_a_test_that_holds_memory_after_finishing() {
-    let fixture = Path::new(TESTSRC_DIR).join("leaky_test.dux");
+    let fixture = Path::new(TESTSRC_DIR).join("leaky_test").join("leaky_test.dux");
     let (said, _complained, code) = dux_test("leaky", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert_eq!(
@@ -787,7 +797,7 @@ fn dux_test_lends_a_directory_its_test_files_in_order() {
 
 #[test]
 fn dux_test_says_so_when_a_file_has_no_tests() {
-    let fixture = Path::new(FIXTURE_DIR).join("debug_types.dux");
+    let fixture = fixture("debug_types");
     let (said, complained, code) = dux_test("none", &[fixture.to_str().expect("utf-8 path")]);
     assert_eq!(code, 1, "stdout:{said}");
     assert!(
@@ -798,7 +808,7 @@ fn dux_test_says_so_when_a_file_has_no_tests() {
 
 #[test]
 fn the_debugger_stops_on_dux_lines_and_prints_dux_values() {
-    let fixture = Path::new(FIXTURE_DIR).join("debug_types.dux");
+    let fixture = fixture("debug_types");
     let source = std::fs::read_to_string(&fixture).expect("the fixture is readable");
     let printed = source
         .lines()
@@ -864,7 +874,7 @@ fn the_debugger_stops_on_dux_lines_and_prints_dux_values() {
 
 #[test]
 fn the_debug_info_describes_the_program_the_way_a_debugger_reads_it() {
-    let fixture = Path::new(FIXTURE_DIR).join("debug_types.dux");
+    let fixture = fixture("debug_types");
     let scratch = Path::new(SCRATCH_DIR).join("debug-types");
     let _ = std::fs::remove_dir_all(&scratch);
     let object = scratch.join("program");
@@ -914,7 +924,7 @@ fn the_debug_info_describes_the_program_the_way_a_debugger_reads_it() {
 
 #[test]
 fn cimports_names_what_crossed_and_what_the_header_kept_back() {
-    let report = Path::new(FIXTURE_DIR).join("c_header_lib.dux");
+    let report = fixture("c_header_lib");
     let text = Command::new(env!("CARGO_BIN_EXE_duxc"))
         .args(["cimports", report.to_str().expect("utf-8 path")])
         .output()
@@ -953,7 +963,7 @@ fn a_cross_built_hello_is_a_windows_executable() {
     let _ = std::fs::remove_dir_all(&out_dir);
     let build = Command::new(env!("CARGO_BIN_EXE_duxc"))
         .arg("build")
-        .arg(Path::new(EXAMPLE_DIR).join("hello.dux"))
+        .arg(example("hello"))
         .arg("--target=x86_64-pc-windows-gnu")
         .arg("--release")
         .arg("-o")
@@ -982,7 +992,7 @@ fn a_cross_build_without_release_says_the_debug_runtime_stays_home() {
     let _ = std::fs::remove_dir_all(&out_dir);
     let build = Command::new(env!("CARGO_BIN_EXE_duxc"))
         .arg("build")
-        .arg(Path::new(EXAMPLE_DIR).join("hello.dux"))
+        .arg(example("hello"))
         .arg("--target=x86_64-pc-windows-gnu")
         .arg("--out-dir")
         .arg(&out_dir)

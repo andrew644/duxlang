@@ -389,8 +389,8 @@ now load-bearing in the library: `sort.sort_ascending<T: Ord>`,
 `search.min<T: Ord>`, `binary_search<T: Ord + Eq>`, and `HashMap<K: Key + Eq, V>`
 splits the shape of a table, which asks nothing of a key, from the lookups,
 which probe with `Key.hash` and compare with `Eq.same` — so a table keyed by a
-type with no `impl` is refused at the call, and `tests/e2e/sort_without_ord.dux`
-and `tests/e2e/hashmap_without_key.dux` pin that refusal. `std/sort` keeps two
+type with no `impl` is refused at the call, and `tests/e2e/sort_without_ord/sort_without_ord.dux`
+and `tests/e2e/hashmap_without_key/hashmap_without_key.dux` pin that refusal. `std/sort` keeps two
 merge bodies, because handing the comparison from `Ord` to the shared merge
 still means taking the address of an instantiated generic, which does not parse.
 No container answers `Show`, deliberately: a body that showed what a `Some`
@@ -505,7 +505,7 @@ L > 800.
 | T3 | **The checker.** `Ty::Param { id, bounds }` replaces `Ty::Opaque` for parameters; bound environment through body checking; bound satisfaction at call sites (`E0300`, `E0304`); method resolution inherent → trait-in-scope → qualified (`E0303`); default bodies checked once; the fixture wave §7/against-5 predicts | `dux_hir/src/ty.rs` | L |
 | T4 | Codegen: trait-method calls inside instantiations become direct calls to the concrete impl (symbol scheme `Type.Trait.method` beside today's instance keys); the instantiation queue already exists | `dux_codegen/src/lower.rs` | M |
 | T5 | `std`: `std/kinds.dux` with `Show`/`Eq`/`Ord`/`Key`; impls for scalars, `string`, `rune`, pointers; `sort` loses a body; `search.min/max` gain the `Ord` bound; `HashMap<K: Key, V>`; `Option`/`Result`/`List` impls in the prelude; R4 and the `stdlib.md` rules rewritten to match; `#[derive(Show, Eq, Hash, Ord)]` reusing the layout walks | `std/`, `dux_codegen` (derive lowering), `docs/stdlib.md` | L |
-| T6 | Surface and docs: DESIGN grammar §3.3 + surface table + §1.1/§4.6/D22 superseded by D39; `example/traits.dux` + README; e2e fixtures (both builds) and negative fixtures per `E03xx`; LSP hover/complete/goto through the new resolution | `DESIGN.md`, `example/`, `tests/`, `dux_lsp` | M |
+| T6 | Surface and docs: DESIGN grammar §3.3 + surface table + §1.1/§4.6/D22 superseded by D39; `example/traits/traits.dux` + README; e2e fixtures (both builds) and negative fixtures per `E03xx`; LSP hover/complete/goto through the new resolution | `DESIGN.md`, `example/`, `tests/`, `dux_lsp` | M |
 
 `dyn` (Option 3) would be T7–T9 (fat pointers, vtable emission with the
 context ABI of §6.5, object safety) at +3–4 sessions; iterators (phase 3)

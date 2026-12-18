@@ -1,10 +1,33 @@
 use dux_diag::Diagnostic;
 use dux_hir::resolve;
 use dux_source::SourceMap;
-use std::path::Path;
+use std::path::PathBuf;
 
 const EXAMPLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example");
 const PRELUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/prelude.dux");
+
+/// Every Dux source under a directory, deepest last. A program is a directory
+/// and the file it is named for, so the review samples are one level down from
+/// where they used to sit.
+fn dux_files(dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut walking: Vec<PathBuf> = vec![PathBuf::from(dir)];
+    while let Some(directory) = walking.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .unwrap_or_else(|e| panic!("{} is readable: {e}", directory.display()))
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                walking.push(path);
+            } else if path.extension().is_some_and(|end| end == "dux") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
 
 /// The prelude, spliced the way the driver splices it into every program. A
 /// bound that names `Ord` means the prelude's `Ord`, and a check that cannot
@@ -532,11 +555,7 @@ fn main() {
 #[test]
 fn the_normative_corpus_resolves_without_a_single_diagnostic() {
     let mut offenders = Vec::new();
-    for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "dux") {
-            continue;
-        }
+    for path in dux_files(EXAMPLE_DIR) {
         let source = std::fs::read_to_string(&path).expect("example is readable");
         let mut sources = SourceMap::new();
         let file = sources.add(path.display().to_string(), source);
@@ -572,9 +591,7 @@ fn the_normative_corpus_resolves_without_a_single_diagnostic() {
         "the resolver must stay silent on the review samples:\n{}",
         offenders.join("\n")
     );
-    let example_count = std::fs::read_dir(Path::new(EXAMPLE_DIR))
-        .expect("example/ exists")
-        .count();
+    let example_count = dux_files(EXAMPLE_DIR).len();
     assert!(
         example_count >= 12,
         "the corpus should still be reviewed as a whole: {example_count} files"

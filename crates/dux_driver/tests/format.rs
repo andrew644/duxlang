@@ -7,13 +7,22 @@ const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/e2e"
 const EXAMPLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example");
 
 fn dux_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{dir:?} is readable: {e}"))
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.extension().is_some_and(|e| e == "dux"))
-        .collect();
-    files.sort();
-    files
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut walking: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(directory) = walking.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .unwrap_or_else(|e| panic!("{} is readable: {e}", directory.display()));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walking.push(path);
+            } else if path.extension().is_some_and(|e| e == "dux") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 fn parse_dump(name: &str, text: &str) -> Result<String, Vec<Diagnostic>> {

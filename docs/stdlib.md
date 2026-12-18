@@ -141,9 +141,9 @@ row below was measured with `duxc run` against the current build, not read off t
 | tuple returns: `fn triple() -> (i64, i64, i64)`, `t.0` | probe |
 | field access through a **value** receiver of a generic record, and `make(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `make(B, self.count)` reported "`make` counts elements, and `<opaque>` is not a number" |
 | `impl Result<T, E>` in the prelude, `panic(reason)` as the last arm of a `match` | probe: `is_ok`/`unwrap`/`unwrap_or`/`ok` |
-| `impl HashMap<K: Key + Eq, V>`: an `impl` that asks its key questions, and a generic `impl` of a trait over the type it holds | probe, and `tests/e2e/hashmap_keys.dux` |
-| a bounded parameter's methods are exactly its bounds', and the call decides which body runs: `sort.sort_ascending<T: Ord>` reading `xs[at].less(x)` | probe, and `tests/e2e/std_traits.dux` |
-| a record the program declared answering `Ord`/`Key` reaching `std`'s algorithms, with no name of its own written into `std` | `tests/e2e/std_traits.dux`, `tests/e2e/hashmap_keys.dux` |
+| `impl HashMap<K: Key + Eq, V>`: an `impl` that asks its key questions, and a generic `impl` of a trait over the type it holds | probe, and `tests/e2e/hashmap_keys/hashmap_keys.dux` |
+| a bounded parameter's methods are exactly its bounds', and the call decides which body runs: `sort.sort_ascending<T: Ord>` reading `xs[at].less(x)` | probe, and `tests/e2e/std_traits/std_traits.dux` |
+| a record the program declared answering `Ord`/`Key` reaching `std`'s algorithms, with no name of its own written into `std` | `tests/e2e/std_traits/std_traits.dux`, `tests/e2e/hashmap_keys/hashmap_keys.dux` |
 | wrapping integer arithmetic — no overflow trap in either build | probe: `0 - (i64::MIN as u64)` answers 9223372036854775808 |
 | `for i, v in xs` over arrays and slices, `&arr` → `[]T`, `xs[a..b]` views | corpus |
 
@@ -654,7 +654,7 @@ no copy, no `strlen`.
 * Unblocks: `Buffer::text()` without a NUL and without losing interior NULs; `fs.read`
   keeping the byte count; `strings.Buffer.bytes()`; a program reading a binary file as text
   and back.
-* Pinned by `tests/e2e/bytes_and_text.dux`: build bytes, cast to text, cast back, and print
+* Pinned by `tests/e2e/bytes_and_text/bytes_and_text.dux`: build bytes, cast to text, cast back, and print
   the two lengths and a byte read out of the middle — plus a text with an embedded NUL,
   whose length after the round trip is the whole length.
 
@@ -695,7 +695,7 @@ said `make counts elements, and <opaque> is not a number`.
 
 ## 13. The use case, end to end
 
-This is `tests/e2e/aoc_calibration.dux`, the integration proof for the whole library: a
+This is `tests/e2e/aoc_calibration/aoc_calibration.dux`, the integration proof for the whole library: a
 puzzle input in a file, one line of it read from stdin too.
 
 ```dux

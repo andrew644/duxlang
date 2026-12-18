@@ -89,7 +89,7 @@ Consequences, all decided:
 - UTF-8 source, LF or CRLF. Identifiers are ASCII alnum + `_` in v1. `[OPEN-12]`
 - **Unsupported ≠ invalid.** `E0007` means "valid Dux that this build cannot compile yet";
   it is always a milestone gap with a note, never a verdict on the syntax. Syntax errors are
-  `E0005`/`E0006`/`E0008`. `duxc check example/hello.dux` prints `no errors: …` while a file that
+  `E0005`/`E0006`/`E0008`. `duxc check example/hello/hello.dux` prints `no errors: …` while a file that
   only needs M4 features prints `E0007` for each unlowered construct.
 - **Prelude.** `std/prelude` is imported implicitly into every file: `Option`, `Result`, `List`,
   `String`, `HashMap` and the inherent methods on primitives (`len`, `push`, `unwrap`, …). It is
@@ -114,7 +114,7 @@ Consequences, all decided:
 ### 3.2 Surface syntax — normative
 
 Every construct below appears in a file in [`example/`](example/README.md), which is the
-review artifact. `example/fizzbuzz.dux` is the owner's own anchor sample.
+review artifact. `example/fizzbuzz/fizzbuzz.dux` is the owner's own anchor sample.
 
 ```dux
 package main
@@ -414,7 +414,7 @@ enum Result<T, E> { Ok(T), Err(E) }
 
 ## 5. C interop (headline feature)
 
-Goal: compile `example/c_interop.dux` and nothing else — no generated files, no bindings
+Goal: compile `example/c_interop/c_interop.dux` and nothing else — no generated files, no bindings
 crate, no build step the user writes.
 
 ```dux
@@ -623,13 +623,18 @@ dux version | --target=<triple> | -I | -L | -l | -D | -D unused-result
 
 ```
 tests/e2e/
-  hello.dux / hello.expected
-  sum_types.dux / sum_types.expected
-  result_ok.dux / result.expected
-  c_import.dux / c_import.expected        + native/*.h, native/*.c compiled by the harness
+  hello/hello.dux + hello.expected
+  sum_types/sum_types.dux + sum_types.expected
+  c_header_lib/c_header_lib.dux + c_header_lib.expected, with `cedge.h` beside the file that
+      names it in `#[c_include("cedge.h")]`
+  c_header_import/c_header_import.dux, which imports the package the tests/e2e/cns/ directory
+      holds
+  inputs/, a directory of program input that is nobody's program
 ```
 
-- Each `.dux` is self-contained: no network, no `$HOME` writes, no absolute paths. Scratch output
+- A fixture is a **directory** holding the file the directory is named for. A build gathers the
+  named file's directory and everything under it, so each fixture stands on its own.
+- Each fixture is self-contained: no network, no `$HOME` writes, no absolute paths. Scratch output
   goes to `CARGO_TARGET_TMPDIR` (`target/tmp`), never next to the fixture.
 - Directive comments inside the `.dux` select expectations (implemented in
   `crates/duxc/tests/e2e.rs`):
@@ -640,7 +645,7 @@ tests/e2e/
   - `//@args a b` — arguments forwarded to the program after `--`
   stdout is compared against `<fixture>.expected`; a run fixture without one fails the gate.
 - `UPDATE_EXPECTED=1 cargo test` regenerates `.expected`.
-- Two permanent gates beyond the corpus: the normative `example/hello.dux` must compile, run and
+- Two permanent gates beyond the corpus: the normative `example/hello/hello.dux` must compile, run and
   print exactly `Hello, world!\n`, and no `example/*.dux` may make the compiler hang or panic
   (checked under `timeout 20`) — that test has already paid for itself once.
 - **`example/*.dux` are promoted into `tests/e2e/` as milestones land**: a file moves when the

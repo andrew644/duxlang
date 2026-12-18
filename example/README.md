@@ -11,22 +11,22 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 
 | file | demonstrates |
 |---|---|
-| `hello.dux` | minimal program, universe-scope `println` |
-| `types.dux` | `const`/`global`, `:=` / `: T =` / `: T`, `[T; N]`, tuples, implicit widening, `as` |
-| `strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, bytes/runes, `+` allocating |
-| `structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
-| `sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
-| `option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |
-| `pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
-| `memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
-| `control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
-| `generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
-| `traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
-| `c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
-| `bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
-| `arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
-| `data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
-| `closures.dux` | a `fn` written as a value, bound to a name and passed to a `fn` parameter, a comparator written inline for `sort`, a closure reading a `global` and calling file-level functions, and the capture that a bare address cannot carry |
+| `hello/hello.dux` | minimal program, universe-scope `println` |
+| `types/types.dux` | `const`/`global`, `:=` / `: T =` / `: T`, `[T; N]`, tuples, implicit widening, `as` |
+| `strings/strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, bytes/runes, `+` allocating |
+| `structs/structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
+| `sum_types/sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
+| `option_result/option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |
+| `pointers/pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
+| `memory/memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
+| `control_flow/control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
+| `generics/generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
+| `traits/traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
+| `c_interop/c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
+| `bitwise/bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
+| `arguments/arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
+| `data_tables/data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
+| `closures/closures.dux` | a `fn` written as a value, bound to a name and passed to a `fn` parameter, a comparator written inline for `sort`, a closure reading a `global` and calling file-level functions, and the capture that a bare address cannot carry |
 
 ## The rules these files assume
 
@@ -75,7 +75,7 @@ Decided across two review rounds, written down so a disagreement is easy to poin
 
 ## What the compiler does today
 
-`cargo run -p duxc -- run example/hello.dux` compiles `hello.dux` through LLVM 23 and runs it.
+`cargo run -p duxc -- run example/hello/hello.dux` compiles `hello.dux` through LLVM 23 and runs it.
 `duxc check <file>` lexes, parses, resolves and type checks without generating code. When a
 program asks for something the compiler cannot compile yet, `duxc build` answers `E0007` —
 *"… is not supported yet"* — which reports a gap in the compiler and never says the syntax is

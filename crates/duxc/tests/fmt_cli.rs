@@ -159,7 +159,10 @@ fn a_match_formats_one_arm_to_a_line_and_survives_a_second_pass() {
 #[test]
 fn formatter_output_is_a_fixed_point() {
     let dir = scratch("fmt_corpus");
-    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/e2e/flow.dux");
+    let source = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/e2e/flow/flow.dux"
+    );
     let copy = dir.join("flow.dux");
     std::fs::copy(source, &copy).expect("the fixture copies to scratch");
 

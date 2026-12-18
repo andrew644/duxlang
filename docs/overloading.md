@@ -475,7 +475,7 @@ that says what equal means), `operator_compound_assign`, and the
 refusals `operator_without_impl`, `operator_literal_ambiguous`,
 `operator_wrong_arguments`, `unary_without_impl`. The decision is logged
 as D40 in DESIGN, §3.2 carries the surface row, §4.7 says what it always
-meant now that operators have a second door, `example/overloads.dux` is
+meant now that operators have a second door, `example/overloads/overloads.dux` is
 the review sample pinned in both builds, and `docs/stdlib.md` R10 says
 where the words and where the symbols live. There is no `str_eq` in
 `std/` to retire; the two bodies of `sort` are D35's two deliberate
@@ -492,7 +492,7 @@ traits T3/T4 being in.
 | S3 | Resolve: `fn`-namespace name → candidate set, definition-time exact-signature check (`E0400`, `E0402`), import sets, visibility; single-candidate degradation keeps every existing message byte-identical | `dux_hir/src/resolve.rs` | M |
 | S4 | Checker: call selection. **Middle-door O2** (exact match, literals pour, no lattice walk): selection + `E0404`; then, *only if full O2 is decided*, the ranking pass, literal rule (Q1), and `E0403` | `dux_hir/src/ty.rs` | S (door) / L (full) |
 | S5 | Codegen: distinct emitted names (`name#<tag>` scheme of §6.3), export/extern never mangled; LSP per-candidate hover/complete/goto | `dux_codegen`, `dux_lsp` | M |
-| S6 | Docs & examples: DESIGN §4.7 sentence replaced by D40, §3.2 table note for O1, grammar untouched; `example/overloads.dux`; `docs/stdlib.md` re-armed on the naming rule; stdlib retires `str_eq` to `==` and merges `sort`'s two bodies if O1 is in | `DESIGN.md`, `example/`, `docs/`, `std/` | M |
+| S6 | Docs & examples: DESIGN §4.7 sentence replaced by D40, §3.2 table note for O1, grammar untouched; `example/overloads/overloads.dux`; `docs/stdlib.md` re-armed on the naming rule; stdlib retires `str_eq` to `==` and merges `sort`'s two bodies if O1 is in | `DESIGN.md`, `example/`, `docs/`, `std/` | M |
 
 Full-lattice O2 (if ever) is its own milestone after S4-door, dominated by
 the literal rule and the message-design work of R4.

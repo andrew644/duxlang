@@ -1,8 +1,32 @@
 use dux_diag::Diagnostic;
 use dux_hir::{check, resolve};
 use dux_source::SourceMap;
+use std::path::PathBuf;
 
 const EXAMPLE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example");
+
+/// Every Dux source under a directory, deepest last. A program is a directory
+/// and the file it is named for, so the review samples are one level down from
+/// where they used to sit.
+fn dux_files(dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut walking: Vec<PathBuf> = vec![PathBuf::from(dir)];
+    while let Some(directory) = walking.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .unwrap_or_else(|e| panic!("{} is readable: {e}", directory.display()))
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                walking.push(path);
+            } else if path.extension().is_some_and(|end| end == "dux") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::new();
@@ -634,11 +658,7 @@ fn the_normative_corpus_typechecks_without_a_single_diagnostic() {
     // closure written without its types, so the corpus is read the way the
     // compiler reads it — imports and all — rather than file by file.
     let mut offenders = Vec::new();
-    for entry in std::fs::read_dir(EXAMPLE_DIR).expect("example/ exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "dux") {
-            continue;
-        }
+    for path in dux_files(EXAMPLE_DIR) {
         let analyzed = match dux_driver::analyze(&path) {
             Ok(analyzed) => analyzed,
             Err(failure) => {

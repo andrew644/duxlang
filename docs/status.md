@@ -237,7 +237,7 @@ expression, and none of them parsed.
   build a count that reaches the width of the value stops the program and
   names the `file:line`, in the same voice as the bounds check; the release
   build takes the low `log2(width)` bits of the count, which is what the
-  hardware does. `tests/e2e/shift_out_of_bounds.dux` pins both halves.
+  hardware does. `tests/e2e/shift_out_of_bounds/shift_out_of_bounds.dux` pins both halves.
 - **Untyped constants shift mathematically.** `const M: u64 = 1 << 40` folds,
   `const T: u8 = 1 << 12` says its number does not fit, and a `const` may now
   be built out of another `const` — which is how a flag set is written down.
@@ -255,7 +255,7 @@ expression, and none of them parsed.
   grouping whatever Dux's ladder says. While that was open `strip_suffix` was
   reading the `f` of `0xff` as a float suffix and folding the literal to
   nothing — C puts `u` and `l` on integers and `f` on floats, and a hex digit
-  spelled `f` is no suffix at all. `tests/e2e/c_flags.dux` is the probe: the
+  spelled `f` is no suffix at all. `tests/e2e/c_flags/c_flags.dux` is the probe: the
   same flag expression computed by clang in a `static inline` and by Dux, and
   the fixture pins that the two answers are equal.
 
@@ -277,7 +277,7 @@ written in an `f32` place is an `f32`, and `same(f32, f32)` takes it.
 
 What did not change is the default. `half := 0.5` has no place to learn a type
 from, so it is `f64` (D23) and a function that wants `f32` asks for
-`half: f32 = 0.5`. `tests/e2e/float_constant_admits_the_type_wanted.dux` pins
+`half: f32 = 0.5`. `tests/e2e/float_constant_admits_the_type_wanted/float_constant_admits_the_type_wanted.dux` pins
 both halves.
 
 ## What changed this session — a record's own module writes it bare
@@ -292,7 +292,7 @@ associated function able to call its own record's siblings — the shape
 `xud/math`'s `Vec3.zero()` inside `Vec3.normalized()` is built from.
 
 From outside, `mod.V.zero()` worked before and works now.
-`tests/e2e/associated_from_home.dux` is the probe.
+`tests/e2e/associated_from_home/associated_from_home.dux` is the probe.
 
 ## What changed this session — a bracket ends the ambiguity
 
@@ -314,7 +314,7 @@ value and never a block, because the closing bracket says where the expression
 ends. Only a head's outermost expression keeps the suppression, and it is the
 one place the two readings are genuinely ambiguous.
 
-`tests/e2e/struct_value_inside_a_bracket.dux` walks all five shapes, in the
+`tests/e2e/struct_value_inside_a_bracket/struct_value_inside_a_bracket.dux` walks all five shapes, in the
 debug and the release build.
 
 ## What changed this session — `const` and `global` arrays (D31)
@@ -341,7 +341,7 @@ way to carry those bytes was a generated C header.
 
 The empty cases are the ones that earn their keep: an all-zero table is the
 commonest initializer there is, and it was exactly the one the first build
-emitted with the wrong type. `tests/e2e/const_arrays.dux` pins a zero table,
+emitted with the wrong type. `tests/e2e/const_arrays/const_arrays.dux` pins a zero table,
 a zero `global`, a table read through its module and a copy that leaves the
 original alone, in the debug and the release build; `array_longer_than_its_type.dux`
 pins the refusal.
@@ -351,7 +351,7 @@ pins the refusal.
 The driving use case for this pass was the Advent program — read a puzzle
 input, cut it into numbers and words, put them in a `List`, sort and search
 them, print the answers — and the library is now complete against it.
-`docs/stdlib.md` is the design; `tests/e2e/aoc_calibration.dux` is the proof,
+`docs/stdlib.md` is the design; `tests/e2e/aoc_calibration/aoc_calibration.dux` is the proof,
 reading `input.txt` by its short name, the same kind of input arriving on
 stdin, and one pair of pinned answers coming from both.
 
@@ -860,6 +860,6 @@ stands aside under `--release`.
 The e2e fixtures speak beside `//@args`: `//@stdin <file>` feeds the program
 a checked-in file through the pipe `duxc run` now hands down, `//@cwd <dir>`
 runs it with a checked-in directory as its working directory, and both ride
-the release road like every other directive. `tests/e2e/aoc_calibration.dux`
+the release road like every other directive. `tests/e2e/aoc_calibration/aoc_calibration.dux`
 is the shape they exist for: a puzzle input read by its short name, the same
 kind of input arriving on stdin, and answers pinned from both.
