@@ -49,9 +49,9 @@ fn dump_attributes(attributes: &[Attribute]) -> String {
         + if attributes.is_empty() { "" } else { " " }
 }
 
-fn dump_public(public: bool) -> &'static str {
-    if public {
-        "pub "
+fn dump_private(is_private: bool) -> &'static str {
+    if is_private {
+        "private "
     } else {
         ""
     }
@@ -66,7 +66,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             let mut out = format!(
                 "{pad}{}{}struct {}{params} {{\n",
                 dump_attributes(&decl.attributes),
-                dump_public(decl.public),
+                dump_private(decl.private),
                 decl.name.name
             );
             for field in &decl.fields {
@@ -85,7 +85,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             let mut out = format!(
                 "{pad}{}{}enum {}{params} {{\n",
                 dump_attributes(&decl.attributes),
-                dump_public(decl.public),
+                dump_private(decl.private),
                 decl.name.name
             );
             for variant in &decl.variants {
@@ -116,7 +116,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Const(decl) => format!(
             "{pad}{}{}const {}{} = {}\n",
             dump_attributes(&decl.attributes),
-            dump_public(decl.public),
+            dump_private(decl.private),
             decl.name.name,
             decl.ty
                 .as_ref()
@@ -127,7 +127,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Global(decl) => format!(
             "{pad}{}{}global {}{}{}\n",
             dump_attributes(&decl.attributes),
-            dump_public(decl.public),
+            dump_private(decl.private),
             decl.name.name,
             decl.ty
                 .as_ref()
@@ -140,7 +140,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         ),
         Decl::TypeAlias(decl) => format!(
             "{pad}{}type {}{} = {}\n",
-            dump_public(decl.public),
+            dump_private(decl.private),
             decl.name.name,
             dump_type_params(&decl.type_params),
             dump_type(&decl.aliased)
@@ -148,7 +148,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Trait(decl) => {
             let mut out = format!(
                 "{pad}{}trait {}{} {{\n",
-                dump_public(decl.public),
+                dump_private(decl.private),
                 decl.name.name,
                 dump_type_params(&decl.type_params)
             );
@@ -166,7 +166,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             let head = match decl.trait_name.as_ref() {
                 Some(name) => format!(
                     "{}impl {}{}{} for {}{}",
-                    dump_public(decl.public),
+                    dump_private(decl.private),
                     dump_type_params(&decl.type_params),
                     name.name,
                     dump_type_arguments(&decl.trait_args),
@@ -175,7 +175,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 ),
                 None => format!(
                     "{}impl {}{}{}",
-                    dump_public(decl.public),
+                    dump_private(decl.private),
                     decl.type_name.name,
                     dump_type_params(&decl.type_params),
                     dump_type_arguments(&decl.type_args)
@@ -192,7 +192,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             let head = format!(
                 "{}{}",
                 dump_attributes(&decl.attributes),
-                dump_public(decl.public)
+                dump_private(decl.private)
             );
             if decl.decls.is_empty() {
                 return format!("{pad}{head}mod {};\n", decl.name.name);
@@ -207,7 +207,7 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
         Decl::Extern(block) => {
             let mut out = format!(
                 "{pad}{}extern \"{}\" {{\n",
-                dump_public(block.public),
+                dump_private(block.private),
                 block.abi
             );
             for function in &block.functions {
@@ -248,7 +248,7 @@ fn dump_fn(function: &FnDecl, level: usize) -> String {
     format!(
         "{pad}{}{}fn {}{}({}){} {{\n{}{pad}}}\n",
         dump_attributes(&function.attributes),
-        dump_public(function.public),
+        dump_private(function.private),
         function.name.name,
         dump_type_params(&function.type_params),
         params,
@@ -320,7 +320,7 @@ fn dump_signature(function: &FnDecl, level: usize) -> String {
     format!(
         "{pad}{}{}fn {}{}({}){};\n",
         dump_attributes(&function.attributes),
-        dump_public(function.public),
+        dump_private(function.private),
         function.name.name,
         dump_type_params(&function.type_params),
         params,

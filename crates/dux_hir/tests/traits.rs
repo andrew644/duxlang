@@ -175,13 +175,13 @@ fn a_trait_written_twice_is_refused() {
 #[test]
 fn a_module_that_owns_neither_the_trait_nor_the_type_may_not_write_the_impl() {
     let source = "mod kinds {
-    pub trait Show {
+    trait Show {
         fn show(self) -> string
     }
 }
 
 mod shapes {
-    pub struct Shape {
+    struct Shape {
         sides: i32,
     }
 }
@@ -204,13 +204,13 @@ impl kinds.Show for shapes.Shape {
 #[test]
 fn the_module_that_declares_the_type_may_implement_a_foreign_trait() {
     let source = "mod kinds {
-    pub trait Show {
+    trait Show {
         fn show(self) -> string
     }
 }
 
 mod shapes {
-    pub struct Shape {
+    struct Shape {
         sides: i32,
     }
 
@@ -231,7 +231,7 @@ mod shapes {
 #[test]
 fn a_trait_the_program_ships_may_be_implemented_from_anywhere() {
     let source = "mod shapes {
-    pub struct Shape {
+    struct Shape {
         sides: i32,
     }
 
@@ -277,7 +277,7 @@ trait Ord {
 #[test]
 fn a_private_trait_is_not_implemented_elsewhere() {
     let source = "mod kinds {
-    trait Show {
+    private trait Show {
         fn show(self) -> string
     }
 }

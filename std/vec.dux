@@ -35,12 +35,12 @@ fn greater(a: f32, b: f32) -> f32 {
     return b
 }
 
-pub struct Vec2 {
+struct Vec2 {
     x: f32,
     y: f32,
 }
 
-pub struct Vec3 {
+struct Vec3 {
     x: f32,
     y: f32,
     z: f32,

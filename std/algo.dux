@@ -20,7 +20,7 @@ package std.algo
 // calling C, or feeding a `Buffer`; a program that prints a slice prints in
 // a `for`.
 #[no_context]
-pub fn for_each<T>(xs: []T, visit: fn(T)) {
+fn for_each<T>(xs: []T, visit: fn(T)) {
     at: usize = 0
     for at < xs.len() {
         visit(xs[at])
@@ -30,7 +30,7 @@ pub fn for_each<T>(xs: []T, visit: fn(T)) {
 
 // The sum, with the type's own zero for an empty slice.
 #[no_context]
-pub fn sum<T>(xs: []T) -> T {
+fn sum<T>(xs: []T) -> T {
     total: T = 0
     at: usize = 0
     for at < xs.len() {
@@ -42,7 +42,7 @@ pub fn sum<T>(xs: []T) -> T {
 
 // The product, with the type's own one for an empty slice.
 #[no_context]
-pub fn product<T>(xs: []T) -> T {
+fn product<T>(xs: []T) -> T {
     total: T = 1
     at: usize = 0
     for at < xs.len() {
@@ -54,7 +54,7 @@ pub fn product<T>(xs: []T) -> T {
 
 // Every element, turned and kept: `into` ends with `turn(x)` for each `x`,
 // in order.
-pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
+fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
     at: usize = 0
     for at < xs.len() {
         into.push(turn(xs[at]))
@@ -63,7 +63,7 @@ pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B) {
 }
 
 // Every element the test accepts, in order, onto the end of `into`.
-pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
+fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
     at: usize = 0
     for at < xs.len() {
         if keep(xs[at]) {
@@ -76,7 +76,7 @@ pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool) {
 // Every element the reader answers something for, in order: the turn that
 // answers `None` drops its element, which is the filter and the map in one
 // walk.
-pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
+fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
     at: usize = 0
     for at < xs.len() {
         if Some(v) := turn(xs[at]) {
@@ -88,7 +88,7 @@ pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>) {
 
 // The fold: `start`, then `fold` over every element in order.
 #[no_context]
-pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
+fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
     acc := start
     at: usize = 0
     for at < xs.len() {
@@ -100,7 +100,7 @@ pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B {
 
 // The slice, back to front, in place.
 #[no_context]
-pub fn reverse<T>(xs: []T) {
+fn reverse<T>(xs: []T) {
     low: usize = 0
     high := xs.len()
     for low + 1 < high {
@@ -115,7 +115,7 @@ pub fn reverse<T>(xs: []T) {
 // The slice stepped left by `by`, in place: by 0 or by its own length leaves
 // it alone, and more than that wraps around.
 #[no_context]
-pub fn rotate_left<T>(xs: []T, by: usize) {
+fn rotate_left<T>(xs: []T, by: usize) {
     if xs.len() < 2 {
         return
     }
@@ -130,7 +130,7 @@ pub fn rotate_left<T>(xs: []T, by: usize) {
 
 // Every element set to `value`.
 #[no_context]
-pub fn fill<T>(xs: []T, value: T) {
+fn fill<T>(xs: []T, value: T) {
     at: usize = 0
     for at < xs.len() {
         xs[at] = value
@@ -141,7 +141,7 @@ pub fn fill<T>(xs: []T, value: T) {
 // `from` written over `into`, as many elements as the shorter of the two
 // holds — and that count is the answer.
 #[no_context]
-pub fn copy_into<T>(from: []T, into: []T) -> usize {
+fn copy_into<T>(from: []T, into: []T) -> usize {
     room := into.len()
     if from.len() < room {
         room = from.len()
@@ -159,7 +159,7 @@ pub fn copy_into<T>(from: []T, into: []T) -> usize {
 // is the deduplicated view. The view carries no capacity, so nothing here
 // shrinks it, and requiring sorted input is what keeps the walk at one pass.
 #[no_context]
-pub fn dedup<T>(xs: []T) -> usize {
+fn dedup<T>(xs: []T) -> usize {
     if xs.len() == 0 {
         return 0
     }
@@ -177,7 +177,7 @@ pub fn dedup<T>(xs: []T) -> usize {
 
 // The grid idiom: a flat slice plus a width, and one row-view per walk —
 // no copy, no `Grid` type. A last run shorter than the width is still a row.
-pub fn rows<T>(grid: []T, width: usize, into: *List<[]T>) {
+fn rows<T>(grid: []T, width: usize, into: *List<[]T>) {
     if width == 0 {
         return
     }
@@ -194,7 +194,7 @@ pub fn rows<T>(grid: []T, width: usize, into: *List<[]T>) {
 
 // The two elements, exchanged.
 #[no_context]
-pub fn swap<T>(xs: []T, a: usize, b: usize) {
+fn swap<T>(xs: []T, a: usize, b: usize) {
     hold := xs[a]
     xs[a] = xs[b]
     xs[b] = hold

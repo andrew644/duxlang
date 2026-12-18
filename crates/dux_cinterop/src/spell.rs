@@ -206,7 +206,7 @@ fn spell_with(
         out.push('\n');
     }
     if !externals.is_empty() {
-        out.push_str("pub extern \"C\" {\n");
+        out.push_str("extern \"C\" {\n");
         for function in externals {
             let Some(text) = spell_function(&ctx, function) else {
                 missed.push(crate::Skipped {
@@ -262,8 +262,8 @@ fn spell_with(
 /// marker — a spelled struct often walks into its own `impl`.
 fn publish(text: &str) -> String {
     match text.split_once('\n') {
-        Some((head, rest)) => format!("pub {head}\n{rest}"),
-        None => format!("pub {text}"),
+        Some((head, rest)) => format!("{head}\n{rest}"),
+        None => format!("{text}"),
     }
 }
 

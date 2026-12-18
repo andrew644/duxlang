@@ -14,7 +14,7 @@ struct Timespec {
     nanos: i64,
 }
 
-pub extern "C" {
+extern "C" {
     fn clock_gettime(clock: i32, where_: *Timespec) -> i32
     fn nanosleep(where_: *Timespec, remaining: rawptr)
 }
@@ -24,7 +24,7 @@ const MONOTONIC: i32 = 1
 
 // Nanoseconds since some boot-fixed point. It is not the time of day; it
 // is the duration clock, and it is the one a frame budget is measured on.
-pub fn monotonic_ns() -> u64 {
+fn monotonic_ns() -> u64 {
     reading: Timespec
     clock_gettime(MONOTONIC, &reading)
     return reading.seconds as u64 * 1000000000 + reading.nanos as u64
@@ -32,7 +32,7 @@ pub fn monotonic_ns() -> u64 {
 
 // Milliseconds since the Unix epoch — the wall, with all of its tendency
 // to jump. Good for stamps on a log, not for pacing a frame.
-pub fn wall_ms() -> u64 {
+fn wall_ms() -> u64 {
     reading: Timespec
     clock_gettime(REALTIME, &reading)
     return reading.seconds as u64 * 1000 + reading.nanos as u64 / 1000000
@@ -40,7 +40,7 @@ pub fn wall_ms() -> u64 {
 
 // Give the processor up for about `count` milliseconds. A signal can end a
 // sleep early, and this is Dux before signals: the promise is the C one.
-pub fn sleep_ms(count: u64) {
+fn sleep_ms(count: u64) {
     nap := Timespec { seconds: count as i64 / 1000, nanos: (count % 1000) as i64 * 1000000 }
     nanosleep(&nap, 0 as rawptr)
 }

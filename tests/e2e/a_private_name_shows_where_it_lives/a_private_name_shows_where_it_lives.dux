@@ -1,6 +1,6 @@
 //@deps _packages
 //@expect-error E0113
-//@stderr is not `pub`
+//@stderr is `private` to `tally`
 package main
 import defs.tally
 

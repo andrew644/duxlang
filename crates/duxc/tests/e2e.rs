@@ -1097,7 +1097,7 @@ fn the_standard_library_root_the_environment_names_still_answers_first() {
     written(
         &library,
         "std/strings.dux",
-        "package std.strings\n\npub fn shout() -> string {\n    return \"the root the environment named\"\n}\n",
+        "package std.strings\n\nfn shout() -> string {\n    return \"the root the environment named\"\n}\n",
     );
     let program = written(
         &dir,
@@ -1116,7 +1116,7 @@ fn a_std_directory_beside_the_program_lends_nothing_to_an_import() {
     written(
         &dir,
         "app/std/strings.dux",
-        "pub fn shout() -> string {\n    return \"the one beside the program\"\n}\n",
+        "fn shout() -> string {\n    return \"the one beside the program\"\n}\n",
     );
     let program = written(
         &dir,

@@ -1,17 +1,17 @@
 package defs.tally
 
-pub struct Tally {
+struct Tally {
     v: i32,
 }
 
-pub fn open(v: i32) -> Tally {
+fn open(v: i32) -> Tally {
     return Tally { v: v, }
 }
 
-pub fn close(tally: *Tally) {
+fn close(tally: *Tally) {
     println($"closed={}", (*tally).v)
 }
 
-fn kept_back() -> i32 {
+private fn kept_back() -> i32 {
     return 0
 }

@@ -1,13 +1,13 @@
 //@expect-error E0113
-//@stderr `vault.secret` is not `pub`; it belongs to `vault`
+//@stderr `vault.secret` is `private` to `vault`
 package main
 
 mod vault {
-    fn secret() -> i32 {
+    private fn secret() -> i32 {
         return 42
     }
 
-    pub fn shown() -> i32 {
+    fn shown() -> i32 {
         return secret()
     }
 }

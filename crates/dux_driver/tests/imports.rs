@@ -216,7 +216,7 @@ fn a_deps_directory_lends_a_package_the_build_never_saw_beside_its_own() {
         ),
         (
             "shared/greet.dux",
-            "package far.greet\n\npub fn hi() -> string {\n    return \"hi\"\n}\n",
+            "package far.greet\n\nfn hi() -> string {\n    return \"hi\"\n}\n",
         ),
     ]);
     let analyzed =
@@ -235,7 +235,7 @@ fn a_directory_that_was_not_offered_lends_nothing() {
         ),
         (
             "shared/greet.dux",
-            "package far.greet\n\npub fn hi() -> string {\n    return \"hi\"\n}\n",
+            "package far.greet\n\nfn hi() -> string {\n    return \"hi\"\n}\n",
         ),
     ]);
     let analyzed = analyze(&scratch.entry("app/main.dux")).expect("the program reads");

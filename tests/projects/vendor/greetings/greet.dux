@@ -1,10 +1,10 @@
 package greet
 // A vendored module: the manifest lends its directory to the module roots,
 // and `import greet` names it, a directory away from the program.
-pub fn hello(name: string) -> string {
+fn hello(name: string) -> string {
     return $"hello {name}"
 }
 
-pub fn twice(n: i32) -> i32 {
+fn twice(n: i32) -> i32 {
     return n + n
 }

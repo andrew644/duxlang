@@ -27,7 +27,7 @@ impl Ord for string {
 // Order, byte by byte, which is what "put these words in order" means. `less`
 // is the answer `<` would give if text had one.
 #[no_context]
-pub fn less(a: string, b: string) -> bool {
+fn less(a: string, b: string) -> bool {
     shared := a.len()
     if b.len() < shared {
         shared = b.len()
@@ -43,7 +43,7 @@ pub fn less(a: string, b: string) -> bool {
 }
 
 #[no_context]
-pub fn starts_with(text: string, prefix: string) -> bool {
+fn starts_with(text: string, prefix: string) -> bool {
     if prefix.len() > text.len() {
         return false
     }
@@ -51,12 +51,12 @@ pub fn starts_with(text: string, prefix: string) -> bool {
 }
 
 #[no_context]
-pub fn greater(a: string, b: string) -> bool {
+fn greater(a: string, b: string) -> bool {
     return less(b, a)
 }
 
 #[no_context]
-pub fn ends_with(text: string, suffix: string) -> bool {
+fn ends_with(text: string, suffix: string) -> bool {
     if suffix.len() > text.len() {
         return false
     }
@@ -67,14 +67,14 @@ pub fn ends_with(text: string, suffix: string) -> bool {
 // `text` begins to read as `needle`. `None` says no slice of it does, and an
 // empty `needle` matches at the front because an empty slice does match there.
 #[no_context]
-pub fn find(text: string, needle: string) -> Option<usize> {
+fn find(text: string, needle: string) -> Option<usize> {
     return find_from(text, needle, 0)
 }
 
 // The first byte offset at or after `low` where `needle` matches, or `None`
 // when the rest of the text does not hold it.
 #[no_context]
-pub fn find_from(text: string, needle: string, low: usize) -> Option<usize> {
+fn find_from(text: string, needle: string, low: usize) -> Option<usize> {
     if needle.len() > text.len() {
         return None
     }
@@ -92,7 +92,7 @@ pub fn find_from(text: string, needle: string, low: usize) -> Option<usize> {
 // taking the first match is the whole of it: a shorter text has nowhere further
 // to hide one.
 #[no_context]
-pub fn find_last(text: string, needle: string) -> Option<usize> {
+fn find_last(text: string, needle: string) -> Option<usize> {
     if needle.len() > text.len() {
         return None
     }
@@ -110,7 +110,7 @@ pub fn find_last(text: string, needle: string) -> Option<usize> {
 // `"aa"` in `"aaaa"` is twice and not three times. An empty needle appears
 // nowhere, which is the answer that keeps a count of separators honest.
 #[no_context]
-pub fn count_matches(text: string, needle: string) -> usize {
+fn count_matches(text: string, needle: string) -> usize {
     if needle.len() == 0 {
         return 0
     }
@@ -124,14 +124,14 @@ pub fn count_matches(text: string, needle: string) -> usize {
 }
 
 #[no_context]
-pub fn contains(text: string, needle: string) -> bool {
+fn contains(text: string, needle: string) -> bool {
     return find(text, needle).is_some()
 }
 
 // Text `count` times over, built in one block: the buffer's storage is the
 // answer and the caller's `del` hands it back. The earlier shape — `out = out
 // + text` in a loop — allocated `count` strings and kept the last.
-pub fn repeat(text: string, count: usize) -> string {
+fn repeat(text: string, count: usize) -> string {
     book := Buffer.new()
     at: usize = 0
     for at < count {
@@ -146,7 +146,7 @@ pub fn repeat(text: string, count: usize) -> string {
 // text does. An empty `sep` cuts nothing and the text comes back as the one
 // part. The list belongs to the caller: `destroy` hands its storage back, and
 // the parts need no handing back of their own.
-pub fn split(text: string, sep: string) -> List<string> {
+fn split(text: string, sep: string) -> List<string> {
     parts: List<string> = List<string>.new()
     if sep.len() == 0 {
         parts.push(text)
@@ -169,7 +169,7 @@ pub fn split(text: string, sep: string) -> List<string> {
 // return a windows line ending carries. A text that ends in a line ending
 // does not gain an empty line after it, and an empty text has no lines.
 // Views, as from `split`.
-pub fn split_lines(text: string) -> List<string> {
+fn split_lines(text: string) -> List<string> {
     lines: List<string> = List<string>.new()
     at: usize = 0
     for at < text.len() {
@@ -190,14 +190,14 @@ pub fn split_lines(text: string) -> List<string> {
 // The words of a text: runs of blanks are one separator, so no empty part
 // comes back — the line "  a  b " holds two parts, not four. Views, as from
 // `split`.
-pub fn split_whitespace(text: string) -> List<string> {
+fn split_whitespace(text: string) -> List<string> {
     return split_by(text, true, "")
 }
 
 // The text cut at every run of the `cutset` bytes, no empty parts: `"a,,b"`
 // split on `" ,"` is `[a, b]`. An empty `cutset` cuts nothing and the text
 // comes back as the one part. Views, as from `split`.
-pub fn split_matches(text: string, cutset: string) -> List<string> {
+fn split_matches(text: string, cutset: string) -> List<string> {
     return split_by(text, false, cutset)
 }
 
@@ -236,7 +236,7 @@ fn separates(b: u8, blanks: bool, cutset: string) -> bool {
 // temporary is nobody's to free". One block that doubles, one `text()` view
 // at the end, one `destroy` — or no `destroy` when the buffer's storage is
 // handed out as the answer and a `del` is the caller's to make.
-pub struct Buffer {
+struct Buffer {
     items: List<u8>,
 }
 
@@ -337,7 +337,7 @@ impl Buffer {
 
 // Owned: the parts with `sep` between each neighbour. An empty `parts` builds
 // the empty string; one part answers a copy of itself.
-pub fn join(parts: []string, sep: string) -> string {
+fn join(parts: []string, sep: string) -> string {
     book := Buffer.new()
     at: usize = 0
     for at < parts.len() {
@@ -353,7 +353,7 @@ pub fn join(parts: []string, sep: string) -> string {
 // Owned: the text with every match of `from` read as `to` instead — the
 // matches do not overlap, and one that has been replaced is walked past.
 // An empty `from` matches nothing and the answer is a copy of the text.
-pub fn replace(text: string, from: string, to: string) -> string {
+fn replace(text: string, from: string, to: string) -> string {
     book := Buffer.new()
     at: usize = 0
     for at < text.len() {
@@ -373,7 +373,7 @@ pub fn replace(text: string, from: string, to: string) -> string {
 // Owned: the text with every ASCII byte in its upper case. Bytes outside
 // ASCII — and every byte of a multi-byte sequence — come back as they went
 // in, because an ASCII case map has no answer for them.
-pub fn to_upper(text: string) -> string {
+fn to_upper(text: string) -> string {
     book := Buffer.new()
     at: usize = 0
     for at < text.len() {
@@ -384,7 +384,7 @@ pub fn to_upper(text: string) -> string {
 }
 
 // Owned: the text with every ASCII byte in its lower case.
-pub fn to_lower(text: string) -> string {
+fn to_lower(text: string) -> string {
     book := Buffer.new()
     at: usize = 0
     for at < text.len() {
@@ -396,44 +396,44 @@ pub fn to_lower(text: string) -> string {
 
 // The blanks a number may be wrapped in, which are the ones `isspace` names.
 #[no_context]
-pub fn is_space(b: u8) -> bool {
+fn is_space(b: u8) -> bool {
     return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11 || b == 12
 }
 
 #[no_context]
-pub fn is_digit(b: u8) -> bool {
+fn is_digit(b: u8) -> bool {
     return b >= '0' && b <= '9'
 }
 
 #[no_context]
-pub fn is_hex_digit(b: u8) -> bool {
+fn is_hex_digit(b: u8) -> bool {
     return is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 #[no_context]
-pub fn is_alpha(b: u8) -> bool {
+fn is_alpha(b: u8) -> bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 #[no_context]
-pub fn is_alnum(b: u8) -> bool {
+fn is_alnum(b: u8) -> bool {
     return is_alpha(b) || is_digit(b)
 }
 
 #[no_context]
-pub fn is_upper(b: u8) -> bool {
+fn is_upper(b: u8) -> bool {
     return b >= 'A' && b <= 'Z'
 }
 
 #[no_context]
-pub fn is_lower(b: u8) -> bool {
+fn is_lower(b: u8) -> bool {
     return b >= 'a' && b <= 'z'
 }
 
 // ASCII case, which is all a byte has: a byte above `'z'` comes back as it went
 // in. Text in another alphabet is walked by `for_each_rune` instead.
 #[no_context]
-pub fn upper_byte(b: u8) -> u8 {
+fn upper_byte(b: u8) -> u8 {
     if is_lower(b) {
         return (b - 'a' + 'A') as u8
     }
@@ -441,7 +441,7 @@ pub fn upper_byte(b: u8) -> u8 {
 }
 
 #[no_context]
-pub fn lower_byte(b: u8) -> u8 {
+fn lower_byte(b: u8) -> u8 {
     if is_upper(b) {
         return (b - 'A' + 'a') as u8
     }
@@ -505,7 +505,7 @@ fn decode(text: string, at: usize, width: usize) -> rune {
 // continuation writes U+FFFD and steps one byte, as `.runes()` does, and a
 // continuation with no lead in front of it is walked past in silence.
 #[no_context]
-pub fn for_each_rune(text: string, visit: fn(rune)) {
+fn for_each_rune(text: string, visit: fn(rune)) {
     at: usize = 0
     for at < text.len() {
         lead := text[at]
@@ -534,7 +534,7 @@ pub fn for_each_rune(text: string, visit: fn(rune)) {
 // sequence spells one rune whole or broken, and a continuation with no lead in
 // front of it is walked past without being counted, as it is not visited.
 #[no_context]
-pub fn rune_count(text: string) -> usize {
+fn rune_count(text: string) -> usize {
     seen: usize = 0
     at: usize = 0
     for at < text.len() {
@@ -574,7 +574,7 @@ fn in_cutset(b: u8, cutset: string) -> bool {
 // View: the text with the blanks stepped past at one end, or at both. Nothing is
 // copied, so a trim costs the two offsets it moved.
 #[no_context]
-pub fn trim_left(text: string) -> string {
+fn trim_left(text: string) -> string {
     at: usize = 0
     for at < text.len() && is_space(text[at]) {
         at += 1
@@ -583,7 +583,7 @@ pub fn trim_left(text: string) -> string {
 }
 
 #[no_context]
-pub fn trim_right(text: string) -> string {
+fn trim_right(text: string) -> string {
     high := text.len()
     for high > 0 && is_space(text[high - 1]) {
         high -= 1
@@ -592,14 +592,14 @@ pub fn trim_right(text: string) -> string {
 }
 
 #[no_context]
-pub fn trim(text: string) -> string {
+fn trim(text: string) -> string {
     return trim_right(trim_left(text))
 }
 
 // View: the text with the bytes of `cutset` stepped past at both ends — the
 // field without its commas, the token without its quotes.
 #[no_context]
-pub fn trim_matches(text: string, cutset: string) -> string {
+fn trim_matches(text: string, cutset: string) -> string {
     low: usize = 0
     for low < text.len() && in_cutset(text[low], cutset) {
         low += 1
@@ -657,7 +657,7 @@ fn number(text: string) -> Reading {
 
 // The `i32` the text names, or `None` where `atoi` would answer 0 and be
 // indistinguishable from the text `"0"`.
-pub fn parse_int(text: string) -> Option<i32> {
+fn parse_int(text: string) -> Option<i32> {
     got := number(text)
     if !got.held {
         return None
@@ -675,7 +675,7 @@ pub fn parse_int(text: string) -> Option<i32> {
 }
 
 // The `i64` the text names, or `None`.
-pub fn parse_i64(text: string) -> Option<i64> {
+fn parse_i64(text: string) -> Option<i64> {
     got := number(text)
     if !got.held {
         return None
@@ -692,7 +692,7 @@ pub fn parse_i64(text: string) -> Option<i64> {
 // The `usize` the text names, or `None`: a minus is not a size, and the
 // largest size this reads is the largest `i64`, which is far past any count a
 // program holds.
-pub fn parse_usize(text: string) -> Option<usize> {
+fn parse_usize(text: string) -> Option<usize> {
     got := number(text)
     if !got.held || got.minus {
         return None
@@ -705,7 +705,7 @@ pub fn parse_usize(text: string) -> Option<usize> {
 // rather than a wrapped number. `parse_int` stays the `i32` everyone already
 // writes; `parse_i32` is its twin spelled in the family's voice.
 
-pub fn parse_i8(text: string) -> Option<i8> {
+fn parse_i8(text: string) -> Option<i8> {
     got := number(text)
     if !got.held {
         return None
@@ -722,7 +722,7 @@ pub fn parse_i8(text: string) -> Option<i8> {
     return Some((0 - got.value) as i8)
 }
 
-pub fn parse_i16(text: string) -> Option<i16> {
+fn parse_i16(text: string) -> Option<i16> {
     got := number(text)
     if !got.held {
         return None
@@ -739,11 +739,11 @@ pub fn parse_i16(text: string) -> Option<i16> {
     return Some((0 - got.value) as i16)
 }
 
-pub fn parse_i32(text: string) -> Option<i32> {
+fn parse_i32(text: string) -> Option<i32> {
     return parse_int(text)
 }
 
-pub fn parse_u8(text: string) -> Option<u8> {
+fn parse_u8(text: string) -> Option<u8> {
     got := number(text)
     if !got.held || got.minus {
         return None
@@ -754,7 +754,7 @@ pub fn parse_u8(text: string) -> Option<u8> {
     return Some((0 - got.value) as u8)
 }
 
-pub fn parse_u16(text: string) -> Option<u16> {
+fn parse_u16(text: string) -> Option<u16> {
     got := number(text)
     if !got.held || got.minus {
         return None
@@ -765,7 +765,7 @@ pub fn parse_u16(text: string) -> Option<u16> {
     return Some((0 - got.value) as u16)
 }
 
-pub fn parse_u32(text: string) -> Option<u32> {
+fn parse_u32(text: string) -> Option<u32> {
     got := number(text)
     if !got.held || got.minus {
         return None
@@ -778,7 +778,7 @@ pub fn parse_u32(text: string) -> Option<u32> {
 
 // The largest `u64` this reads is the largest `i64` — the shared read counts
 // digits only that far, and a longer run is `None` rather than a wrapped one.
-pub fn parse_u64(text: string) -> Option<u64> {
+fn parse_u64(text: string) -> Option<u64> {
     got := number(text)
     if !got.held || got.minus {
         return None
@@ -788,7 +788,7 @@ pub fn parse_u64(text: string) -> Option<u64> {
 
 // Whether the text reads as a whole number — the question `parse_i64` answers
 // without the number attached.
-pub fn is_number(text: string) -> bool {
+fn is_number(text: string) -> bool {
     return parse_i64(text).is_some()
 }
 
@@ -811,7 +811,7 @@ fn digit_in(b: u8, radix: u32) -> i32 {
 // family — blanks, a sign, digits of the radix, blanks, the end — and the
 // same answer for digits past an `i64`, which is `None`. `0x` and `0b` mark
 // nothing; the radix is what the caller says it is.
-pub fn parse_radix(text: string, radix: u32) -> Option<i64> {
+fn parse_radix(text: string, radix: u32) -> Option<i64> {
     if radix < 2 || radix > 36 {
         return None
     }
@@ -952,7 +952,7 @@ fn decimal(text: string) -> Decoding {
 // The `f64` the text names: the gathered digits scaled once at the end, by
 // multiplying or dividing by ten. A number too big for the type arrives at
 // the infinities the type holds, and too small arrives at zero.
-pub fn parse_f64(text: string) -> Option<f64> {
+fn parse_f64(text: string) -> Option<f64> {
     got := decimal(text)
     if !got.held {
         return None
@@ -974,7 +974,7 @@ pub fn parse_f64(text: string) -> Option<f64> {
 }
 
 // The `f32` the text names — the `f64` read, then stepped down.
-pub fn parse_f32(text: string) -> Option<f32> {
+fn parse_f32(text: string) -> Option<f32> {
     if Some(value) := parse_f64(text) {
         return Some(value as f32)
     }
@@ -987,7 +987,7 @@ pub fn parse_f32(text: string) -> Option<f32> {
 // minus signs are part of the numbers". A run too long for an `i64` is walked
 // past rather than kept wrapped. The list is the caller's to `destroy`; the
 // numbers in it are values.
-pub fn numbers(text: string) -> List<i64> {
+fn numbers(text: string) -> List<i64> {
     found: List<i64> = List<i64>.new()
     at: usize = 0
     for at < text.len() {

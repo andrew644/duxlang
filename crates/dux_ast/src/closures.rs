@@ -218,7 +218,7 @@ impl Lift {
                     arguments: Vec::new(),
                     span: place,
                 }],
-                public: false,
+                private: false,
                 name: Ident {
                     name: named.clone(),
                     span: place,

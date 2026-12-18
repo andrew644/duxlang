@@ -1,11 +1,11 @@
 package gfx.shapes
 
-pub struct Size {
+struct Size {
     w: i32,
     h: i32,
 }
 
-pub fn area(s: Size) -> i32 {
+fn area(s: Size) -> i32 {
     return s.w * s.h;
 }
 
@@ -15,11 +15,11 @@ impl Size {
     }
 }
 
-pub fn pick(a: i32, b: i32) -> i32 {
+fn pick(a: i32, b: i32) -> i32 {
     if a > b {
         return a;
     }
     return b;
 }
 
-pub const LIMIT: i32 = 40;
+const LIMIT: i32 = 40;

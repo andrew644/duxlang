@@ -7,11 +7,11 @@ mod vault {
         return 40
     }
 
-    pub fn shown() -> i32 {
+    fn shown() -> i32 {
         return seed() + MASK
     }
 }
 
-pub fn main() {
+fn main() {
     println($"{}", vault.shown())
 }

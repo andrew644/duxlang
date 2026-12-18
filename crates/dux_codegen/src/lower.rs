@@ -1588,34 +1588,34 @@ impl Emitter {
         decls
     }
 
-    /// A declaration written without `pub` belongs to its module alone, and
+    /// A declaration written `private` belongs to its package alone, and
     /// the names it holds are recorded so a use from elsewhere is refused.
-    /// Methods ride the visibility of their type, and a module's own name is
+    /// Methods ride the visibility of their type, and a package's own name is
     /// the import path's business, so neither is kept here.
     fn remember_privacy(&mut self, home: &str, decl: &Decl) {
         let keep = |name: String, emitter: &mut Self| {
             emitter.private.insert(name, home.to_string());
         };
         match decl {
-            Decl::Fn(function) if !function.public => {
+            Decl::Fn(function) if function.private => {
                 keep(format!("{home}{}", function.name.name), self);
             }
-            Decl::Struct(record) if !record.public => {
+            Decl::Struct(record) if record.private => {
                 keep(format!("{home}{}", record.name.name), self);
             }
-            Decl::Enum(enumeration) if !enumeration.public => {
+            Decl::Enum(enumeration) if enumeration.private => {
                 keep(format!("{home}{}", enumeration.name.name), self);
             }
-            Decl::Const(definition) if !definition.public => {
+            Decl::Const(definition) if definition.private => {
                 keep(format!("{home}{}", definition.name.name), self);
             }
-            Decl::Global(variable) if !variable.public => {
+            Decl::Global(variable) if variable.private => {
                 keep(format!("{home}{}", variable.name.name), self);
             }
-            Decl::TypeAlias(alias) if !alias.public => {
+            Decl::TypeAlias(alias) if alias.private => {
                 keep(format!("{home}{}", alias.name.name), self);
             }
-            Decl::Extern(block) if !block.public => {
+            Decl::Extern(block) if block.private => {
                 for function in &block.functions {
                     keep(format!("{home}{}", function.name.name), self);
                 }
@@ -1631,16 +1631,17 @@ impl Emitter {
             Some(owner) if *owner != self.home => owner.clone(),
             _ => return true,
         };
-        let door = owner.trim_end_matches('.').replace('.', "/");
+        let door = owner.trim_end_matches('.');
         self.diagnostics.push(
             Diagnostic::error(
                 code::PRIVATE,
-                format!("`{name}` is not `pub`; it belongs to `{door}`"),
+                format!("`{name}` is `private` to `{door}`"),
             )
             .with_span(span)
-            .with_label("the module keeps this name to itself")
+            .with_label("the package keeps this name to itself")
             .with_help(format!(
-                "write `pub` where `{name}` is declared, in `{door}.dux`, to let another module reach it"
+                "`{name}` is declared `private` in `{door}`; drop the `private` to let \
+                 another package reach it"
             )),
         );
         false

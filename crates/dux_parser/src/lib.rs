@@ -274,10 +274,10 @@ impl<'a> Parser<'a> {
     /// One declaration. `None` says what follows is not one, which is for the
     /// caller to say: a file and a module body want different words.
     fn declaration(&mut self, mut attributes: Vec<Attribute>) -> Option<Decl> {
-        // `pub` is a promise about who may say the name, and it stands in
-        // front of everything that has one.
-        let mut public = false;
-        if self.peek().kind == TokenKind::Keyword(Keyword::Pub) {
+        // A name is open to every package that imports the one that wrote it;
+        // `private` is the promise that says otherwise.
+        let mut private = false;
+        if self.peek().kind == TokenKind::Keyword(Keyword::Private) {
             let next = self.tokens.get(self.cursor + 1).map(|token| token.kind);
             let declares = matches!(
                 next,
@@ -296,11 +296,11 @@ impl<'a> Parser<'a> {
             );
             if declares {
                 self.bump();
-                public = true;
+                private = true;
                 attributes.extend(self.attributes());
             } else {
                 let token = self.peek().clone();
-                self.error(&token, "`pub` belongs in front of a declaration");
+                self.error(&token, "`private` belongs in front of a declaration");
                 return None;
             }
         }
@@ -329,18 +329,18 @@ impl<'a> Parser<'a> {
             }
             _ => return None,
         };
-        if public {
+        if private {
             match &mut decl {
-                Decl::Fn(function) => function.public = true,
-                Decl::Struct(record) => record.public = true,
-                Decl::Enum(enumeration) => enumeration.public = true,
-                Decl::Const(definition) => definition.public = true,
-                Decl::Global(variable) => variable.public = true,
-                Decl::TypeAlias(alias) => alias.public = true,
-                Decl::Trait(definition) => definition.public = true,
-                Decl::Impl(impl_block) => impl_block.public = true,
-                Decl::Module(module) => module.public = true,
-                Decl::Extern(block) => block.public = true,
+                Decl::Fn(function) => function.private = true,
+                Decl::Struct(record) => record.private = true,
+                Decl::Enum(enumeration) => enumeration.private = true,
+                Decl::Const(definition) => definition.private = true,
+                Decl::Global(variable) => variable.private = true,
+                Decl::TypeAlias(alias) => alias.private = true,
+                Decl::Trait(definition) => definition.private = true,
+                Decl::Impl(impl_block) => impl_block.private = true,
+                Decl::Module(module) => module.private = true,
+                Decl::Extern(block) => block.private = true,
                 Decl::Error { .. } => {}
             }
         }
@@ -361,7 +361,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Keyword(Keyword::Const)
                 | TokenKind::Keyword(Keyword::Global)
                 | TokenKind::Keyword(Keyword::Impl)
-                | TokenKind::Keyword(Keyword::Pub) => return,
+                | TokenKind::Keyword(Keyword::Private) => return,
                 _ => self.bump(),
             }
         }
@@ -472,7 +472,7 @@ impl<'a> Parser<'a> {
         let span = start.merge(body.span);
         FnDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             type_params,
             params,
@@ -678,7 +678,7 @@ impl<'a> Parser<'a> {
         let (fields, end) = self.field_list();
         StructDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             type_params,
             fields,
@@ -799,7 +799,7 @@ impl<'a> Parser<'a> {
         );
         EnumDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             type_params,
             variants,
@@ -818,7 +818,7 @@ impl<'a> Parser<'a> {
             .unwrap_or(start);
         ConstDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             ty,
             value: value.unwrap_or(Expr::Error { span }),
@@ -837,7 +837,7 @@ impl<'a> Parser<'a> {
             .unwrap_or(start);
         GlobalDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             ty,
             value,
@@ -881,7 +881,7 @@ impl<'a> Parser<'a> {
         let aliased = self.ty();
         let span = start.merge(aliased.span());
         TypeAliasDecl {
-            public: false,
+            private: false,
             name,
             type_params,
             aliased,
@@ -941,7 +941,7 @@ impl<'a> Parser<'a> {
         let methods = self.impl_methods();
         let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
         ImplDecl {
-            public: false,
+            private: false,
             trait_name: None,
             trait_args: Vec::new(),
             type_name: first,
@@ -975,7 +975,7 @@ impl<'a> Parser<'a> {
         let methods = self.impl_methods();
         let end = self.expect_punct(Punct::RBrace, "expected `}` to close the impl block");
         ImplDecl {
-            public: false,
+            private: false,
             trait_name: Some(trait_name),
             trait_args,
             type_name,
@@ -1077,7 +1077,7 @@ impl<'a> Parser<'a> {
         );
         TraitDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             type_params,
             methods,
@@ -1120,7 +1120,7 @@ impl<'a> Parser<'a> {
         let span = start.merge(body.span);
         FnDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             type_params,
             params,
@@ -1198,7 +1198,7 @@ impl<'a> Parser<'a> {
         };
         ModuleDecl {
             attributes,
-            public: false,
+            private: false,
             name,
             decls,
             span: start.merge(end),
@@ -1243,7 +1243,7 @@ impl<'a> Parser<'a> {
         ExternBlock {
             abi,
             attributes,
-            public: false,
+            private: false,
             functions,
             span: start.merge(end),
         }
@@ -3691,6 +3691,10 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
         "switch" | "case" | "unless" => {
             Some("a value is answered arm by arm with `match`: `match value { other => ... }`")
         }
+        "pub" | "public" | "export" => Some(
+            "a name reaches every package that imports the one that wrote it; write \
+             `private` to keep one to itself",
+        ),
         "use" | "using" | "include" | "require" => {
             Some("a package is brought in with `import`: `import std.strings`")
         }
@@ -3856,58 +3860,70 @@ mod tests {
     }
 
     #[test]
-    fn pub_marks_a_declaration_visible_from_other_modules() {
+    fn a_declaration_is_open_until_it_says_private() {
         let (program, diagnostics) = parse_text(
-            "pub fn shown() -> i32 {\n    return 1\n}\npub struct Hold {\n    v: i32,\n}\npub enum Side {\n    A,\n}\npub const K: i32 = 2\npub global g: i32 = 0\npub type Word = i32\npub mod inner {\n}\npub extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] pub fn attributed() -> i32 {\n    return 2\n}\npub #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn plain() {\n}\n",
+            "private fn hidden() -> i32 {\n    return 1\n}\nprivate struct Hold {\n    v: i32,\n}\nprivate enum Side {\n    A,\n}\nprivate const K: i32 = 2\nprivate global g: i32 = 0\nprivate type Word = i32\nprivate mod inner {\n}\nprivate extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] private fn attributed() -> i32 {\n    return 2\n}\nprivate #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn open() {\n}\n",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let publics = program
+        let kept = program
             .decls
             .iter()
             .map(|decl| match decl {
-                Decl::Fn(function) => function.public,
-                Decl::Struct(record) => record.public,
-                Decl::Enum(enumeration) => enumeration.public,
-                Decl::Const(definition) => definition.public,
-                Decl::Global(variable) => variable.public,
-                Decl::TypeAlias(alias) => alias.public,
-                Decl::Module(module) => module.public,
-                Decl::Extern(block) => block.public,
-                Decl::Trait(definition) => definition.public,
+                Decl::Fn(function) => function.private,
+                Decl::Struct(record) => record.private,
+                Decl::Enum(enumeration) => enumeration.private,
+                Decl::Const(definition) => definition.private,
+                Decl::Global(variable) => variable.private,
+                Decl::TypeAlias(alias) => alias.private,
+                Decl::Module(module) => module.private,
+                Decl::Extern(block) => block.private,
+                Decl::Trait(definition) => definition.private,
                 Decl::Impl(_) | Decl::Error { .. } => false,
             })
             .collect::<Vec<_>>();
         assert_eq!(
-            publics,
+            kept,
             vec![true, true, true, true, true, true, true, true, true, true, false],
-            "every kind carries its own promise, and the last one made none"
+            "every kind can keep itself to its package, and the last one said nothing"
         );
     }
 
     #[test]
-    fn pub_survives_the_formatter_and_the_dump() {
+    fn private_survives_the_formatter_and_the_dump() {
         let (program, diagnostics) =
-            parse_text("pub fn shown() -> i32 {\n    return 1\n}\nfn plain() {\n}\n");
+            parse_text("private fn hidden() -> i32 {\n    return 1\n}\nfn open() {\n}\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let text = dux_ast::fmt::format(&program, &[], "").text;
-        assert!(text.contains("pub fn shown"), "{text}");
+        assert!(text.contains("private fn hidden"), "{text}");
         assert!(
-            !text.contains("pub fn plain"),
-            "a promise is not printed where none was made:\n{text}"
+            !text.contains("private fn open"),
+            "a promise is only printed where one was made:\n{text}"
         );
         let again = parse_text(&text);
         assert!(again.1.is_empty(), "the formatted text re-reads: {again:?}");
         let dump = dux_ast::dump::dump(&program);
-        assert!(dump.contains("pub fn shown"), "{dump}");
+        assert!(dump.contains("private fn hidden"), "{dump}");
     }
 
     #[test]
-    fn pub_before_a_non_declaration_is_refused() {
+    fn a_lone_pub_says_the_language_changed_its_mind() {
         let (_, diagnostics) = parse_text("pub 5\n");
         assert!(
             diagnostics.iter().any(|d| d
+                .help
+                .as_ref()
+                .is_some_and(|help| help.contains("`private`"))),
+            "`pub` is an ordinary word now, and the advice should say so: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn private_before_a_non_declaration_is_refused() {
+        let (_, diagnostics) = parse_text("private 5\n");
+        assert!(
+            diagnostics.iter().any(|d| d
                 .message
-                .contains("`pub` belongs in front of a declaration")),
+                .contains("`private` belongs in front of a declaration")),
             "{diagnostics:?}"
         );
     }
@@ -5177,12 +5193,15 @@ struct Block {
 
     #[test]
     fn a_trait_method_may_end_with_a_semicolon() {
-        let (program, diagnostics) = parse_text("pub trait Key {\n    fn hash(self) -> u64;\n}");
+        let (program, diagnostics) = parse_text("trait Key {\n    fn hash(self) -> u64;\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let Decl::Trait(definition) = &program.decls[0] else {
             panic!("a trait declaration")
         };
-        assert!(definition.public);
+        assert!(
+            !definition.private,
+            "a trait is open to any package that imports the one that wrote it"
+        );
         assert!(!definition.methods[0].has_body);
     }
 
@@ -5403,7 +5422,7 @@ struct Block {
 
     #[test]
     fn traits_and_impls_survive_the_formatter_and_the_dump() {
-        let source = "trait Show {\n    fn show(self) -> string\n\n    fn show_line(self) {\n        println(self.show())\n    }\n}\n\npub impl<T: Show + Ord> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}\n\nimpl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n";
+        let source = "trait Show {\n    fn show(self) -> string\n\n    fn show_line(self) {\n        println(self.show())\n    }\n}\n\nimpl<T: Show + Ord> Show for Pair<T> {\n    fn show(self) -> string {\n        return \"pair\"\n    }\n}\n\nimpl Ord for i32 {\n    fn less(self, other: i32) -> bool {\n        return self < other\n    }\n}\n";
         let (program, diagnostics) = parse_text(source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let text = dux_ast::fmt::format(&program, &[], "").text;

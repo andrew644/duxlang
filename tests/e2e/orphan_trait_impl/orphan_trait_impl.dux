@@ -6,13 +6,13 @@ package main
 // wrote neither `show.Show` nor `shapes.Vec3`, so it has no say over them.
 
 mod shapes {
-    pub struct Vec3 {
+    struct Vec3 {
         x: i32,
     }
 }
 
 mod show {
-    pub trait Show {
+    trait Show {
         fn show(self) -> i32
     }
 }
@@ -25,6 +25,6 @@ mod other {
     }
 }
 
-pub fn main() {
+fn main() {
     println("never reaches here")
 }

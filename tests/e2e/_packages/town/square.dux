@@ -1,29 +1,29 @@
 package town.square
 
-pub enum Mode {
+enum Mode {
     Walk,
     Run,
 }
 
-pub struct Hero {
+struct Hero {
     hp: i32,
     shield: i32,
 }
 
-pub struct Town {
+struct Town {
     hero: Hero,
     walls: i32,
 }
 
-pub global hero: Hero = Hero { hp: 10, shield: 1 }
+global hero: Hero = Hero { hp: 10, shield: 1 }
 
-pub global mode: Mode = Mode::Walk
+global mode: Mode = Mode::Walk
 
-pub global band: [i32; 3] = [1, 2, 3]
+global band: [i32; 3] = [1, 2, 3]
 
-pub global town: Town = Town { hero: Hero { hp: 1, shield: 0 }, walls: 4 }
+global town: Town = Town { hero: Hero { hp: 1, shield: 0 }, walls: 4 }
 
-pub fn bump() {
+fn bump() {
     hero.hp += 5
     band[1] = 20
     town.hero.hp -= 1

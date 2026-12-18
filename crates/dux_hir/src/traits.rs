@@ -16,7 +16,7 @@ use std::collections::HashMap;
 struct Trait {
     /// The module that declared it, written the way a use would write it.
     home: String,
-    public: bool,
+    private: bool,
     /// The trait's own parameters, in order: `By` in `trait Scale<By>`.
     params: Vec<String>,
     methods: Vec<(String, bool)>,
@@ -139,7 +139,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
                     named,
                     Trait {
                         home: home.to_string(),
-                        public: definition.public,
+                        private: definition.private,
                         params: definition
                             .type_params
                             .iter()
@@ -261,13 +261,13 @@ fn impl_block(
         return;
     };
     let definition = &traits[&named];
-    if !definition.public && definition.home != home && !definition.home.is_empty() {
+    if definition.private && definition.home != home && !definition.home.is_empty() {
         diagnostics.push(
             Diagnostic::error(
                 code::PRIVATE,
                 format!("`{named}` is a private trait of another module"),
             )
-            .with_note("a trait is implemented elsewhere only when it is written `pub trait`")
+            .with_note("a trait is implemented elsewhere only while it is not written `private trait`")
             .with_span(trait_name.span),
         );
     }

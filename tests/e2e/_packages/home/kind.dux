@@ -1,6 +1,6 @@
 package home.kind
 
-pub struct Kind {
+struct Kind {
     code: u32,
 }
 
@@ -20,6 +20,6 @@ impl Kind {
     }
 }
 
-pub fn blank() -> Kind {
+fn blank() -> Kind {
     return Kind.missing()
 }

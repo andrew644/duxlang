@@ -3,21 +3,21 @@ package sidecar.records
 // A record with a private companion: laying `Bits` out from the entry
 // package still reads `Piece` where it was written, not out here.
 
-pub struct Bits {
+struct Bits {
     part: Piece,
 }
 
-struct Piece {
+private struct Piece {
     n: u32,
 }
 
-pub fn build(n: u32) -> Result<Bits, string> {
+fn build(n: u32) -> Result<Bits, string> {
     if n == 0 {
         return Err("nothing to build")
     }
     return Ok(Bits { part: Piece { n: n, } })
 }
 
-pub fn total(bits: *Bits) -> u32 {
+fn total(bits: *Bits) -> u32 {
     return (*bits).part.n
 }

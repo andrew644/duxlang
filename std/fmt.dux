@@ -3,10 +3,10 @@ package std.fmt
 // `std/fmt`. The universe scope already gives a program `print` and `println`;
 // this module is the same two, for when a program would rather say where they
 // come from.
-pub fn println(text: string) {
+fn println(text: string) {
     println(text);
 }
 
-pub fn print(text: string) {
+fn print(text: string) {
     print(text);
 }

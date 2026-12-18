@@ -3,7 +3,7 @@ package main
 
 import gfx.shapes
 
-pub fn main() {
+fn main() {
     println(
         $"w={} doubled={} h={}",
         shapes.Size { w: 6, h: 7 }.w,

@@ -14,7 +14,7 @@ package std.search
 
 // The first index where `xs[at]` is `value`, or `None`.
 #[no_context]
-pub fn find<T>(xs: []T, value: T) -> Option<usize> {
+fn find<T>(xs: []T, value: T) -> Option<usize> {
     at: usize = 0
     for at < xs.len() {
         if xs[at] == value {
@@ -28,7 +28,7 @@ pub fn find<T>(xs: []T, value: T) -> Option<usize> {
 // The last index where `xs[at]` is `value`: walk back and take the first
 // match.
 #[no_context]
-pub fn find_last<T>(xs: []T, value: T) -> Option<usize> {
+fn find_last<T>(xs: []T, value: T) -> Option<usize> {
     at := xs.len()
     for at > 0 {
         at -= 1
@@ -41,7 +41,7 @@ pub fn find_last<T>(xs: []T, value: T) -> Option<usize> {
 
 // The first index whose element the test accepts.
 #[no_context]
-pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
+fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
     at: usize = 0
     for at < xs.len() {
         if test(xs[at]) {
@@ -54,7 +54,7 @@ pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
 
 // The last index whose element the test accepts.
 #[no_context]
-pub fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
+fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
     at := xs.len()
     for at > 0 {
         at -= 1
@@ -66,18 +66,18 @@ pub fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize> {
 }
 
 #[no_context]
-pub fn contains<T>(xs: []T, value: T) -> bool {
+fn contains<T>(xs: []T, value: T) -> bool {
     return find(xs, value).is_some()
 }
 
 #[no_context]
-pub fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool {
+fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool {
     return find_if(xs, test).is_some()
 }
 
 // How many elements are `value`.
 #[no_context]
-pub fn count<T>(xs: []T, value: T) -> usize {
+fn count<T>(xs: []T, value: T) -> usize {
     seen: usize = 0
     at: usize = 0
     for at < xs.len() {
@@ -91,7 +91,7 @@ pub fn count<T>(xs: []T, value: T) -> usize {
 
 // How many elements the test accepts.
 #[no_context]
-pub fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize {
+fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize {
     seen: usize = 0
     at: usize = 0
     for at < xs.len() {
@@ -104,12 +104,12 @@ pub fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize {
 }
 
 #[no_context]
-pub fn any<T>(xs: []T, test: fn(T) -> bool) -> bool {
+fn any<T>(xs: []T, test: fn(T) -> bool) -> bool {
     return find_if(xs, test).is_some()
 }
 
 #[no_context]
-pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool {
+fn all<T>(xs: []T, test: fn(T) -> bool) -> bool {
     at: usize = 0
     for at < xs.len() {
         if !test(xs[at]) {
@@ -121,7 +121,7 @@ pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool {
 }
 
 #[no_context]
-pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool {
+fn none<T>(xs: []T, test: fn(T) -> bool) -> bool {
     return find_if(xs, test).is_none()
 }
 
@@ -129,7 +129,7 @@ pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool {
 // one" needs no tie-break. Ordered by the type's own `Ord`, which is what lets
 // a slice of records have a least element at all.
 #[no_context]
-pub fn min<T: Ord>(xs: []T) -> Option<T> {
+fn min<T: Ord>(xs: []T) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
@@ -146,7 +146,7 @@ pub fn min<T: Ord>(xs: []T) -> Option<T> {
 
 // The greatest element — the first greatest, when several tie.
 #[no_context]
-pub fn max<T: Ord>(xs: []T) -> Option<T> {
+fn max<T: Ord>(xs: []T) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
@@ -163,7 +163,7 @@ pub fn max<T: Ord>(xs: []T) -> Option<T> {
 
 // The index of the first least element.
 #[no_context]
-pub fn min_at<T: Ord>(xs: []T) -> Option<usize> {
+fn min_at<T: Ord>(xs: []T) -> Option<usize> {
     if xs.len() == 0 {
         return None
     }
@@ -180,7 +180,7 @@ pub fn min_at<T: Ord>(xs: []T) -> Option<usize> {
 
 // The index of the first greatest element.
 #[no_context]
-pub fn max_at<T: Ord>(xs: []T) -> Option<usize> {
+fn max_at<T: Ord>(xs: []T) -> Option<usize> {
     if xs.len() == 0 {
         return None
     }
@@ -198,7 +198,7 @@ pub fn max_at<T: Ord>(xs: []T) -> Option<usize> {
 // The least element under `before` — the text and record form of `min`,
 // handed the same comparator `sort.sort` takes.
 #[no_context]
-pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
+fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
@@ -215,7 +215,7 @@ pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
 
 // The greatest element under `before`.
 #[no_context]
-pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
+fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
     if xs.len() == 0 {
         return None
     }
@@ -233,7 +233,7 @@ pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T> {
 // The index of `value` in a slice ordered by the type's own `Ord`, or `None`.
 // Garbage on input that is not sorted — `sort.is_sorted` is the check.
 #[no_context]
-pub fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize> {
+fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize> {
     at := lower_bound(xs, value)
     if at < xs.len() && xs[at].same(value) {
         return Some(at)
@@ -245,7 +245,7 @@ pub fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize> {
 // slice, the shape that turns "how many are at most k" into one call.
 // Garbage on input that is not sorted.
 #[no_context]
-pub fn lower_bound<T: Ord>(xs: []T, value: T) -> usize {
+fn lower_bound<T: Ord>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
     for low < high {
@@ -263,7 +263,7 @@ pub fn lower_bound<T: Ord>(xs: []T, value: T) -> usize {
 // slice, `upper_bound - lower_bound` is how many elements equal it. Garbage
 // on input that is not sorted.
 #[no_context]
-pub fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize {
+fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize {
     low: usize = 0
     high := xs.len()
     for low < high {
@@ -281,7 +281,7 @@ pub fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize {
 // and record form of `binary_search`, so one `&strings.less` serves sorting
 // and searching alike.
 #[no_context]
-pub fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize> {
+fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize> {
     low: usize = 0
     high := xs.len()
     for low < high {

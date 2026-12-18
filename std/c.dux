@@ -7,13 +7,13 @@ package std.c
 // the bytes to the terminator, which is all the length Dux undertakes to
 // know about memory it does not own.
 
-pub fn to_string(text: Option<*c_char>) -> Option<string> {
+fn to_string(text: Option<*c_char>) -> Option<string> {
     match text {
         Some(address) => return Some(address as string),
         None => return None,
     }
 }
 
-pub fn to_string_lossy(text: Option<*c_char>) -> string {
+fn to_string_lossy(text: Option<*c_char>) -> string {
     return to_string(text).unwrap_or("")
 }

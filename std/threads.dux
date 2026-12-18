@@ -7,12 +7,12 @@ package std.threads
 // between a thread's first instruction and the runtime's first chance to
 // matter.
 
-pub type Thread = u64
+type Thread = u64
 
 type Entry = fn(rawptr) -> rawptr
 type Work = fn()
 
-pub extern "C" {
+extern "C" {
     fn pthread_create(id: *u64, attrs: rawptr, start: Entry, where_: rawptr) -> i32
     fn pthread_join(id: u64, result: rawptr) -> i32
 }
@@ -27,7 +27,7 @@ fn wake(where_: rawptr) -> rawptr {
 
 // Start `work` alongside here. `None` says the machine would not make the
 // thread; nothing started and nothing to join.
-pub fn spawn(work: fn()) -> Option<Thread> {
+fn spawn(work: fn()) -> Option<Thread> {
     id: u64 = 0
     if pthread_create(&id, 0 as rawptr, &wake, work as rawptr) != 0 {
         return None
@@ -37,6 +37,6 @@ pub fn spawn(work: fn()) -> Option<Thread> {
 
 // Wait for the worker to finish. The worker's writes are visible here
 // afterward — the join is the promise.
-pub fn join(worker: Thread) {
+fn join(worker: Thread) {
     pthread_join(worker, 0 as rawptr)
 }

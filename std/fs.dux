@@ -12,7 +12,7 @@ package std.fs
 
 import std.strings
 
-pub extern "C" {
+extern "C" {
     fn fopen(path: *c_char, mode: *c_char) -> rawptr
     fn fclose(stream: rawptr) -> i32
     fn fseek(stream: rawptr, offset: c_long, whence: i32) -> i32
@@ -32,14 +32,14 @@ const SLASH: u8 = 47
 const STDIN: i32 = 0
 
 // A name answers `true` when the directory holds it right now.
-pub fn exists(path: string) -> bool {
+fn exists(path: string) -> bool {
     return access(path, F_OK) == 0
 }
 
 // The whole file as one string, or `None` when it cannot be read. The length
 // is the byte count the read reported, so a file with an embedded zero keeps
 // the bytes after it.
-pub fn read(path: string) -> Option<string> {
+fn read(path: string) -> Option<string> {
     stream := fopen(path, "rb")
     if stream == 0 as rawptr {
         return None
@@ -66,7 +66,7 @@ pub fn read(path: string) -> Option<string> {
 
 // The whole file as bytes, or `None` when it cannot be read. Unlike `read`,
 // this one keeps the zeros: a PNG and a texture are files too.
-pub fn read_bytes(path: string) -> Option<[]u8> {
+fn read_bytes(path: string) -> Option<[]u8> {
     stream := fopen(path, "rb")
     if stream == 0 as rawptr {
         return None
@@ -92,7 +92,7 @@ pub fn read_bytes(path: string) -> Option<[]u8> {
 
 // Bytes out to a file, replacing whatever was there. `true` says every byte
 // arrived.
-pub fn write_bytes(path: string, bytes: []u8) -> bool {
+fn write_bytes(path: string, bytes: []u8) -> bool {
     stream := fopen(path, "wb")
     if stream == 0 as rawptr {
         return false
@@ -104,7 +104,7 @@ pub fn write_bytes(path: string, bytes: []u8) -> bool {
 
 // Text out to a file, replacing whatever was there. `true` says every byte
 // arrived.
-pub fn write(path: string, text: string) -> bool {
+fn write(path: string, text: string) -> bool {
     stream := fopen(path, "wb")
     if stream == 0 as rawptr {
         return false
@@ -118,7 +118,7 @@ pub fn write(path: string, text: string) -> bool {
 // side already carries one. Owned unless a side is empty and the other is
 // answered as it stands — one block when there is a path to build, because
 // the bytes go through a buffer and not through `+` and its temporaries.
-pub fn join(one: string, two: string) -> string {
+fn join(one: string, two: string) -> string {
     if one.len() == 0 {
         return two
     }
@@ -135,7 +135,7 @@ pub fn join(one: string, two: string) -> string {
 }
 
 // The directory the program is working in, as C says it.
-pub fn cwd() -> string {
+fn cwd() -> string {
     room := make(u8, 4096)
     if room.data() == 0 as rawptr {
         return ""
@@ -148,7 +148,7 @@ pub fn cwd() -> string {
 
 // The directory the running program lives in, read off the machine. This
 // is the Linux `/proc`; the promise is only as wide as the kernel's.
-pub fn exe_dir() -> string {
+fn exe_dir() -> string {
     room := make(u8, 4096)
     if room.data() == 0 as rawptr {
         return ""
@@ -170,7 +170,7 @@ pub fn exe_dir() -> string {
 }
 
 // How many bytes the file holds, or `None` when it cannot be opened.
-pub fn size(path: string) -> Option<i64> {
+fn size(path: string) -> Option<i64> {
     stream := fopen(path, "rb")
     if stream == 0 as rawptr {
         return None
@@ -186,7 +186,7 @@ pub fn size(path: string) -> Option<i64> {
 
 // Text out to a file, after whatever is already there. `true` says every
 // byte arrived.
-pub fn append(path: string, text: string) -> bool {
+fn append(path: string, text: string) -> bool {
     stream := fopen(path, "ab")
     if stream == 0 as rawptr {
         return false
@@ -200,7 +200,7 @@ pub fn append(path: string, text: string) -> bool {
 // text alive under the parts, and one `destroy` hands both back. A `List` of
 // views alone could not own the text they point into, and a `read_lines`
 // that handed back only the list would end every run with a leak report.
-pub struct Lines {
+struct Lines {
     whole: string,
     parts: List<string>,
 }
@@ -239,7 +239,7 @@ fn bound(book: string) -> Lines {
 
 // Owned: the file, as lines. The text arrives from `read` and the parts are
 // views into it, so the caller owes one `destroy` and nothing else.
-pub fn read_lines(path: string) -> Option<Lines> {
+fn read_lines(path: string) -> Option<Lines> {
     if Some(book) := read(path) {
         return Some(bound(book))
     }
@@ -249,7 +249,7 @@ pub fn read_lines(path: string) -> Option<Lines> {
 // Owned: all of stdin, in one string. The reads walk in 8 KiB steps until
 // the reader says the end, so a pipe of any length arrives whole. The answer
 // owns a block the caller frees with `del`.
-pub fn read_stdin() -> Option<string> {
+fn read_stdin() -> Option<string> {
     book := strings.Buffer.new()
     step := make(u8, 8192)
     done := false
@@ -272,7 +272,7 @@ pub fn read_stdin() -> Option<string> {
 
 // Owned: stdin, as lines — the same bytes a `read_stdin` answers, cut and
 // kept by one `Lines`.
-pub fn read_stdin_lines() -> Option<Lines> {
+fn read_stdin_lines() -> Option<Lines> {
     if Some(book) := read_stdin() {
         return Some(bound(book))
     }
@@ -295,7 +295,7 @@ fn last_slash(path: string) -> Option<usize> {
 // View: the path up to its last separator, without the separator — the
 // directory a name sits in. A path with no separator has nothing in front
 // of the name and answers "".
-pub fn dir(path: string) -> string {
+fn dir(path: string) -> string {
     if Some(at) := last_slash(path) {
         return path[0..at]
     }
@@ -304,7 +304,7 @@ pub fn dir(path: string) -> string {
 
 // View: the path after its last separator — the name itself. A path with no
 // separator is all name.
-pub fn base(path: string) -> string {
+fn base(path: string) -> string {
     if Some(at) := last_slash(path) {
         return path[at + 1..path.len()]
     }
@@ -313,7 +313,7 @@ pub fn base(path: string) -> string {
 
 // View: after the last dot of the base, the extension without its dot. A
 // base with no dot — and an empty path — answer "".
-pub fn extension(path: string) -> string {
+fn extension(path: string) -> string {
     name := base(path)
     at := name.len()
     for at > 0 {
@@ -327,7 +327,7 @@ pub fn extension(path: string) -> string {
 
 // View: the base without its last extension — the name minus the `.dux`.
 // A base with no dot is all stem.
-pub fn stem(path: string) -> string {
+fn stem(path: string) -> string {
     name := base(path)
     at := name.len()
     for at > 0 {

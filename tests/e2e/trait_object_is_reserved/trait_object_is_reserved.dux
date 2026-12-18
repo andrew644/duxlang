@@ -13,6 +13,6 @@ fn loud(thing: dyn Show) -> i32 {
     return thing.show()
 }
 
-pub fn main() {
+fn main() {
     println("never reaches here")
 }

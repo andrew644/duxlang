@@ -22,25 +22,25 @@ impl From {
 }
 
 mod gfx {
-    pub enum Tiny {
+    enum Tiny {
         Gone,
     }
 
-    pub enum Wide {
+    enum Wide {
         Swallowed,
     }
 
-    pub impl From<Tiny, Wide> {
+    impl From<Tiny, Wide> {
         fn from(_t: Tiny) -> Wide {
             return Wide::Swallowed
         }
     }
 
-    pub fn deep() -> Result<i32, Tiny> {
+    fn deep() -> Result<i32, Tiny> {
         return Err(Tiny::Gone)
     }
 
-    pub fn shallow() -> Result<i32, Wide> {
+    fn shallow() -> Result<i32, Wide> {
         v := gfx.deep()?
         return Ok(v)
     }

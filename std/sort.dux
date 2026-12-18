@@ -23,7 +23,7 @@ package std.sort
 
 // The slice in place, ordered by `before`. Sorting fewer than two elements
 // returns without touching the `context`.
-pub fn sort<T>(xs: []T, before: fn(T, T) -> bool) {
+fn sort<T>(xs: []T, before: fn(T, T) -> bool) {
     if xs.len() < 2 {
         return
     }
@@ -34,7 +34,7 @@ pub fn sort<T>(xs: []T, before: fn(T, T) -> bool) {
 
 // The slice in place, ordered by the type's own `Ord`. Any type that answers
 // `less` sorts ascending here; a `string` answers it through `strings.less`.
-pub fn sort_ascending<T: Ord>(xs: []T) {
+fn sort_ascending<T: Ord>(xs: []T) {
     if xs.len() < 2 {
         return
     }
@@ -45,7 +45,7 @@ pub fn sort_ascending<T: Ord>(xs: []T) {
 
 // Owned: a copy, in order — the callback form, so text and records can use
 // it too. The caller's `del` hands the block back.
-pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
+fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
     copy := make(T, xs.len())
     at: usize = 0
     for at < xs.len() {
@@ -57,7 +57,7 @@ pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
 }
 
 // Owned: a copy, in ascending order. The caller's `del` hands the block back.
-pub fn sorted_ascending<T: Ord>(xs: []T) -> []T {
+fn sorted_ascending<T: Ord>(xs: []T) -> []T {
     copy := make(T, xs.len())
     at: usize = 0
     for at < xs.len() {
@@ -69,7 +69,7 @@ pub fn sorted_ascending<T: Ord>(xs: []T) -> []T {
 }
 
 // Whether every neighbour already stands in order.
-pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
+fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
     at: usize = 1
     for at < xs.len() {
         if before(xs[at], xs[at - 1]) {
@@ -80,7 +80,7 @@ pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool {
     return true
 }
 
-pub fn is_sorted_ascending<T: Ord>(xs: []T) -> bool {
+fn is_sorted_ascending<T: Ord>(xs: []T) -> bool {
     at: usize = 1
     for at < xs.len() {
         if xs[at].less(xs[at - 1]) {

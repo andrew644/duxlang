@@ -14,7 +14,7 @@ package std.math
 // here and does not ask for one.
 
 #[link(name = "m")]
-pub extern "C" {
+extern "C" {
     fn sqrtf(x: f32) -> f32
     #[c_name("sqrt")]
     fn sqrt_f64(x: f64) -> f64
@@ -29,26 +29,26 @@ pub extern "C" {
     fn tan_f64(x: f64) -> f64
 }
 
-pub fn sqrt(x: f32) -> f32 {
+fn sqrt(x: f32) -> f32 {
     return sqrtf(x);
 }
 
 // The angle's share of the circle, from the C library's own — the trig a
 // game reaches for every frame, without each project opening `math.h`.
-pub fn sin(x: f32) -> f32 {
+fn sin(x: f32) -> f32 {
     return sinf(x);
 }
 
-pub fn cos(x: f32) -> f32 {
+fn cos(x: f32) -> f32 {
     return cosf(x);
 }
 
-pub fn tan(x: f32) -> f32 {
+fn tan(x: f32) -> f32 {
     return tanf(x);
 }
 
 // The magnitude: the distance from zero, whatever side zero left it on.
-pub fn abs<T>(v: T) -> T {
+fn abs<T>(v: T) -> T {
     if v < 0 {
         return 0 - v
     }
@@ -56,7 +56,7 @@ pub fn abs<T>(v: T) -> T {
 }
 
 // Which side of zero: -1, 0, or 1.
-pub fn sign<T>(v: T) -> i32 {
+fn sign<T>(v: T) -> i32 {
     if v < 0 {
         return -1
     }
@@ -68,7 +68,7 @@ pub fn sign<T>(v: T) -> i32 {
 
 // Stepped into the window: below `low` answers `low`, above `high` answers
 // `high`, and anything in between comes back as it went in.
-pub fn clamp<T>(v: T, low: T, high: T) -> T {
+fn clamp<T>(v: T, low: T, high: T) -> T {
     if v < low {
         return low
     }
@@ -81,7 +81,7 @@ pub fn clamp<T>(v: T, low: T, high: T) -> T {
 // The remainder the ring wants: always in `[0, modulus)`, whatever side the
 // dividend sat on. `-1` wrapped by 5 is 4 — the last cell, which is exactly
 // what an index of -1 means on a ring.
-pub fn wrap<T>(v: T, modulus: T) -> T {
+fn wrap<T>(v: T, modulus: T) -> T {
     r := v % modulus
     if r < 0 {
         return r + modulus
@@ -91,7 +91,7 @@ pub fn wrap<T>(v: T, modulus: T) -> T {
 
 // The power, by squaring. Wraps like every other multiplication, so it is
 // for exponents an input actually carries.
-pub fn pow<T>(base: T, exponent: u32) -> T {
+fn pow<T>(base: T, exponent: u32) -> T {
     acc: T = 1
     b := base
     e := exponent
@@ -116,7 +116,7 @@ fn magnitude(v: i64) -> u64 {
 
 // The greatest common divisor, never negative whatever side the inputs
 // arrived on.
-pub fn gcd(a: i64, b: i64) -> i64 {
+fn gcd(a: i64, b: i64) -> i64 {
     x := magnitude(a)
     y := magnitude(b)
     for y != 0 {
@@ -129,7 +129,7 @@ pub fn gcd(a: i64, b: i64) -> i64 {
 
 // The least common multiple — 0 when either side is 0, and wrapping past
 // what an `i64` counts like every other product.
-pub fn lcm(a: i64, b: i64) -> i64 {
+fn lcm(a: i64, b: i64) -> i64 {
     if a == 0 || b == 0 {
         return 0
     }
@@ -138,7 +138,7 @@ pub fn lcm(a: i64, b: i64) -> i64 {
 }
 
 // The gcd and the pair that proves it: `(g, x, y)` with `a*x + b*y = g`.
-pub fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64) {
+fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64) {
     old_r := a
     r := b
     old_s: i64 = 1
@@ -163,7 +163,7 @@ pub fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64) {
 // The two congruences joined: `(r, m)` with `x ≡ r (mod m)` and
 // `m = lcm(m1, m2)`, or `None` when they disagree. This is the "find the
 // timestamp" step, and it is twelve lines once `extended_gcd` exists.
-pub fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64)> {
+fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64)> {
     if m1 <= 0 || m2 <= 0 {
         return None
     }
@@ -185,7 +185,7 @@ pub fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64
 // is written as a subtraction, which keeps every interim value inside the
 // type) with the correction steps that make `isqrt(x*x + 2x)` exact — the
 // classic bug `sqrt(v as f64) as i64` carries.
-pub fn isqrt(v: i64) -> i64 {
+fn isqrt(v: i64) -> i64 {
     if v <= 0 {
         return 0
     }
@@ -210,7 +210,7 @@ pub fn isqrt(v: i64) -> i64 {
 
 // Whether the number is prime: trial division by the twos and the odds,
 // bounded by division so no square ever overflows.
-pub fn is_prime(v: i64) -> bool {
+fn is_prime(v: i64) -> bool {
     if v < 2 {
         return false
     }
@@ -232,7 +232,7 @@ pub fn is_prime(v: i64) -> bool {
 
 // The prime factors, ascending, with multiplicity, onto the end of `into`:
 // 12 writes 2, 2, 3. A `u64` with no factors writes nothing.
-pub fn factors(n: u64, into: *List<u64>) {
+fn factors(n: u64, into: *List<u64>) {
     rest := n
     d: u64 = 2
     for d <= rest / d {
@@ -248,7 +248,7 @@ pub fn factors(n: u64, into: *List<u64>) {
 }
 
 // The factorial, wrapping when the run past `i64` arrives (it arrives at 21).
-pub fn factorial(n: u32) -> i64 {
+fn factorial(n: u32) -> i64 {
     acc: i64 = 1
     at: u32 = 2
     for at <= n {
@@ -260,7 +260,7 @@ pub fn factorial(n: u32) -> i64 {
 
 // The binomial coefficient, multiplicatively: exact until `n = 34` for an
 // `i64`, which is far past the pools an input draws from.
-pub fn choose(n: u32, k: u32) -> i64 {
+fn choose(n: u32, k: u32) -> i64 {
     picked := k
     if n - k < k {
         picked = n - k
