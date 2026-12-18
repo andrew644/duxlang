@@ -15,7 +15,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 |---|---|
 | `hello/hello.dux` | minimal program, universe-scope `println` |
 | `types/types.dux` | `const`/`global`, `:=` / `: T =` / `: T`, `[T; N]`, tuples, implicit widening, `as` |
-| `strings/strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, bytes/runes, `+` allocating |
+| `strings/strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, text written between `#` marks, bytes/runes, `+` allocating |
 | `structs/structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
 | `sum_types/sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
 | `option_result/option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |

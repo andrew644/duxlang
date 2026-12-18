@@ -11,7 +11,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `structs.dux` | compiles, runs, `math.sqrt` and all — `std.math` is a file in this repo now | — |
 | `pointers.dux` | compiles, runs; `Option<*Node>` is one word and the list walk is a pattern condition | — |
 | `memory.dux` | compiles, runs — rebinding `context` to `mem.Arena` redirects the stdlib, the concatenation and a function that does not know; a nested block's scratch is destroyed on the way out, memory the arena never handed out falls through to the context behind it, and one `destroy` takes the block back | — |
-| `strings.dux` | compiles and runs until `cstr.len()`: concatenation, byte slicing, raw and escaped literals, `c".."`, `.len()`, `.bytes()`, `.runes()` — which decodes UTF-8 into `[]rune` — and `fmt.println` all lower | a `.len()` at a `rawptr`: the byte length of a C string, which needs a `strlen` rule of its own |
+| `strings.dux` | compiles and runs until `cstr.len()`: concatenation, byte slicing, raw, escaped and marked literals, `c".."` and `c#".."#`, `.len()`, `.bytes()`, `.runes()` — which decodes UTF-8 into `[]rune` — and `fmt.println` all lower | a `.len()` at a `rawptr`: the byte length of a C string, which needs a `strlen` rule of its own |
 | `sum_types.dux` | compiles, runs; variants, payloads, guards, or-patterns, ranges and exhaustiveness all reach machine code, and the dispatch is the `switch` on the tag | — |
 | `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std.prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
@@ -859,6 +859,46 @@ compiling, running and printing what it should, and the formatter leaving it
 exactly as it was written; the formatter tests in `crates/dux_driver/tests/format.rs`
 pin the run of blank lines, the comments on either side of one, and the ends
 of a block.
+
+## What changed this session — a text that holds a quote wears `#` marks (D54)
+
+Three quotes held a text over lines and let a quote live inside it. `r"…"`
+already held a text over lines, so the one thing three quotes answered for was
+a quote inside the text — and a delimiter nobody can escape is a thin answer,
+because a text of C, JSON or Windows paths is a text of quotes and backslashes
+side by side. What a text wears now says what closes it.
+
+- **`r#"…"#`, `r##"…"##`, `$#"…"#` and `c#"…"#` hold the text exactly as it is
+  written**: no escape is read, a quote is text, indentation is text, and the
+  text closes at a quote followed by as many `#` as opened it. A text written
+  between marks runs over lines, and a newline inside it is text rather than
+  the end of the statement, exactly as it was between three quotes.
+- **`$#"…"#` is the interpolation that runs over lines**, and it lets a hole
+  hold a string of its own — `$#"said {said("hi")}"#` — which is the other
+  thing three quotes were for. `$"…"` still ends at the first quote on its line.
+- **`r"…"` stays raw.** It ends at the first quote written to it and reads no
+  `\"`, because a raw text that read `\"` could not write a text ending in a
+  backslash — `C:\dir\` — and would not be raw. The text that wants quotes of
+  its own wears marks.
+- **One set of escapes, said once.** `"…"`, `c"…"`, `$"…"` and `'…'` read
+  `\n \t \r \0 \\ \" \' \$` and refuse every other escape. `$"…"` had been
+  copying its text out of the source, so `$"a\nb"` printed a backslash and an
+  `n` and `$"\q"` said nothing at all; and `\{` opened a hole, where a brace
+  written for itself is doubled — `$"{{n}}"`.
+- **What the marks were, the formatter gives back.** A raw text and an
+  interpolation carry the count they were written with, so `r##"a "# b"##`
+  comes back exactly as it was written; the count rises only where the text
+  held would close the text early.
+
+`a_text_between_marks_holds_what_a_line_cannot.dux` runs marked texts, a text
+whose marks are the point, a hole holding a call with a string of its own, the
+escapes `$"…"` now reads, and a C text written between marks;
+`a_text_written_over_several_lines.dux` prints the banners and the indentation
+that used to need three quotes; `three_quotes_are_answered_with_the_marks_that_replace_them.dux`
+and `an_unclosed_marked_text_names_the_marks_that_close_it.dux` pin the two
+refusals. The lexer's tests hold the reading — marks, lines, no escapes, the
+escape set `$"…"` now shares with `"…"` — and the parser's hold the marks
+through the formatter.
 
 ## The editor's road
 

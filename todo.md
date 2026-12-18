@@ -1,6 +1,5 @@
 # TODO
 
-- Instead of using the """ strings, keep only r"" and $"" strings but now support \" escaped quotes to allow for quotes in strings.
 - We have multiple ways of writting the same code. Example byte is u8. Examine all duplicate ways of writting things and reduce them. There should ideally be one way to write things.
 - global and const need to be re-though.
 - global doesn't work for global memo := HashMap<>.new(). Figure-out how to support running code at the start for setup like this. Check how rust, odin, etc do this.
