@@ -2,6 +2,11 @@
 //! program. Layout is normalised (one statement per line, no semicolons, four
 //! space indentation, one blank line between top level declarations) and the
 //! parenthesisation is derived from the tree, never from the original text.
+//! A blank line a program left between two of the lines it wrote — statements
+//! of a block, fields of a struct, variants of an enum, arms of a `match` — is
+//! written back, so the groups the program divided stay divided; a run of
+//! blank lines becomes one, and a block says goodbye to the blank lines it
+//! kept at either end.
 //!
 //! Comments are not part of the AST, so the printer cannot see them. It does
 //! know where every declaration, statement, field, variant and arm came from,
@@ -46,6 +51,13 @@ fn leaf(span: Span, flush: usize) -> String {
 
 fn closing(end: u32, flush: usize) -> String {
     format!("{MARK}{end}:{end}:{flush}:o{MARK}\n")
+}
+
+/// The blank line a program left between two of the lines the printer is
+/// about to write, marked with where it sits so a comment written above it
+/// stays above it and one written below stays below.
+fn blank_mark(at: u32, flush: usize) -> String {
+    format!("{MARK}{at}:{at}:{flush}:b{MARK}\n")
 }
 
 fn take_mark(line: &str) -> (Option<Mark>, &str) {
@@ -115,6 +127,26 @@ impl Lines {
     fn column_of(&self, offset: u32) -> usize {
         let start = self.starts[self.line_of(offset)];
         offset as usize - start
+    }
+
+    /// Where the first line holding nothing at all begins between two offsets,
+    /// which is the blank line the program left between two of its lines.
+    fn blank_between(&self, after: u32, before: u32) -> Option<u32> {
+        let first = self.line_of(after) + 1;
+        let last = self.line_of(before);
+        (first..last).find_map(|line| {
+            let start = self.starts[line];
+            let stop = self
+                .starts
+                .get(line + 1)
+                .copied()
+                .unwrap_or(self.text.len());
+            self.text[start..stop]
+                .trim_end_matches(['\n', '\r'])
+                .chars()
+                .all(|ch| ch.is_whitespace())
+                .then_some(start as u32)
+        })
     }
 }
 
@@ -205,6 +237,12 @@ fn place(laced: String, comments: &[Comment], source: &str) -> Formatted {
                 );
                 next += 1;
             }
+            if mark.kind == 'b' {
+                if out.last().is_some_and(|last| !last.trim().is_empty()) {
+                    out.push(String::new());
+                }
+                continue;
+            }
             while open.last().is_some_and(|(_, end)| *end <= mark.start) {
                 open.pop();
             }
@@ -245,7 +283,9 @@ fn place(laced: String, comments: &[Comment], source: &str) -> Formatted {
 }
 
 pub fn format(program: &Program, comments: &[Comment], source: &str) -> Formatted {
-    let printer = Printer;
+    let printer = Printer {
+        lines: &Lines::new(source),
+    };
     let mut out = String::new();
     if let Some(package) = &program.package {
         out.push_str(&opener(package.span, 0));
@@ -274,7 +314,9 @@ fn said(import: &Import) -> String {
     }
 }
 
-struct Printer;
+struct Printer<'a> {
+    lines: &'a Lines,
+}
 
 /// An argument list as an `impl` header writes it: the name a reader would
 /// put between backticks, in brackets.
@@ -334,7 +376,7 @@ fn float_literal(value: f64) -> String {
     }
 }
 
-fn interpolation(parts: &[InterpolationPart], triple: bool) -> String {
+fn interpolation(printer: &Printer<'_>, parts: &[InterpolationPart], triple: bool) -> String {
     // The marks the program wrote are the marks it gets back: `$".."` cannot
     // run over a line, and `$".."` ends at the first quote a hole writes.
     let mut out = String::from(if triple { "$\"\"\"" } else { "$\"" });
@@ -352,7 +394,7 @@ fn interpolation(parts: &[InterpolationPart], triple: bool) -> String {
                 }
             }
             InterpolationPart::Hole { written, .. } => match written {
-                Some(expr) => out.push_str(&format!("{{{}}}", Printer.expr(expr, 0))),
+                Some(expr) => out.push_str(&format!("{{{}}}", printer.expr(expr, 0))),
                 None => out.push_str("{}"),
             },
         }
@@ -361,20 +403,20 @@ fn interpolation(parts: &[InterpolationPart], triple: bool) -> String {
     out
 }
 
-fn type_arguments(args: &[Type]) -> String {
+fn type_arguments(printer: &Printer<'_>, args: &[Type]) -> String {
     if args.is_empty() {
         return String::new();
     }
     format!(
         "<{}>",
         args.iter()
-            .map(|arg| Printer.ty(arg))
+            .map(|arg| printer.ty(arg))
             .collect::<Vec<_>>()
             .join(", ")
     )
 }
 
-impl Printer {
+impl Printer<'_> {
     /// `private `, when the declaration kept itself to its own package.
     fn private(&self, is_private: bool) -> String {
         if is_private {
@@ -410,19 +452,23 @@ impl Printer {
                 if decl.fields.is_empty() {
                     return format!("{head} {{ }}");
                 }
-                let body = decl
+                let rows = decl
                     .fields
                     .iter()
                     .map(|field| {
-                        format!(
-                            "{}{}{}: {},\n",
-                            leaf(field.span, level + 1),
-                            pad(level + 1),
-                            field.name.name,
-                            self.ty(&field.ty)
+                        (
+                            field.span,
+                            format!(
+                                "{}{}{}: {},\n",
+                                leaf(field.span, level + 1),
+                                pad(level + 1),
+                                field.name.name,
+                                self.ty(&field.ty)
+                            ),
                         )
                     })
-                    .collect::<String>();
+                    .collect::<Vec<_>>();
+                let body = self.rows(&rows, level + 1);
                 format!(
                     "{head} {{\n{body}{}{p}}}",
                     closing(decl.span.end(), level + 1)
@@ -439,7 +485,7 @@ impl Printer {
                 if decl.variants.is_empty() {
                     return format!("{head} {{ }}");
                 }
-                let body = decl
+                let rows = decl
                     .variants
                     .iter()
                     .map(|variant| {
@@ -462,14 +508,18 @@ impl Printer {
                                     .join(", ")
                             ),
                         };
-                        format!(
-                            "{}{}{}{body}\n",
-                            leaf(variant.span, level + 1),
-                            pad(level + 1),
-                            variant.name.name
+                        (
+                            variant.span,
+                            format!(
+                                "{}{}{}{body}\n",
+                                leaf(variant.span, level + 1),
+                                pad(level + 1),
+                                variant.name.name
+                            ),
                         )
                     })
-                    .collect::<String>();
+                    .collect::<Vec<_>>();
+                let body = self.rows(&rows, level + 1);
                 format!(
                     "{head} {{\n{body}{}{p}}}",
                     closing(decl.span.end(), level + 1)
@@ -746,7 +796,7 @@ impl Printer {
 
     fn ty(&self, ty: &Type) -> String {
         match ty {
-            Type::Named { name, args, .. } => format!("{name}{}", type_arguments(args)),
+            Type::Named { name, args, .. } => format!("{name}{}", type_arguments(self, args)),
             Type::Pointer { pointee, .. } => format!("*{}", self.ty(pointee)),
             Type::Slice { element, .. } => format!("[]{}", self.ty(element)),
             Type::Array { element, len, .. } => {
@@ -788,12 +838,34 @@ impl Printer {
         }
     }
 
+    /// One line per row, with the blank line the program left between two of
+    /// them kept in place: the rows are already written, and each carries the
+    /// piece of source it stands for.
+    fn rows(&self, rows: &[(Span, String)], flush: usize) -> String {
+        let mut out = String::new();
+        let mut above: Option<u32> = None;
+        for (span, line) in rows {
+            if let Some(blank) = above.and_then(|end| self.lines.blank_between(end, span.start)) {
+                out.push_str(&blank_mark(blank, flush));
+            }
+            out.push_str(line);
+            above = Some(span.end());
+        }
+        out
+    }
+
     fn block(&self, block: &Block, level: usize) -> String {
-        block
+        let rows = block
             .stmts
             .iter()
-            .map(|stmt| format!("{}{}\n", leaf(stmt.span(), level), self.stmt(stmt, level)))
-            .collect()
+            .map(|stmt| {
+                (
+                    stmt.span(),
+                    format!("{}{}\n", leaf(stmt.span(), level), self.stmt(stmt, level)),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.rows(&rows, level)
     }
 
     fn stmt(&self, stmt: &Stmt, level: usize) -> String {
@@ -930,17 +1002,21 @@ impl Printer {
         level: usize,
         end: u32,
     ) -> String {
-        let body = arms
+        let rows = arms
             .iter()
             .map(|arm| {
-                format!(
-                    "{}{}{},\n",
-                    leaf(arm.span, level + 1),
-                    pad(level + 1),
-                    self.arm(arm, level + 1)
+                (
+                    arm.span,
+                    format!(
+                        "{}{}{},\n",
+                        leaf(arm.span, level + 1),
+                        pad(level + 1),
+                        self.arm(arm, level + 1)
+                    ),
                 )
             })
-            .collect::<String>();
+            .collect::<Vec<_>>();
+        let body = self.rows(&rows, level + 1);
         format!(
             "match {} {{\n{body}{}{}}}",
             self.expr(subject, level),
@@ -1179,12 +1255,12 @@ impl Printer {
                 } else {
                     format!("{qualifier}::{name}")
                 };
-                format!("{spelled}{}", type_arguments(args))
+                format!("{spelled}{}", type_arguments(self, args))
             }
             Expr::StructLiteral {
                 name, args, fields, ..
             } => {
-                let head = format!("{name}{}", type_arguments(args));
+                let head = format!("{name}{}", type_arguments(self, args));
                 if fields.is_empty() {
                     return format!("{head} {{ }}");
                 }
@@ -1209,7 +1285,7 @@ impl Printer {
                 arms,
                 span,
             } => self.match_expression(subject, arms, level, span.end()),
-            Expr::InterpString { parts, triple, .. } => interpolation(parts, *triple),
+            Expr::InterpString { parts, triple, .. } => interpolation(self, parts, *triple),
             Expr::If {
                 cond,
                 then_arm,

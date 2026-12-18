@@ -118,6 +118,11 @@ Consequences, all decided:
   a comment would. The formatter keeps every comment, and keeps a `/* */` line for line — it
   moves the block to the indentation of the code around it and leaves the lines beneath it where
   they stood beside the `/*`.
+- **A blank line belongs to the program, and the formatter keeps it.** A blank line between two
+  statements, two fields, two variants or two arms says where one piece of work stops and the
+  next starts; the formatter writes it back where it was, so a comment above the gap stays
+  above it and a comment below the gap stays below. A run of blank lines is one blank line
+  written several times, and a block keeps no blank line at either end of it.
 - **No significant whitespace, and no required semicolons.** A statement ends at a newline, at
   `;`, or at the enclosing `}`; `;` is accepted and is *required* to separate clauses that share a
   line (a `for` header, two statements on one line). The lexer records only "a newline preceded this

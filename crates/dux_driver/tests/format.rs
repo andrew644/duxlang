@@ -301,3 +301,123 @@ fn declarations_keep_their_shapes() {
         )
     );
 }
+
+#[test]
+fn a_blank_line_between_statements_divides_them_still() {
+    let source = concat!(
+        "fn tally(n: i32) -> i32 {\n",
+        "    total := 0\n",
+        "\n",
+        "    total += n\n",
+        "\n",
+        "\n",
+        "    return total\n",
+        "}\n",
+    );
+    let formatted = format_text("tally.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(
+        formatted,
+        concat!(
+            "fn tally(n: i32) -> i32 {\n",
+            "    total := 0\n",
+            "\n",
+            "    total += n\n",
+            "\n",
+            "    return total\n",
+            "}\n",
+        ),
+        "a program's blank lines divide its work, and a run of them is one"
+    );
+}
+
+#[test]
+fn a_block_says_goodbye_to_the_blank_lines_at_either_end() {
+    let source = concat!(
+        "fn main() {\n",
+        "\n",
+        "    a := 1\n",
+        "    b := 2\n",
+        "    if b > 1 {\n",
+        "\n",
+        "        c := 3\n",
+        "\n",
+        "    }\n",
+        "\n",
+        "}\n",
+    );
+    let formatted = format_text("edges.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(
+        formatted,
+        concat!(
+            "fn main() {\n",
+            "    a := 1\n",
+            "    b := 2\n",
+            "    if b > 1 {\n",
+            "        c := 3\n",
+            "    }\n",
+            "}\n",
+        )
+    );
+}
+
+#[test]
+fn a_blank_line_keeps_a_comment_on_the_side_it_was_written() {
+    let source = concat!(
+        "fn main() {\n",
+        "    a := 1\n",
+        "    // said beside the line above\n",
+        "\n",
+        "    b := 2\n",
+        "\n",
+        "    // said above the line below\n",
+        "    c := 3\n",
+        "}\n",
+    );
+    let formatted = format_text("notes.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(formatted, source);
+}
+
+#[test]
+fn a_blank_line_divides_the_rows_a_declaration_writes_one_to_a_line() {
+    let source = concat!(
+        "struct Pair {\n",
+        "    a: i32,\n",
+        "\n",
+        "    b: i32,\n",
+        "}\n",
+        "\n",
+        "fn tally(v: i32) -> i32 {\n",
+        "    return match v {\n",
+        "        0 => 0,\n",
+        "\n",
+        "        n => n,\n",
+        "    }\n",
+        "}\n",
+    );
+    let formatted = format_text("rows.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(formatted, source);
+}
+
+#[test]
+fn a_program_divided_by_blank_lines_formats_to_itself() {
+    let source = concat!(
+        "fn tally(n: i32) -> i32 {\n",
+        "    total := 0\n",
+        "\n",
+        "    total += n\n",
+        "\n",
+        "    return total\n",
+        "}\n",
+    );
+    let once = format_text("fixed.dux", source).expect("the snippet parses");
+    let twice = format_text("fixed.dux", &once.text).expect("the first pass parses");
+    assert_eq!(twice.text, once.text);
+}

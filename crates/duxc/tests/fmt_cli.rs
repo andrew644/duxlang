@@ -191,3 +191,41 @@ fn extern_signatures_are_printed_the_way_the_parser_reads_them() {
         "an extern block round-trips: the grammar separates declarations with newlines"
     );
 }
+
+#[test]
+fn fmt_keeps_the_blank_lines_a_program_was_divided_by() {
+    let dir = scratch("fmt_blank_lines");
+    let program = dir.join("groups.dux");
+    let written = concat!(
+        "fn tally(n: i32) -> i32 {\n",
+        "    total := 0\n",
+        "\n",
+        "    total += n\n",
+        "\n",
+        "    return total\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    one := tally(1)\n",
+        "\n",
+        "    println($\"{one}\")\n",
+        "}\n",
+    );
+    std::fs::write(&program, written).unwrap();
+
+    let run = duxc(&["fmt", program.to_str().unwrap()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), written);
+    let run = duxc(&["fmt", "--check", program.to_str().unwrap()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn the_fixture_divided_by_blank_lines_is_written_the_way_the_formatter_leaves_it() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/e2e/a_program_divided_by_blank_lines/a_program_divided_by_blank_lines.dux"
+    );
+    let run = duxc(&["fmt", "--check", fixture]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}

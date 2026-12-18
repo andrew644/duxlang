@@ -1,6 +1,5 @@
 # TODO
 
-- duxc removes blank lines between other lines of code. It is valid to have blank lines in a dux file.
 - Instead of using the """ strings, keep only r"" and $"" strings but now support \" escaped quotes to allow for quotes in strings.
 - We have multiple ways of writting the same code. Example byte is u8. Examine all duplicate ways of writting things and reduce them. There should ideally be one way to write things.
 - global and const need to be re-though.

@@ -838,6 +838,28 @@ the nested chain and each refusal; the corpus runs
 refuses `nothing_answers_an_unwritten_closure_parameter.dux` and
 `a_closure_answering_two_different_ways.dux`.
 
+## What changed this session — the blank lines a program was divided by
+
+`dux fmt` printed the AST, and the AST knows nothing of blank lines, so every
+one a program had been divided by was smoothed away: a body written in groups
+came back as one long pile of statements.
+
+- **A blank line is the program's, and the printer writes it back.** The
+  printer knows the source each line it lays down stands for, so it knows when
+  the program left a line empty between two of them — between statements of a
+  block, fields of a record, variants of a sum type or arms of a `match`.
+- **It stays where it was written beside a comment.** The blank line is placed
+  by the place it holds in the source, so a comment written above the gap
+  keeps the code above it and a comment written below keeps the code below.
+- **One is plenty.** Several blank lines in a row are the same division said
+  several times, and a block keeps no blank line at either end of it.
+
+`a_program_divided_by_blank_lines.dux` pins a program written in groups
+compiling, running and printing what it should, and the formatter leaving it
+exactly as it was written; the formatter tests in `crates/dux_driver/tests/format.rs`
+pin the run of blank lines, the comments on either side of one, and the ends
+of a block.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

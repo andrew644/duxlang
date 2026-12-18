@@ -1,0 +1,42 @@
+//@stderr_empty
+// A blank line is part of how a program is written: it says where one piece
+// of work ends and the next begins. The reader ignores it and the formatter
+// keeps it, so the groups a program made for its reader stay made.
+package main
+
+struct Tally {
+    hits: i32,
+
+    total: i32,
+}
+
+impl Tally {
+    fn add(self: *Tally, n: i32) {
+        self.hits += 1
+
+        self.total += n
+    }
+
+    fn told(self: Tally) {
+        println($"hits={self.hits} total={self.total}")
+    }
+}
+
+fn main() {
+    tally := Tally { hits: 0, total: 0 }
+
+    tally.add(2)
+    tally.add(3)
+
+    for n in [4, 5] {
+        tally.add(n)
+
+        if n == 5 {
+            tally.add(0)
+
+            tally.add(0)
+        }
+    }
+
+    tally.told()
+}
