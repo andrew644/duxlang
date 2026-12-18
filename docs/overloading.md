@@ -9,7 +9,7 @@ arguments, codegen names each `impl`'s functions by them
 (`Vec3.Mul.f32.Vec3.mul`), and the refusals are pinned (`E0302` with
 arguments, `E0307` for a wrong count, `E0303` where one type answers one
 trait two ways and a dot-call cannot choose). The operator traits are
-declared in `std/prelude` and the lattice→trait fall-through (§3.1) is
+declared in `std.prelude` and the lattice→trait fall-through (§3.1) is
 written: the lattice answers first, and a record or sum type that asks
 an operator reaches its trait — selection by (Self, Rhs) at the call,
 untyped literals pouring into a numeric `Rhs` and refused with `E0403`
@@ -69,7 +69,7 @@ any subset; §9 recommends O1 + O2-restricted, and no O3.
 - **Symmetry with what already works.** Method calls already "overload"
   across types (`Point.len()` and `Circle.len()` are unrelated fns), and
   traits dispatch a method name on `Self`. The one place a name is still
-  forced to be unique is a plain `fn` in a module — the most common thing
+  forced to be unique is a plain `fn` in a package — the most common thing
   a user writes.
 
 ### 1.2 Why the answer may still be no
@@ -91,7 +91,7 @@ any subset; §9 recommends O1 + O2-restricted, and no O3.
 ## 2. Requirements (for whichever subset ships)
 
 R1. **Resolution never depends on declaration order or file layout.** Two
-    candidates in one module resolve identically whether declared in the
+    candidates in one package resolve identically whether declared in the
     same file, in two files of the same package, or one imported. No C++
     argument-dependent lookup; candidates come only from the visible name.
 
@@ -174,7 +174,7 @@ to types that implement the right trait.
 | operator | trait | method | notes |
 |---|---|---|---|
 | `+ - * / %` | `Add<Rhs, Out>` `Sub` `Mul` `Div` `Rem` | `fn add(self, rhs: Rhs) -> Out` | one impl per (Self, Rhs); `Out` rides in the trait arguments (no associated types, per `docs/traits.md`) |
-| `== !=` | `Eq` (already in `std/prelude`) | `Eq.same` | a user `impl Eq` **replaces** the lattice's structural equality for that type (ruling 2) |
+| `== !=` | `Eq` (already in `std.prelude`) | `Eq.same` | a user `impl Eq` **replaces** the lattice's structural equality for that type (ruling 2) |
 | `< <= > >=` | `Ord` (already in) | `Ord.less` | `sort`/`search` already ask for `Ord`; `impl Ord` hands `<` to the same method |
 | `& \| ^ << >> ~` | `BitAnd<Rhs, Out>` `BitOr` `BitXor` `Shl` `Shr`, `Not` | `fn bit_and(self, rhs: Rhs) -> Out`, `fn not(self) -> Self` | ruling 3; the lattice answers whole numbers first and untouched (`&` on a float stays refused) |
 | unary `-` | `Neg` | `fn neg(self) -> Self` | out type fixed to `Self`: there is no sensible `-Vec3 -> f32` |
@@ -190,7 +190,7 @@ Ruling 1 buys `vel * 2.0` at the price the §4.2 selection algorithm
 *would* have cost, in miniature — but in a much kinder setting:
 
 - The candidate set is **one trait's impls for one Self type** — at most
-  a handful, always found by key, never a name search across modules.
+  a handful, always found by key, never a name search across packages.
 - The left type is known and fixed; only the (Rhs, Out) pair is chosen.
   **Selection key is (Self, Rhs).** An `impl Mul<Vec3, f32> for Vec3` and
   an `impl Mul<Vec3, f64> for Vec3` would both answer `Vec3 * Vec3` with
@@ -245,7 +245,7 @@ bool> for i32` would be a lie the checker has no way to see through.
 
 ### 4.1 Shape
 
-A name in a module scope binds a *set* of function candidates. Same rule
+A name in a package scope binds a *set* of function candidates. Same rule
 inside an `impl` (a type may answer `fn dist(self, p: Point)` and
 `fn dist(self, p: Vec3)`) and for trait-free inherent methods. A trait
 method is *not* overloaded per impl: a trait declares one signature;
@@ -255,7 +255,7 @@ different types answering it is dispatch, not overloading.
 fn radius(c: Circle) -> f32 { … }
 fn radius(s: Sphere) -> f32 { … }     // fine even today across types
 
-fn to_text(v: i64)    -> string { … } // a module-scope overloading pair
+fn to_text(v: i64)    -> string { … } // a package-scope overloading pair
 fn to_text(v: string) -> string { … } // E0111 today, legal tomorrow
 ```
 
@@ -263,7 +263,7 @@ fn to_text(v: string) -> string { … } // E0111 today, legal tomorrow
 
 1. **Visible-name set.** Collect the candidates the name means at this
    scope (one definition or none, or the whole overload set of the
-   module/package; no ADL). Filter by arity first; arity mismatch is the
+   package/package; no ADL). Filter by arity first; arity mismatch is the
    only cheap reject and keeps messages short.
 2. **Applicability.** A candidate is *applicable* if each argument type is
    the parameter type or implicitly convertible to it through the §4.1
@@ -386,7 +386,7 @@ D-number.
 
 ### 6.1 AST / parser (cheap)
 
-`Decl::Fn` is already a list per module; the parser does not change for
+`Decl::Fn` is already a list per package; the parser does not change for
 O1, and barely for O2 (nothing — overloading is a resolve/checker
 property, not a grammar one). Reserve nothing; `fn` is already a keyword.
 
@@ -408,7 +408,7 @@ property, not a grammar one). Reserve nothing; `fn` is already a keyword.
 ### 6.3 Codegen (moderate)
 
 - Every dux-defined symbol already gets an emitted name; overloads need
-  the name to be distinct. Scheme: `module.fn_name#<tag>` where `<tag>`
+  the name to be distinct. Scheme: `package.fn_name#<tag>` where `<tag>`
   is a deterministic hash/encoding of the parameter types (the trait
   instance key scheme `Type.Trait.method` from traits T4 shows the
   pattern). Names beginning with `dux.` or containing `#` cannot collide
@@ -462,7 +462,7 @@ covers a dot-call one trait answers two ways. Fixtures:
 `trait_impl_extra_arguments`, `trait_impl_generic_arguments`,
 `trait_impl_arguments_twice`, `trait_arguments_ambiguous` (refusals).
 Operator traits and the fall-through are in: S1 and the running parts
-of S2 have landed. `std/prelude` declares `Add<Rhs, Out>`…`Neg`; the
+of S2 have landed. `std.prelude` declares `Add<Rhs, Out>`…`Neg`; the
 checker falls through lattice→trait for records and sum types, selects
 by (Self, Rhs), pours untyped literals and refuses an ambiguous pour
 (`E0403`) or an unanswered ask (`E0401`); codegen builds the call —
@@ -487,7 +487,7 @@ traits T3/T4 being in.
 
 | # | step | crates, files | size |
 |---|---|---|---|
-| S1 | Operator-trait declarations in `std/prelude` (`Add<Rhs, Out>`…`Neg`), checker fall-through lattice→selection→trait call, `E0401`; selection keyed (trait, Self, Rhs) with definition-time `E0402` (one impl per key) and the literal rule of §3.1a | `dux_hir` (resolve, ty), `std/prelude.dux` | L |
+| S1 | Operator-trait declarations in `std.prelude` (`Add<Rhs, Out>`…`Neg`), checker fall-through lattice→selection→trait call, `E0401`; selection keyed (trait, Self, Rhs) with definition-time `E0402` (one impl per key) and the literal rule of §3.1a | `dux_hir` (resolve, ty), `std/prelude.dux` | L |
 | S2 | Codegen of rewritten operator calls (uses trait call path verbatim; impl symbols carry the Rhs/Out tag), compound forms (`+=` … `>>=`) rewrite through the same door; `Eq`-override of structural `==` (ruling 2) with its fixtures; D30 fixture siblings for a user `Vec3` and a user bitset | `dux_codegen`, `tests/e2e` | M |
 | S3 | Resolve: `fn`-namespace name → candidate set, definition-time exact-signature check (`E0400`, `E0402`), import sets, visibility; single-candidate degradation keeps every existing message byte-identical | `dux_hir/src/resolve.rs` | M |
 | S4 | Checker: call selection. **Middle-door O2** (exact match, literals pour, no lattice walk): selection + `E0404`; then, *only if full O2 is decided*, the ranking pass, literal rule (Q1), and `E0403` | `dux_hir/src/ty.rs` | S (door) / L (full) |

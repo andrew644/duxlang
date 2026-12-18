@@ -8,14 +8,14 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `hello.dux` | compiles, runs, ships `.debug_line` | — |
 | `control_flow.dux` | compiles, runs; `match` in value position reads ranges, wildcards and guards | — |
 | `types.dux` | parses; fixed arrays now lower | tuples `pair.0` (M3) |
-| `structs.dux` | compiles, runs, `math.sqrt` and all — `std/math` is a file in this repo now | — |
+| `structs.dux` | compiles, runs, `math.sqrt` and all — `std.math` is a file in this repo now | — |
 | `pointers.dux` | compiles, runs; `Option<*Node>` is one word and the list walk is a pattern condition | — |
 | `memory.dux` | compiles, runs — rebinding `context` to `mem.Arena` redirects the stdlib, the concatenation and a function that does not know; a nested block's scratch is destroyed on the way out, memory the arena never handed out falls through to the context behind it, and one `destroy` takes the block back | — |
 | `strings.dux` | compiles and runs until `cstr.len()`: concatenation, byte slicing, raw and escaped literals, `c".."`, `.len()`, `.bytes()`, `.runes()` — which decodes UTF-8 into `[]rune` — and `fmt.println` all lower | a `.len()` at a `rawptr`: the byte length of a C string, which needs a `strlen` rule of its own |
 | `sum_types.dux` | compiles, runs; variants, payloads, guards, or-patterns, ranges and exhaustiveness all reach machine code, and the dispatch is the `switch` on the tag | — |
-| `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std/prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
+| `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std.prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
-| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `mod` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
+| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `namespace` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
 | `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
@@ -69,26 +69,26 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **A record is matched whole.** `P { x }` names a variant, not a record: a
   `match` on a record takes a binder, a `_`, or an `else`, and destructuring a
   record through patterns is not in the design.
-- **The standard library is written into the compiler.** `std/prelude` is read
+- **The standard library is written into the compiler.** `std.prelude` is read
   into every program — its declarations arrive bare, not under a namespace —
-  and the `std/..` a program imports are answered by the binary it was built
+  and the `std.…` a program imports are answered by the binary it was built
   with, so no environment variable has to say where a standard library lives.
   A build script copies `std/` into `duxc` and `$DUX_STDLIB` still names a root
   to try first, which is how a standard library under development is tried out.
-  A `std/` directory beside a program is an ordinary module directory and
+  A `std` package name a program writes for itself is refused, and the
   cannot stand in for the real one. Written there, in Dux: `Option::unwrap_or`,
   `is_some` and `is_none`; `List<T>`, growing through the context; `HashMap<K,
   V>`, open addressing probed by the builtin `hash`, and the methods a first
   five minutes reaches for: `first`, `last`, `push_all`, `remove`, `reverse`,
-  `get_or`, `keys`, `values`. `std/strings` is the text module — order
+  `get_or`, `keys`, `values`. `std.strings` is the text package — order
   (`less`/`greater`), scanning (`find_from`, `find_last`, `count_matches`),
   byte classes, trims that answer views, an in-place rune walk, `Buffer`,
   `split_whitespace`, `join`, `replace`, one-allocation `repeat`, the whole
-  parse family through `parse_radix` and `numbers`. `std/fs` reads and writes
+  parse family through `parse_radix` and `numbers`. `std.fs` reads and writes
   files that keep their NULs, cuts one owned `Lines` out of either a file or
-  stdin, and answers `dir`/`base`/`stem`/`extension` as pure text. `std/sort`
-  is a stable bottom-up merge, `std/search` asks whether-and-where, `std/algo`
-  reshapes, and `std/math` carries the ring (`wrap`, `gcd`,
+  stdin, and answers `dir`/`base`/`stem`/`extension` as pure text. `std.sort`
+  is a stable bottom-up merge, `std.search` asks whether-and-where, `std.algo`
+  reshapes, and `std.math` carries the ring (`wrap`, `gcd`,
   `chinese_remainder`), the roots (`isqrt` that is exact where `sqrt(v as
   f64)` is not) and the counts.
 - **A method reads its receiver through an address, so a receiver a call built
@@ -113,13 +113,13 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   boundary and nowhere else; and a niche `Option<*T>` *is* its pointer, so a
   C `T *` arrives as "maybe nothing" with no wrapping tax.
   `#[c_name("symbol")]` fixes a link name in place, two declarations of one
-  symbol share one function, and `std/c` turns C text into a `string` with
+  symbol share one function, and `std.c` turns C text into a `string` with
   `to_string` and `to_string_lossy`. `long double` crosses as `c_long_double`
   — the machine's widest C float, `x86_fp80` sixteen bytes here — sitting in
   records, passing by value the way clang passes it, widened from an IEEE
   float for free and narrowed only by a written `as`. What waits: the
   owned-copy `to_cstr`.
-- **A header is a module of the program.** `#[c_include("time.h")] mod
+- **A header is a namespace of the program.** `#[c_include("time.h")] namespace
   ctime;` hands the name to libclang, walks the declarations in the order the
   preprocessed header presents them, and spells them as Dux text — which the
   normal parser then parses, so the importer's output is ordinary source and
@@ -130,7 +130,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   member, a function pointer, a bitfield — keeps its name and promises only
   pointers, which is exactly what an opaque forward declaration promised.
   Named headers are also *compiled*: clang lowers each one to bitcode at its
-  optimization level and the module links into the program, so `static
+  optimization level and the translation unit links into the program, so `static
   inline` definitions and header-only libraries need nothing but the include.
   `duxc cimports file.dux [--json]` answers what crossed and names everything
   the header kept back — a `static` variable, a nonconstant macro, a macro
@@ -140,21 +140,23 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   the same duck-typed call the macro gave its users. An `extern` variable crosses as a
   `#[c_name]` global: a window on the C definition, read and written in
   place through the namespace that imports it. What waits on later passes:
-  the `std/fs`-style conveniences built on top.
+  the `std.fs`-style conveniences built on top.
 - **A library is named by the declaration that needs it.** `#[link(name = "m")]
-  extern "C" { fn sqrtf(x: f32) -> f32 }` is how `std/math` says where its
+  extern "C" { fn sqrtf(x: f32) -> f32 }` is how `std.math` says where its
   symbol lives, and the link line carries `-l m` because of it. A name a C
   header owns and a namespace wants for something else (`sqrt` for `f64` and
   `f32` both) is what `#[c_name("sqrtf")]` was built for.
-- **A module is a place names live in.** `mod gfx { … }` carries its
-  declarations, `import "gfx/shapes"` reads the file beside the one that asked
-  (or below it, or in the root `$DUX_STDLIB` names, or — for a `std/..` path —
-  in the standard library the binary carries), and what it declares is known as
-  `shapes.Size`, `shapes.area`, `shapes.LIMIT` — inside the module the same
-  names are bare. What waits: visibility (`pub` is out of scope, OPEN-18),
-  `Shape::Circle` of a module's own enum through the module's name, and the
-  `std/..` files, which are ordinary modules now: `math.sqrt`, `fmt.println`
-  and `strings.less` are what an `import "std/.."` brings.
+- **A package is a name a file writes for itself.** `package gfx.shapes` at the
+  top of a file, and `import gfx.shapes` in whatever wants it. A build gathers the
+  program's directory and everything under it, plus every `--deps` root and the
+  manifest's `[deps]`; the headers those files write are the whole set of names an
+  import may reach, and there is no path to resolve and no cycle to look for. What a
+  package declares is known as `shapes.Size`, `shapes.area`, `shapes.LIMIT` — inside
+  the package the same names are bare — and `import gfx.shapes as shapes` chooses the
+  word that qualifies them. A name is open unless it says `private`, which keeps it in
+  the package that wrote it; `std` is the standard library's to give, so a program that
+  writes `package std.anything` is refused (D53). What waits: `private` marking a
+  variant, a method or a field.
 - **Bounds checks are for debug builds.** `xs[i]`, a string byte and a
   `from..to` range are checked against the view's count in a debug build and
   trap at the place the index was written; `--release` pays nothing, and
@@ -175,7 +177,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **The context answers with its own functions.** An allocation or a free reads
   the allocator and the deallocator out of the two slots of whatever context is
   current, never a function the compiler picked at the call site — that is what
-  makes `context = arena.ctx()` a redirect and not a decoration. `std/mem`'s
+  makes `context = arena.ctx()` a redirect and not a decoration. `std.mem`'s
   `Arena` is ordinary Dux: its context is a record whose first field is the
   context, so the arena's address is the context's address, and memory it
   cannot serve or never handed out falls through to the context that was
@@ -280,11 +282,11 @@ from, so it is `f64` (D23) and a function that wants `f32` asks for
 `half: f32 = 0.5`. `tests/e2e/float_constant_admits_the_type_wanted/float_constant_admits_the_type_wanted.dux` pins
 both halves.
 
-## What changed this session — a record's own module writes it bare
+## What changed this session — a record writes its own package bare
 
-`V.zero()` from inside the module that declares `V` said *`V` is not declared
-in this scope*. A module's declarations are stored under where they live
-(`g.V`, `g.V.zero`) and the bare name is only how the module writes them, so
+`V.zero()` from inside the package that declares `V` said *`V` is not declared
+in this scope*. A package's declarations are stored under where they live
+(`g.V`, `g.V.zero`) and the bare name is only how the package writes them, so
 the lookup for a call on a *type* never went home: it tried `V.zero` in the
 free functions, missed, and then read `V` as a value. The record case is now
 resolved at home in the checker and in code generation, which is what makes an
@@ -332,9 +334,9 @@ way to carry those bytes was a generated C header.
   length — so the table costs the program nothing to start and nothing to
   copy, and reading a word of it is reading the binary.
 - **`&` of a table is the same view `&` of a local array is**, including
-  through a module: `spirv.WORDS` reaches the table, `&spirv.WORDS` is the
+  through a package: `spirv.WORDS` reaches the table, `&spirv.WORDS` is the
   slice, `&spirv.WORDS[0]` is the pointer a C call wants. The checker learned
-  to type a `const` or `global` read through the module that declares it,
+  to type a `const` or `global` read through the package that declares it,
   which is the same fact the C-interop bindings lean on.
 - **A `global` array is the same shape with storage.** Elements assign the
   way fields do, so a scratch buffer needs no accessor functions.
@@ -342,7 +344,7 @@ way to carry those bytes was a generated C header.
 The empty cases are the ones that earn their keep: an all-zero table is the
 commonest initializer there is, and it was exactly the one the first build
 emitted with the wrong type. `tests/e2e/const_arrays/const_arrays.dux` pins a zero table,
-a zero `global`, a table read through its module and a copy that leaves the
+a zero `global`, a table read through its package and a copy that leaves the
 original alone, in the debug and the release build; `array_longer_than_its_type.dux`
 pins the refusal.
 
@@ -369,7 +371,7 @@ stdin, and one pair of pinned answers coming from both.
   `HashMap::get_or`/`keys`/`values`/`remove` (backward-shift deletion, no
   tombstones). Finding it out, `HashMap::keys` caught a checker gap: a
   value-receiver `self` inside an instantiated generic was typed as nothing.
-- **`std/strings` grew to the whole text toolbox:** scanning
+- **`std.strings` grew to the whole text toolbox:** scanning
   (`find_from`/`find_last`/`count_matches`), byte classes as `u8` predicates,
   trims that answer views, `rune_count`/`for_each_rune` decoding in place
   (an allocation the caller can name is one it cannot free), `Buffer` as the
@@ -378,20 +380,20 @@ stdin, and one pair of pinned answers coming from both.
   `parse_radix` to `numbers("x=2, y=-4") == [2, -4]`. `repeat` no longer
   allocates one string per copy — the old leak count in `strings_lib` was
   the pin that said so.
-- **`std/fs` owns "the file, as lines":** one `Lines` record keeping the text
+- **`std.fs` owns "the file, as lines":** one `Lines` record keeping the text
   alive under its views, one `destroy` for both; `read_stdin` walking 8 KiB
   steps to the end of the pipe; `size`, `append`, and `dir`/`base`/`stem`/
   `extension` as pure text on the name.
-- **Three new modules and a numeric toolbox:** `std/search` (the operator
+- **Three new packages and a numeric toolbox:** `std.search` (the operator
   forms and the callback forms, `binary_search`/`lower_bound` stating their
-  sorted precondition), `std/sort` (stable bottom-up merge, one scratch
+  sorted precondition), `std.sort` (stable bottom-up merge, one scratch
   allocation, in place through the view — the slice is the interface),
-  `std/algo` (output into the caller's `*List`, `dedup` answering a length,
-  `rows` handing out row-views of a flat grid), and `std/math` grown from one
+  `std.algo` (output into the caller's `*List`, `dedup` answering a length,
+  `rows` handing out row-views of a flat grid), and `std.math` grown from one
   `sqrt` to the ring (`wrap`, `gcd`, `extended_gcd`, `chinese_remainder`), the
   exact roots (`isqrt` by Newton over division — `sqrt(v as f64) as i64` is
   the classic wrong answer), factors and the counts.
-- **Every module keeps the same house rules (D35):** view-or-owned said in
+- **Every package keeps the same house rules (D35):** view-or-owned said in
   the comment's first word, `#[no_context]` on everything that allocates
   nothing — which is what gives a comparator its address — failure as a
   value, and `destroy`/`del` on the caller's side of every boundary. The

@@ -19,7 +19,7 @@ Four headline features:
 1. **Rust-shaped sum types.** One `enum` keyword with per-variant payloads and `match`, plus
    `Option<T>` / `Result<T, E>` predeclared as ordinary enums. Optional and error handling are
    language-shaped, not stdlib-shaped.
-2. **Zig-style C interop.** `#[c_include("SDL2/SDL.h")] mod sdl;` and the declarations are
+2. **Zig-style C interop.** `#[c_include("SDL2/SDL.h")] namespace sdl;` and the declarations are
    *there* — no binding files, no committed codegen, no separate build step. Header-only
    libraries work.
 3. **Odin's implicit `context`.** `new`/`make`/`free` and every allocating stdlib call take a
@@ -80,10 +80,19 @@ Consequences, all decided:
 
 ### 3.1 Source model
 
-- File extension `.dux`, one package per directory, `package name` header (no terminator).
-- `import "std/mem"` — quoted module path, resolved against the module root; a `std/..` path is
-  answered by the standard library written into the compiler (an explicit `$DUX_STDLIB` root is
-  tried first). Import binds the last path segment as a namespace (`mem.Arena`).
+- File extension `.dux`. **A package is a name a file writes for itself**: `package game.render`
+  on the first line, and the dots belong to the reader — `game.render` is one package, not a
+  `game` that contains a `render`. A file that writes no header is in `package main`.
+- **A program is gathered, not loaded.** A build reads the entry file's directory and every `.dux`
+  file beneath it, and the packages those files name are the packages it knows; `--deps=<dir>`
+  (repeatable, and `dux.mod`'s `[deps]`) names more roots. Two roots holding one package name hold
+  **one** package written in two files, not a shadow. `std` is reserved: a program that writes
+  `package std` or `package std.anything` is refused, because that name is the standard library's
+  to give.
+- `import std.strings` is a **visibility** declaration, not a file load: the package was read with
+  the rest of the program, and the import says whose open names this file may reach and under what
+  qualifier — `strings.split(..)`. `import std.strings as text` binds `text` instead. Importing a
+  package the program cannot see is an error that names every root it looked in.
 - Entry point: `fn main()`. `fn main() -> i32` is also accepted. A freestanding `_start`
   mode is a post-v1 concern. `[OPEN-11]`
 - UTF-8 source, LF or CRLF. Identifiers are ASCII alnum + `_` in v1. `[OPEN-12]`
@@ -91,7 +100,7 @@ Consequences, all decided:
   it is always a milestone gap with a note, never a verdict on the syntax. Syntax errors are
   `E0005`/`E0006`/`E0008`. `duxc check example/hello/hello.dux` prints `no errors: …` while a file that
   only needs M4 features prints `E0007` for each unlowered construct.
-- **Prelude.** `std/prelude` is imported implicitly into every file: `Option`, `Result`, `List`,
+- **Prelude.** `std.prelude` is imported implicitly into every file: `Option`, `Result`, `List`,
   `String`, `HashMap` and the inherent methods on primitives (`len`, `push`, `unwrap`, …). It is
   ordinary Dux source, not compiler magic, apart from the two predeclared enums in §4.5.
 - **Comments are trivia, and both spellings of them.** `//` runs to the end of its line and
@@ -177,7 +186,8 @@ Summary of the surface (details and rationale in `example/README.md`):
 | strings | `"…"`, `r"…"`, `c"…"` (NUL-terminated), `"""…"""` (several lines, exactly as written), `$"…{}…{name}…"` interpolation, `$"""…"""` the same over lines, `+` allocates |
 | conversion | implicit iff lossless; otherwise `expr as T`, always written |
 | attributes | `#[repr(C)]`, `#[no_context]`, `#[cc("stdcall")]`, `#[link(name = "m")]`, `#[test]` |
-| C import | `#[c_include("h")] #[c_link("…")] #[c_flag("…")] mod ns;` plus `extern "C" { … }` |
+| C import | `#[c_include("h")] #[c_link("…")] #[c_flag("…")] namespace ns;` plus `extern "C" { … }` |
+| packages | `package game.render` at the top of the file · `import std.strings` · `import std.strings as text` · `private fn helper(…)` keeps a name inside the package that wrote it |
 | allocation | `new(T)`, `make(T, n)`, `free(p)`, `del(s)`, `List<T>`/`HashMap<K, V>` in stdlib |
 | failure | `panic("…")` → print + trap; `Option::unwrap`, `Result::unwrap` panic |
 
@@ -187,15 +197,17 @@ no `Drop` (use `defer`), no `unsafe`, no `match` ergonomics that require deref p
 
 Deferred, additive, and *not* to be invented by the compiler: the rest of the error sugar
 (`or else` / `or_return`), integer-backed `enum` with discriminants for C enums and bitflags, indexed
-format holes `{0}`, format specs (`{:>8.2}`), `pub` visibility, bit fields, C `union`.
+format holes `{0}`, format specs (`{:>8.2}`), bit fields, C `union`.
 
 ### 3.3 Grammar sketch (EBNF-lite, v1 surface)
 
 ```
-file        := "package" Ident (import | decl)*
-import      := "import" STRING
-decl        := fn | struct | enum | type_alias | const | static | impl | extern_block | c_mod
-c_mod       := attr+ "mod" Ident ";"
+file        := ("package" dotted)? (import | decl)*
+package     := "package" Ident ("." Ident)*        // one name; the dots are for the reader
+import      := "import" dotted ("as" Ident)?       // a package name, never a quoted path
+decl        := fn | struct | enum | type_alias | const | global | impl | extern_block | namespace
+namespace   := attr+ "namespace" Ident ";"          // attr+ must name a C header or a link
+privacy     := "private"?                           // every top-level declaration and field
 attr        := "#" "[" Ident ("(" args ")")? "]"
 fn          := attr* "fn" Ident ("<" params ">")? "(" params ")" ("->" type)? block
 impl        := "impl" type "{" fn+ "}"
@@ -420,11 +432,11 @@ crate, no build step the user writes.
 ```dux
 package main
 
-import "std/c"
+import std.c
 
 #[c_include("SDL2/SDL.h")]
 #[c_pkgconfig("sdl2")]
-mod sdl;
+namespace sdl;
 
 fn main() {
     match sdl.SDL_Init(sdl.SDL_INIT_VIDEO) {            // c_int; the literal adapts to it
@@ -436,7 +448,7 @@ fn main() {
 
 ### 5.1 Mechanism
 
-1. `#[c_include("path")] mod ns;` records a *lazy* import bound to a namespace. Nothing is
+1. `#[c_include("path")] namespace ns;` records a *lazy* import bound to a namespace. Nothing is
    parsed at the declaration site.
 2. On the first use of a name under `ns`, the driver builds a synthetic translation unit —
    `#include "path"` plus that namespace's accumulated `#[c_flag]` / `#[c_define]` /
@@ -494,7 +506,7 @@ fn main() {
 #[c_flag("-DGL_GLEXT_PROTOTYPES")]
 #[c_define("GL_VERSION_4_6", "1")]
 #[c_pkgconfig("gl")]
-mod gl;
+namespace gl;
 ```
 
 - Both per-namespace attributes **and** `dux.mod` `[cdeps]` with pkg-config, so a project can
@@ -550,17 +562,17 @@ dux run x.dux
 
 - Opaque pointers throughout, typed at the Dux level (`Context::ptr_type()`; inkwell's
   `IntType::ptr_type` is deprecated).
-- **Verified against inkwell 0.11.0 / LLVM 23.1.5 on this box** (scratch spike: module →
+- **Verified against inkwell 0.11.0 / LLVM 23.1.5 on this box** (scratch spike: package →
   `default<O2>` → `.o` → `clang` link → correct stdout). Facts worth not re-learning:
   - Optimiser entry point is `Module::run_passes("default<O2>", &tm, PassBuilderOptions)`, the
     textual new-PM pipeline. The legacy `PassManager` per-pass helpers are gone in LLVM 23, so
     `-O` levels map to pipeline strings, not to Rust method calls.
   - The `TargetMachine` has to exist before passes run, and
-    `tm.set_data_layout(&module)` must be called explicitly — a module's own data layout is
+    `tm.set_data_layout(&package)` must be called explicitly — a package's own data layout is
     empty until then, which would silently mis-layout `Option<T>`.
   - **Emit `main` as `i32 main()` returning 0.** A `void` main leaves the previous call's
     return value in `rax`: the spike's hello exited 34 (the byte count `puts` reported).
-  - DWARF comes from `module.create_debug_info_builder(...)`, which takes the full CU
+  - DWARF comes from `package.create_debug_info_builder(...)`, which takes the full CU
     description; `DWARFSourceLanguage::C99` for C-interop frames, `DWARFEmissionKind::LineTablesOnly`
     for the early milestone.
 - Aggregates pass by value and LLVM legalises per the target ABI (no hand-rolled `CCState`).
@@ -595,6 +607,7 @@ dux run x.dux
 dux run <file|dir> [--args…]        compile + execute
 dux build [-o out] [--release]      compile
 dux check <dir|file>                type check only (LSP backend)
+    --deps=<dir>                      another directory of packages a program may import
 dux test [-v]                       run #[test] functions, exit≠0 on failure, leak report
 dux fmt [paths]                     canonical formatter (formatter = AST printer)
 dux cimports <file> [--json]        what did the C importer see?
@@ -603,7 +616,8 @@ dux version | --target=<triple> | -I | -L | -l | -D | -D unused-result
 ```
 
 - Manifest `dux.mod`, TOML: `[package] name, version, dux = "0.1"`, `[deps]`, `[cdeps]`.
-  Single-file programs need no manifest. `[OPEN-17]`
+  `[deps]` names directories of packages the way `--deps` does, resolved against the manifest's
+  own home. Single-program projects need no manifest. `[OPEN-17]`
 - Diagnostics are machine-parseable and stable:
   `src/app.dux:12:9: error[E0133]: non-exhaustive patterns: \`Shape::Rect { .. }\` is not covered`
   with a source snippet and caret spans (`miette` + `codespan-reporting`).
@@ -627,13 +641,18 @@ tests/e2e/
   sum_types/sum_types.dux + sum_types.expected
   c_header_lib/c_header_lib.dux + c_header_lib.expected, with `cedge.h` beside the file that
       names it in `#[c_include("cedge.h")]`
-  c_header_import/c_header_import.dux, which imports the package the tests/e2e/cns/ directory
-      holds
-  inputs/, a directory of program input that is nobody's program
+  c_imports/c_imports.dux + a `//@deps _packages` line, which says the packages under
+      tests/e2e/_packages/ — `cns.doubling` and friends — are in this program
+  _inputs/, a directory of program input that is nobody's program
 ```
 
 - A fixture is a **directory** holding the file the directory is named for. A build gathers the
-  named file's directory and everything under it, so each fixture stands on its own.
+  named file's directory and everything under it, so a fixture may be more than one file and more
+  than one package, and each fixture still stands on its own. Nothing that is not a program lives
+  loose under `tests/e2e/`: a shared package goes under `_packages/`, an input file under
+  `_inputs/`, and a directory whose name begins with `_` is never mistaken for a fixture.
+- Packages are shared between fixtures through `--deps`, never by copying the Dux: a fixture that
+  wants a second package writes `//@deps _packages` and imports it by name.
 - Each fixture is self-contained: no network, no `$HOME` writes, no absolute paths. Scratch output
   goes to `CARGO_TARGET_TMPDIR` (`target/tmp`), never next to the fixture.
 - Directive comments inside the `.dux` select expectations (implemented in
@@ -643,6 +662,7 @@ tests/e2e/
   - `//@stderr "unused"` — stderr substring for warnings that must survive
   - `//@release` — build with `--release`, i.e. through `default<O2>`
   - `//@args a b` — arguments forwarded to the program after `--`
+  - `//@deps <dir>` — a directory of packages joined to the build, as `--deps` would
   stdout is compared against `<fixture>.expected`; a run fixture without one fails the gate.
 - `UPDATE_EXPECTED=1 cargo test` regenerates `.expected`.
 - Two permanent gates beyond the corpus: the normative `example/hello/hello.dux` must compile, run and
@@ -668,10 +688,10 @@ tests/e2e/
 | `E0009` | a `/* */` comment is missing its closing `*/` | lexer |
 | `E0100` | no `main` | program shape |
 | `E0101` | `main` has the wrong signature | program shape |
-| `E0110` | name is not declared in this scope | resolver |
+| `E0110` | name is not declared in this scope; also the package an import names is not in the program, or a file wrote a `std.*` package name for itself | resolver/driver |
 | `E0111` | duplicate definition (top level or parameter) | resolver |
 | `E0112` | call supplies the wrong number of arguments | resolver |
-| `E0113` | the name belongs to another module and is not `pub` | resolver |
+| `E0113` | the name belongs to another package and is written `private` there | resolver |
 | `E0114` | an argument wears a name no parameter of the callee answers to | resolver/checker |
 | `E0115` | a default is written where it cannot stand, or an argument with nothing to stand in for it is left out | resolver/checker |
 | `E0133` | a `match` leaves a value unhandled | checker |
@@ -734,9 +754,10 @@ dux/
     dux_driver/               # pipeline, cache, linking, run, lsp
     dux_diag/                 # diagnostic ids, codes, rendering
   tests/
-    e2e/                      # *.dux + *.expected + native fixtures
-  stdlib/                     # std/mem, std/io, std/fmt, std/collections, std/c, …
-  example/                    # owner-facing syntax samples (see example/README.md)
+    e2e/                      # one directory per program: <name>/<name>.dux + <name>.expected,
+                              # with _packages/ for packages shared through //@deps
+  std/                        # std.mem, std.io, std.fmt, std.collections, std.c, …
+  example/                    # owner-facing syntax samples, one directory each (example/README.md)
   docs/
     diagnostics/              # E0133.md …
     spec/                     # 01-lexing.md …
@@ -755,14 +776,15 @@ Each milestone ends green (`cargo test` + e2e) before the next starts.
 | # | Deliverable | E2E proof |
 |---|---|---|
 | M0 | **Done.** Workspace, `duxc version/check/build/run`, e2e harness, `inkwell llvm23-1` linked against system LLVM 23.1.5 (**binding risk retired**: verified on this box), `hello.dux` codegen'd through libLLVM and linked | `hello.dux` → `Hello, world!` |
-| M1 | **Done:** lexer, parser and AST cover the whole declared surface — declarations (`const`/`global`/`struct`/`enum`/`type`/`impl`/`mod`/`extern`), attributes, expressions (struct values, paths, arrays, ranges, tuple members, function-pointer types) — with error-tolerant recovery. `--emit=ast` landed (`dux_ast::dump`, milestone gaps do not block the dump). `dux fmt` landed: the canonical formatter is an AST printer (`dux_ast::fmt`), round-trip- and idempotency-tested against the whole corpus; it refuses any file whose parse carried an error, so a milestone gap can never be silently rewritten away. Remaining: the resolver/checker, which M2 picks up | every `example/*.dux` parses (`every_example_parses_so_the_review_samples_stay_the_target_surface`) |
+| M1 | **Done:** lexer, parser and AST cover the whole declared surface — declarations (`const`/`global`/`struct`/`enum`/`type`/`impl`/`namespace`/`extern`), attributes, expressions (struct values, paths, arrays, ranges, tuple members, function-pointer types) — with error-tolerant recovery. `--emit=ast` landed (`dux_ast::dump`, milestone gaps do not block the dump). `dux fmt` landed: the canonical formatter is an AST printer (`dux_ast::fmt`), round-trip- and idempotency-tested against the whole corpus; it refuses any file whose parse carried an error, so a milestone gap can never be silently rewritten away. Remaining: the resolver/checker, which M2 picks up | every `example/*.dux` parses (`every_example_parses_so_the_review_samples_stay_the_target_surface`) |
 | M2 | **Done:** **resolver** (`dux_hir`): names, definition order, arity, duplicates, program shape. **checker** (`dux_hir::ty`): D25 conversion lattice, untyped literals that adopt and fold, `fn` argument/return contracts, conditions, `const` assignment — gated into `check`/`build`, contract-silent on the whole corpus. **Value `if`**: both arms parse as value blocks, the checker unifies them, codegen meets them at a phi (`else if` chains included). **Fixed arrays**: literals, repeated `[0; N]`, zero-init annotations, index read/write, copy-on-assign, `for .. in` over arrays (`i, v`) and ranges (`a..b`, `a..=b`). **`defer`**: eager argument capture, LIFO replay at every exit; nested-block `defer` waits for the M3 runtime defer chain. **Line-table debug info**: `DISubprogram` per function, per-statement `DILocation`, `gdb` stops on Dux source lines. Remaining gaps are deliberate milestones, all since landed: tuples (`pair.0`, M5), the bounds-trap runtime (`-bounds-check`, a debug index that lands outside its view traps with its source line), and nested `defer` (M5) | `if_value.dux`, `arrays_and_loops.dux`, `defer.dux`, `bounds_trap.dux` run with stdout pinned; `hello.dux` ships `.debug_line` |
 | M3 | **Done:** **records** are values — `struct` literals, nominal LLVM types (pointer equality on the info, so two `Point`s that look alike are still different types), field access, assignment that copies. **Pointers** reach machine code — `&x`, `*p`, `p.field` auto-dereferences, `p + n` is a scaled GEP, `rawptr` needs a cast before it is read or stepped. **Methods**: `impl` blocks, both receiver kinds (a value receiver copies, a pointer receiver borrows a place), the call site adds `&` when the method wants one, method symbols carry their owner so two records may share a name. **`[]T`** is `{ data, len }`: `&x` of an array is a view, `[a..b]` subslices, an array passed where a view is expected borrows its storage, `.len()` answers for both, `for v in xs` walks either. **`string`** is the same shape over bytes — literals carry their count, `+` allocates, `==` compares bytes then lengths, `for b in s` walks the bytes, `c".."` stays a bare address and `p as string` measures it. **The context**: every function that allocates — directly or through a call — carries a hidden trailing `context`, `main` creates the first one, a block that rebinds it puts the outer one back. `new`/`make`/`free`/`del` and `defer free`/`defer del` go through it. **The debug allocator** maps every block flush against a guard page and heads it with a magic word, the payload size and the mapping; a location table records the `file:line` of every block, so a double free is caught and the exit report names where each unreleased block was allocated; `--release` swaps it for malloc/free with no bookkeeping at all. Remaining gaps belong to later milestones: `match`/`Option` (M4), generics and the stdlib that `List`/`mem.Arena`/`.bytes()` need (M5) | `records.dux`, `methods.dux`, `pointer_basics.dux`, `slices.dux`, `heap.dux`, `make_and_del.dux`, `strings.dux`, `leaks.dux`, `double_free.dux` (must trap), `guard_page.dux` (must fault), `release_allocator.dux` (must say nothing) run with stdout pinned; `structs.dux`, `pointers.dux`, `strings.dux` typecheck clean and run until a later milestone |
-| M4 | **Done:** sum types whole — `enum` with payloads, `match` with bindings, guards and nesting (`Some(Some(x))`), pattern conditions (`if P := e`, `while Some(node) := walk`), `Option`/`Result` as predeclared ordinary enums, niche layout (`Option<*T>` is the pointer itself), exhaustiveness and guard-totality checking; no methods on sums — the `match` is the API | `sum_types.dux` and `option_result.dux` run with stdout pinned and stderr empty (the latter self-contained now: no `std/fs`); `optionality.dux` walks a niche-linked list; negatives: `non_exhaustive_match`, `guarded_match_is_not_total`, `arms_of_a_match_disagree`, `payload_arity_mismatch`, `variant_of_the_wrong_enum`, `hole_inside_a_variant` |
-| M5 | **Done:** generics are code, not functions — a generic `fn` or `impl` is emitted once per distinct list of types a call names (`dux.max.i32`, `List<i32>.push`), `const N` travels as a value, and an instantiation nobody asked for is never emitted. `List<T>` (growing through the context) and `HashMap<K, V>` (open addressing probed by the builtin `hash`) are prelude Dux beside `Option::unwrap_or`; `std/strings` carries `less`, `starts_with`, `ends_with`, `find`, `contains`, `repeat`; `std/mem` carries `Arena` — bump allocation whose context is a Dux record whose first field is the context itself, so `context = arena.ctx()` redirects every later allocation, memory the arena cannot serve falls through to the context behind it, and one `destroy` takes the block back. **The context now dispatches through its own slots**: allocation and free read the two function words of whatever context is current, which is what a rebindable name needed to become real. A `fn` value (`cb := &doubling`, `cb(21)`) is one word and an indirect call, `&` takes the address of a `#[no_context]` function, and untyped arithmetic adopts the type a call asks for (`take(4 * 1024)`). `defer` reaches every block that exits on its own — plain blocks, branch arms, loop bodies, `match` arms: a block fires what it captured on the way out, a `return` replays the whole chain along its path, and a `break` or `continue` replays what stands armed on its own way out. `.runes()` decodes UTF-8 into a `[]rune` the context owns: a sequence with missing continuations writes U+FFFD and steps one byte, and a stray continuation byte steps silently. `free(NULL)` is a silent no-op in both allocators — the debug one lets the null go before the magic check, the release one hands it to libc — pinned by `free_null.dux` | `generics.dux`, `memory.dux`, `list.dux`, `hashmap.dux`, `hash_keys.dux`, `strings_lib.dux`, `arena.dux`, `runes.dux`, `defer_nested.dux`, `free_null.dux` run with stdout pinned |
-| M6 | **Done:** `#[c_include("head.h")] mod name;` reads a real header through libclang and fills the namespace — functions, structs, unions, enums (with their real representation types), `typedef` chains that resolve to exact widths, pointers that arrive as `Option<*T>` through the null niche, `va_arg` builtins named with their va_list tag, opaque records that promise only their name. `#[c_link]`, `#[c_pkgconfig]` (`--cflags` in, `--libs` out) and `#[c_flag]` reach the link line; `#[c_name]` fixes a symbol name in place. The named header is compiled by clang into the program's own bitcode, so `static inline` definitions and header-only libraries cross by including them twice: once by the importer, once by the header itself, the wrapper calling the parenthesized name so a macro of the same spelling cannot interfere. `duxc cimports` says what crossed and names every skipped declaration with a reason — hostile headers (`pthread.h`, `SDL2`, `GL`, `sqlite3`) report rather than die. The C integer ladder (D18) is its own rung: `c_long` and `i64` are the same width and different types. **`long double` crosses as `c_long_double`** — the machine's widest C float, `x86_fp80` on x86-64 — sitting in records, passing by value exactly as clang passes it, widened from an IEEE float for free and narrowed only by a written `as`. Expression-shaped function-like macros cross as generic functions — the arithmetic, comparisons and `?:` the body is made of, with the macro's own literals. **Global variables cross as windows on the C storage** — `#[c_name("x")] global x: T`, read and written in place through the module that imports them; `static` variables belong to their translation unit and say so. Remaining: macro bodies beyond an expression, array and function-pointer globals, variables of opaque record type — all reported, none silent | `c_interop.dux` runs against `stdio.h`, `string.h`, `time.h` and a header-only library, stdout pinned; `c_header_lib.dux`, `c_stb.dux` (decodes a real PNG through the compiled header), `c_imports.dux`, `c_name.dux`; hostile headers parsed in CI |
+| M4 | **Done:** sum types whole — `enum` with payloads, `match` with bindings, guards and nesting (`Some(Some(x))`), pattern conditions (`if P := e`, `while Some(node) := walk`), `Option`/`Result` as predeclared ordinary enums, niche layout (`Option<*T>` is the pointer itself), exhaustiveness and guard-totality checking; no methods on sums — the `match` is the API | `sum_types.dux` and `option_result.dux` run with stdout pinned and stderr empty (the latter self-contained now: no `std.fs`); `optionality.dux` walks a niche-linked list; negatives: `non_exhaustive_match`, `guarded_match_is_not_total`, `arms_of_a_match_disagree`, `payload_arity_mismatch`, `variant_of_the_wrong_enum`, `hole_inside_a_variant` |
+| M5 | **Done:** generics are code, not functions — a generic `fn` or `impl` is emitted once per distinct list of types a call names (`dux.max.i32`, `List<i32>.push`), `const N` travels as a value, and an instantiation nobody asked for is never emitted. `List<T>` (growing through the context) and `HashMap<K, V>` (open addressing probed by the builtin `hash`) are prelude Dux beside `Option::unwrap_or`; `std.strings` carries `less`, `starts_with`, `ends_with`, `find`, `contains`, `repeat`; `std.mem` carries `Arena` — bump allocation whose context is a Dux record whose first field is the context itself, so `context = arena.ctx()` redirects every later allocation, memory the arena cannot serve falls through to the context behind it, and one `destroy` takes the block back. **The context now dispatches through its own slots**: allocation and free read the two function words of whatever context is current, which is what a rebindable name needed to become real. A `fn` value (`cb := &doubling`, `cb(21)`) is one word and an indirect call, `&` takes the address of a `#[no_context]` function, and untyped arithmetic adopts the type a call asks for (`take(4 * 1024)`). `defer` reaches every block that exits on its own — plain blocks, branch arms, loop bodies, `match` arms: a block fires what it captured on the way out, a `return` replays the whole chain along its path, and a `break` or `continue` replays what stands armed on its own way out. `.runes()` decodes UTF-8 into a `[]rune` the context owns: a sequence with missing continuations writes U+FFFD and steps one byte, and a stray continuation byte steps silently. `free(NULL)` is a silent no-op in both allocators — the debug one lets the null go before the magic check, the release one hands it to libc — pinned by `free_null.dux` | `generics.dux`, `memory.dux`, `list.dux`, `hashmap.dux`, `hash_keys.dux`, `strings_lib.dux`, `arena.dux`, `runes.dux`, `defer_nested.dux`, `free_null.dux` run with stdout pinned |
+| M6 | **Done:** `#[c_include("head.h")] namespace name;` (written `mod name;` until D53 renamed it) reads a real header through libclang and fills the namespace — functions, structs, unions, enums (with their real representation types), `typedef` chains that resolve to exact widths, pointers that arrive as `Option<*T>` through the null niche, `va_arg` builtins named with their va_list tag, opaque records that promise only their name. `#[c_link]`, `#[c_pkgconfig]` (`--cflags` in, `--libs` out) and `#[c_flag]` reach the link line; `#[c_name]` fixes a symbol name in place. The named header is compiled by clang into the program's own bitcode, so `static inline` definitions and header-only libraries cross by including them twice: once by the importer, once by the header itself, the wrapper calling the parenthesized name so a macro of the same spelling cannot interfere. `duxc cimports` says what crossed and names every skipped declaration with a reason — hostile headers (`pthread.h`, `SDL2`, `GL`, `sqlite3`) report rather than die. The C integer ladder (D18) is its own rung: `c_long` and `i64` are the same width and different types. **`long double` crosses as `c_long_double`** — the machine's widest C float, `x86_fp80` on x86-64 — sitting in records, passing by value exactly as clang passes it, widened from an IEEE float for free and narrowed only by a written `as`. Expression-shaped function-like macros cross as generic functions — the arithmetic, comparisons and `?:` the body is made of, with the macro's own literals. **Global variables cross as windows on the C storage** — `#[c_name("x")] global x: T`, read and written in place through the namespace that carries them; `static` variables belong to their translation unit and say so. Remaining: macro bodies beyond an expression, array and function-pointer globals, variables of opaque record type — all reported, none silent | `c_interop.dux` runs against `stdio.h`, `string.h`, `time.h` and a header-only library, stdout pinned; `c_header_lib.dux`, `c_stb.dux` (decodes a real PNG through the compiled header), `c_imports.dux`, `c_name.dux`; hostile headers parsed in CI |
 | M7 | **Done:** the `-O2` pipeline runs the whole corpus in the release build, and every fixture that does not live in the debug runtime prints exactly what the debug build pinned — guard pages, poison, bounds traps and leak reports are the debug build's own speech (`//@debug_only` says so). **The debug info describes the program**: every function carries its real signature — records with fields and byte offsets, sum types as tag beside variant payloads, arrays, slices, pointers — every binding, parameter and loop variable announces itself, and imported C records answer by their C names, so `lldb` prints `(Point) p = { x = 3, y = 4 }` out of the running program (`debug_types.dux` pins the DWARF with `llvm-dwarfdump`). and an `lldb -batch` smoke test stops the running program and reads its variables. **`dux test` runs each `#[test]` function alone** — one executable, one process, so a trap takes only its own test down — and the debug runtime's leak report is part of the verdict: a test that finishes holding memory failed. `assert_always(cond)` stops the program where the condition says no, in every build; `assert` says the same until `-O2` decides otherwise. | release stdout identical across the corpus, pinned by `the_release_build_prints_what_the_debug_build_pinned_across_the_corpus`; `hello_optimised.dux`, `fizzbuzz.dux`, `release_allocator.dux` run at `-O2` with stdout pinned; pointers and allocations answer for themselves — `free_a_number`, `free_two_owners`, `new_a_value`, `make_no_length`, `make_counting_words`, `del_a_number` |
-| M8 | **Done:** **`dux.mod`** — a program can be more than the directory it lives in: `[package] name`, `[deps]` directories join the module roots, `[cdeps]` packages feed their `--cflags` to every C translation unit and their `--libs` to the link, and a vouched-for package that is not there is a compile-time error, not a link-time mystery. pkg-config lends its libraries whole (`-L` paths and all), and `#[c_pkgconfig]` speaks the same at the namespace. **`--target=<triple>`** builds for another machine: the target machine's data layout and object format, the C translation units compiled for the triple too, and the link driven through clang with `--target` — a Windows `.exe` built on a Linux box, PE32+ and all; the debug runtime stays home, so a cross build goes `--release`. **`duxc lsp`** serves an editor over stdio: diagnostics are the compiler's own, published per document as the buffer changes; hover says what a name is (`fn greet(name: string) -> string`, `greeting := …`); go-to-definition lands on the name as it was written — into an imported module's file when that is where the name lives | `a_manifest_grows_the_module_roots_and_vouches_for_its_cdeps` runs a `[deps]`-vendored, `[cdeps]`-zlib project end to end, `a_manifest_that_vouches_for_a_missing_package_says_so`; `a_cross_built_hello_is_a_windows_executable` builds and links a real PE32+; `tests/lsp.rs` drives a live `duxc lsp` through initialize/didOpen/didChange/hover/definition and reads the framed JSON-RPC back |
+| M8 | **Done:** **`dux.mod`** — a program can be more than the directory it lives in: `[package] name`, `[deps]` directories join the package roots, `[cdeps]` packages feed their `--cflags` to every C translation unit and their `--libs` to the link, and a vouched-for package that is not there is a compile-time error, not a link-time mystery. pkg-config lends its libraries whole (`-L` paths and all), and `#[c_pkgconfig]` speaks the same at the namespace. **`--target=<triple>`** builds for another machine: the target machine's data layout and object format, the C translation units compiled for the triple too, and the link driven through clang with `--target` — a Windows `.exe` built on a Linux box, PE32+ and all; the debug runtime stays home, so a cross build goes `--release`. **`duxc lsp`** serves an editor over stdio: diagnostics are the compiler's own, published per document as the buffer changes; hover says what a name is (`fn greet(name: string) -> string`, `greeting := …`); go-to-definition lands on the name as it was written — into the package file that declares it when that is not the file being read | `a_manifest_grows_the_package_roots_and_vouches_for_its_cdeps` runs a `[deps]`-vendored, `[cdeps]`-zlib project end to end, `a_manifest_that_vouches_for_a_missing_package_says_so`; `a_cross_built_hello_is_a_windows_executable` builds and links a real PE32+; `tests/lsp.rs` drives a live `duxc lsp` through initialize/didOpen/didChange/hover/definition and reads the framed JSON-RPC back |
+| M9 | **Done:** **packages replace paths.** A file writes the package it belongs to (`package game.render`; the dots are cosmetic, `game.render` is one package) and a build gathers the entry file's directory plus every `--deps` root and the manifest's `[deps]`, so `import std.strings` names a package the build already read rather than a file it goes to fetch. `std` is reserved for the library written into the compiler (D33). `pub` is gone: **a name is open unless it says `private`**, and `private` marks a declaration written at the top of a file — a method or a field is written bare, and the package it lives in is what keeps it. `mod` is gone with it — the C declarations a header answers are kept under a `namespace`, which is a name, a `;` and the `#[c_include]`/`#[c_link]`/`#[c_pkgconfig]` attributes above it, and a `namespace` that promises no header is refused. Visibility, imports and the driver's whole file-loading story got smaller: there is no package search, no path resolution and no import cycle to detect, because a program's packages are simply the files it was gathered from | `import std.strings` and friends across the whole corpus; `a_package_name_and_its_dots_are_recorded`, `a_quoted_import_is_refused_and_says_what_to_write_instead`, `a_program_may_not_write_a_std_package_name`, `a_declaration_is_open_until_it_says_private`, `a_private_name_shows_where_it_lives`, `a_lone_pub_says_the_language_changed_its_mind`, `a_namespace_is_a_name_and_its_attributes_and_nothing_else`, `the_word_mod_says_how_a_namespace_is_written_now`; every fixture and example is a directory holding the file it is named for, and fixtures that want a second package get one with `//@deps _packages` rather than a copy of the code |
 
 Not scheduled: async, SIMD, reflection, C++, comptime interpreter, self-hosting, package
 registry, hot reload.
@@ -775,7 +797,7 @@ registry, hot reload.
    AST compatibility. Mitigations: the internal `CDecl` layer, layout read from clang metadata
    only, `#[c_name]` in-place override, `dux cimports`, and the hostile-header corpus (§5.4).
 2. **Bleeding-edge LLVM bindings.** `inkwell 0.11.0` + `llvm23-1` matches system LLVM 23.1.5
-   today **and has been measured on this box** (module → `default<O2>` → `.o` → `clang` →
+   today **and has been measured on this box** (package → `default<O2>` → `.o` → `clang` →
    correct stdout); a Fedora LLVM bump is still the risk. Mitigation: LLVM version pinned
    in workspace metadata, `llvm-sys 231` pinned, `ADMIN.md` records the pairing, and
    `dux_codegen` stays the only crate that touches LLVM so a bump is one crate's diff.
@@ -798,7 +820,7 @@ registry, hot reload.
 | D1 | Host implementation language: Rust | decided 2026-11-23 |
 | D2 | LLVM 23 (system 23.1.5), version pinned in workspace metadata | decided |
 | D3 | **Link libLLVM via `inkwell` (feature `llvm23-1` / `llvm-sys 231`)**; textual IR is a debug output only | decided |
-| D4 | C interop: lazy `#[c_include] mod ns;` + **libclang** reader; never binding files | decided |
+| D4 | C interop: lazy `#[c_include] namespace ns;` (written `mod ns;` until D53) + **libclang** reader; never binding files | decided |
 | D5 | No borrow checker, no GC, no runtime, no async | decided |
 | D6 | Layout of C types is read from clang, never re-derived | decided |
 | D7 | `Option`/`Result` are predeclared ordinary enums in universe scope | decided |
@@ -820,14 +842,14 @@ registry, hot reload.
 | D23 | LSP is a stated goal; front end is arena/immutable/error-tolerant to serve it | decided |
 | D24 | No `unsafe` keyword | decided |
 | D25 | E2E harness with `.expected` files gate every commit; `example/*.dux` graduate into it | decided |
-| D26 | Declaration forms `x := e` / `x: T = e` / `x: T`, plain `=` assigns, **no `let`, no `mut`**; `const` + `global` at module scope | decided (owner, round 2) |
+| D26 | Declaration forms `x := e` / `x: T = e` / `x: T`, plain `=` assigns, **no `let`, no `mut`**; `const` + `global` at package scope | decided (owner, round 2) |
 | D27 | Pattern conditions `if P := e` / `for P := e` instead of `if let` / `while let` | decided (owner, round 2; the loop renamed by D37) |
 | D28 | Statements end at a newline, `;` or `}` — no semicolon required, none forbidden; `;` is mandatory only between clauses on one line. The lexer flags "newline preceded this token", the parser applies it at statement boundaries | decided (implemented in M0) |
 | D29 | `println(s)` lowers to `puts(s)`, `print(s)` to `fputs(s, stdout)` — the compiler never appends a newline to a literal it is already emitting | decided (M0) |
 | D30 | **Bitwise operators** `& \| ^ << >> ~` and their compound forms, on whole numbers only. They bind **tighter than the comparisons** (Rust's ladder, not C's), so `flags & MASK != 0` asks about a bit. A shift keeps the type of the value it steps and reads the other side only as a count; a count that reaches the width is a step off the end of the value — the debug build stops where it happened, the release build steps by the low bits of the count. An untyped constant shifts mathematically and still has to fit what it is poured into. `~` turns a whole number over; `bool` keeps `!` | decided (xudlib prerequisite L-1) |
 | D31 | **`const` and `global` arrays.** A fixed array is a value type, so it needs no special case at file scope: `const WORDS: [u32; 3] = [1, 2, 3]` is one object in read-only storage — the compiler finishes the literal, folds each element into its declared element type and refuses one that does not fit or one that overflows the length — and `&WORDS` is the same slice coercion a local array has, which is how a generated table reaches a C call. A `global` array is the same shape with storage the program may write. A `const` array lives in the binary rather than in a register, which is what a table of thousands of words costs nothing to start | decided (xudlib prerequisite L-5) |
-| D32 | **`std/strings` cuts text up, and reads numbers back.** `split` and `split_lines` answer `List<string>` whose parts are **views** of the text they were cut from — no part is copied, so the caller `destroy`s the `List` and owes nothing for the parts. `parse_int`, `parse_i64` and `parse_usize` answer `Option<T>` where C's `atoi` answers `0` and cannot be told apart from the text `"0"`: blanks, an optional sign, at least one digit, blanks, the end — anything else is `None`. Digits past what the type holds are walked rather than wrapped and give `None`, which is also how `-9223372036854775808` is read exactly: the digits are kept negated, so the run never leaves the type | decided |
-| D33 | **The standard library travels inside the compiler.** A build script walks `std/` and writes the text of every module into `duxc`, so `import "std/strings"` is answered by the binary that reads it: no environment variable is needed to name a standard library, and a compiler and its `std` cannot be out step with one another. Order of looking: the root `$DUX_STDLIB` names, because whoever set it means it; the `std` in the binary; then the module roots on disk, nearest first. A `std/` directory beside a program therefore cannot quietly stand in for the standard library, which is what it did when the environment was the only way to reach one | decided |
+| D32 | **`std.strings` cuts text up, and reads numbers back.** `split` and `split_lines` answer `List<string>` whose parts are **views** of the text they were cut from — no part is copied, so the caller `destroy`s the `List` and owes nothing for the parts. `parse_int`, `parse_i64` and `parse_usize` answer `Option<T>` where C's `atoi` answers `0` and cannot be told apart from the text `"0"`: blanks, an optional sign, at least one digit, blanks, the end — anything else is `None`. Digits past what the type holds are walked rather than wrapped and give `None`, which is also how `-9223372036854775808` is read exactly: the digits are kept negated, so the run never leaves the type | decided |
+| D33 | **The standard library travels inside the compiler.** A build script walks `std/` and writes the text of every package into `duxc`, so `import std.strings` is answered by the binary that reads it: no environment variable is needed to name a standard library, and a compiler and its `std` cannot be out step with one another. Order of looking: the root `$DUX_STDLIB` names, because whoever set it means it; the `std` in the binary; then the package roots on disk, nearest first — and a `std` package name a program writes for itself is refused outright, so a directory beside a program cannot quietly stand in for the standard library | decided |
 | D34 | **Bytes and text cross with a written `as`.** `[]u8` and `string` are the same two-word view over a span of bytes, so the cast — in both directions — rebuilds the view from its own data and count: no copy, no `strlen`. That is what lets `fs.read` hand back the byte count `fread` reported rather than the bytes up to the first NUL, and a `strings.Buffer` answer its storage as text. It stays a **written** `as`: no implicit coercion, and the element must be `u8`, because that is the only element whose bytes are the text's bytes — `[]u32 as string` remains refused | decided |
 | D35 | **The standard library's rules are stated once.** A result is either a **view** — borrowed, allocated by nothing, never `del`'d — or **owned**, and the function's comment says which in its first word. Every collection belongs to the caller; a function that would only append takes `into: *List<T>` and returns nothing. A function that allocates nothing is `#[no_context]`, which is what gives it an address, and the address is what a comparator or predicate is passed as — so an algorithm comes in whichever of two shapes fits: **operator-driven** (`min<T>`, `sort_ascending<T>`), reading `<` and `==` straight, or **callback-driven** (`find_if<T>`, `sort<T>`), taking a named `#[no_context]` function, which is the shape text and records use. Failure is a value — `Option` where the answer may be missing, `bool` for a question, `panic` only through `unwrap`/`expect`/`assert`. Byte classes are ASCII and total; rune walks decode in place and allocate nothing. Sorts are stable; searches state their precondition in one line | decided |
 | D36 | **`duxc run` gives the program its stdin, and the harness names the surroundings.** The child inherits the parent's stdin, so `duxc run solution.dux --release < input.txt` works — which is how a program that reads its input from a pipe is compiled, run and tested by the compiler driver at all. The e2e fixtures gained `//@stdin <file>` and `//@cwd <dir>` (both resolved under `tests/e2e/`), and the release road honours them the way it honours `//@args`, so "the file, as lines" and "all of stdin" are pinned behaviour, not aspirational ones | decided |
@@ -847,6 +869,7 @@ registry, hot reload.
 | D50 | **`?` walks a failure out, and nothing more.** The mark takes what stands behind it — the payload of a `Result`, the value of an `Option` — and hands the failure out of the enclosing function unchanged: the same failure type, or one a written `impl From` teaches it to become. It is written wherever a failure is worth handing back: in a binding, as a statement of its own, inside a loop, inside a nested block, inside a hole of an interpolated text. A `defer` written in that function runs on the way the mark walks out, as it does on every other way out. Two crossings are refused rather than guessed at. An `Option` walked out by `?` from a function that owes a failure has no reason to hand back, and an error saying nothing is worse than no error; a `Result` walked out by `?` into a function answering with an `Option` would have to drop the reason it carries, which is the one thing this language warns about elsewhere. Both are said where they are written, with the way out named — `??` (D49) or a written `match` for the first, a `match` or a `Result` answer for the second | decided |
 | D51 | **A `fn` may be written where a value goes.** `map(xs, into, fn (n: i32) -> i32 { return n + 1 })` is a declaration's shape without the name, and the value it makes is exactly what `&named_function` makes: the address of a function, one word, the shape every `fn(A) -> B` slot — and C — already receives. What was written anonymously is settled at compile time into a function of the scope that wrote it, so nothing about the value is hidden at run time: it is a function that simply has not been named. A closure reads its own parameters and every name the file declares — a `global`, a `const`, a named function, another closure — and it never carries the hidden allocator, so building anything is the job of the function it was written in, not of the callback. A body that reads a name of the function writing it — a local, a parameter, the receiver, a variable of the loop it stands in — is refused where it is written, with the name and the way out said: pass it as a parameter. Capturing is not a parser gap but a different value — an address *and* an environment, no longer one word, no longer what a bare `fn` slot or a C callback can hold — so it waits for the closure type that would carry it (`[OPEN-7]`); refusing it is what keeps every closure a function | decided |
 | D52 | **A `fn` written where a value goes need not write its types.** The place a value lands in already knows what it receives: a `fn` slot says what the parameters hold and what the `fn` answers, and a closure written there reads both off it. A closure bound to a name with no slot in sight takes its parameters from the calls that hand it values and its answer from what its `return`s answer, one answer joined from all of them; a closure written inside another is read the moment the outer body first needs what it answers, so a chain of them settles in the order the chain leans. What one place has answered a second may not answer differently: two calls handing one closure different types, or a body refusing the answer its slot asked for, are said at the second place, not quietly kept. What nothing answers — a parameter no call ever hands a value — is refused where the closure is written (`E0208`), with the way out being to write the type there; a recursive closure is that case, and its answer is one written type. Settled types are written back into the program as if the programmer had written them, so a closure is read downstream exactly like a declaration and codegen knows no word for inferred | decided |
+| D53 | **A package is a name a file writes for itself, and a name is open unless it says `private`.** An import names a package — `import std.strings`, or `import std.strings as text` to bind another word — and never a path: an import written as a quoted path is refused, with the new spelling in its help. A build **gathers** its packages instead of loading them: it reads the entry file's directory and everything beneath it, plus every `--deps` root and the manifest's `[deps]`, and the `package` headers of those files are the whole set of names an import may reach. What that deletes is the part of a compiler that goes looking: no package search, no path resolution, no import graph, no cycle to detect — an import is a statement about visibility, made against programs already in hand. Four rules keep the model honest. The **dots are for the reader**: `package game.render` is one package called `game.render`, not a `game` holding a `render`, because a hierarchy would be a second namespace nobody asked for. Two roots holding one package name hold **one** package written in two files, so vendoring cannot silently shadow. A root given by `--deps` may never contribute the entry point: `fn main` belongs to the program being built. **`std` is reserved** — a file outside the standard library that writes `package std` or `package std.anything` is refused, because an import of `std.io` must answer one thing. Visibility is the same decision seen from the other side: `pub` is deleted rather than inverted, so the common declaration says nothing and `private` is the exception that keeps a name inside its package. It marks what stands at the top of a file — `fn`, `struct`, `enum`, `trait`, `const`, `global`, `type`, `namespace`, `extern` — and nothing else: a method, a field and a variant are written bare, and no spelling is invented for keeping one of those back. The last thing `mod` was — the name a C header's declarations answer to — becomes `namespace`, which is a name, a `;` and the `#[c_include]`/`#[c_link]`/`#[c_pkgconfig]` attributes above it, and one that promises no header is refused because that is what distinguishes it from a package; the inline `mod x { }` body is gone with no replacement, because that is what a package file is for. Both old words stay legible: a lone `pub` or `mod` is answered with what to write now. A package the program never imports is still read and syntax-checked (its diagnostics are held back until it is imported, unless it was gathered with the entry), so a broken file in a vendored root is said when it is reached for rather than on every build | decided (owner) |
 
 ---
 
@@ -855,7 +878,7 @@ registry, hot reload.
 ### 13.1 Syntax, needing the owner's ruling (mirrors `example/README.md`)
 
 1. `[OPEN-1]` Two leftovers from the owner's edit pass: (a) typed declarations normalised to
-   `x: T = value` (one place read `x: T := value` — intentional?) and (b) module storage
+   `x: T = value` (one place read `x: T := value` — intentional?) and (b) package storage
    spelled `global hits: i32 = 0` (was `static`, deleted in review; confirm `global`).
 2. `[OPEN-2]` Sum-type tag: default `u16` vs smallest fitting width.
 3. `[OPEN-3]` Checked/unchecked variant access naming (`v.to(Variant)`, `v.as(Variant)`).
@@ -878,7 +901,8 @@ registry, hot reload.
     that `lld` is installed.
 16. `[OPEN-16]` Debug-info milestone split (line tables M2, full type DIEs M5, `lldb` smoke M7).
 17. `[OPEN-17]` `dux.mod` format (TOML recommended) and dependency syntax.
-18. `[OPEN-18]` Visibility: is `pub` needed, or is package-per-directory enough for v1?
+18. `[OPEN-18]` **Closed by D53.** No `pub`: a name is open by default and `private` keeps one
+    inside its package. `private` on enum variants and trait members is the `E0007` gap it leaves.
 19. `[OPEN-19]` Test + assert spelling: `#[test] fn …`, `assert(cond)`, `assert_always(cond)`.
 20. `[OPEN-20]` Which C libraries the interop corpus must survive — proposal: SDL2, GLFW,
     cglm, stb_image, SDL2_mixer, sqlite3, zlib, pthreads, and one `windows.h`-shaped stress

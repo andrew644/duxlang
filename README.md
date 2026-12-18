@@ -42,20 +42,20 @@ duxc <COMMAND> [FILE] [OPTIONS] [-- PROGRAM ARGS]
 ## The standard library
 
 Written in Dux, and copied into the `duxc` binary at build time — a compiler
-always carries the standard library it was built with. A program sees it
-through `import "std/.."`:
+always carries the standard library it was built with. A program sees it by
+name — `import std.strings`, and `strings.split(..)` from there:
 
-| module | carries |
+| package | carries |
 |---|---|
-| `std/prelude` | read without importing: `Option`/`Result` methods, `List<T>`, `HashMap<K, V>` |
-| `std/strings` | order, scanning, byte classes, trims, an in-place rune walk, `Buffer`, `split`/`join`/`replace`, the parse family through `parse_radix` and `numbers` |
-| `std/fs` | reads that keep a file's NULs, `read_lines`/`read_stdin` through one owned `Lines`, `size`, `append`, and path text as pure text |
-| `std/sort` | a stable bottom-up merge, in place through the view, with an ascending shortcut |
-| `std/search` | whether-and-where over anything, and `binary_search`/`lower_bound` over sorted runs |
-| `std/algo` | `each`, `sum`, `map`, `keep_if`, `reduce`, `reverse`, `rotate_left`, `dedup`, `rows` |
-| `std/math` | `sqrt`, `isqrt` exact where `sqrt(v as f64)` is not, the ring (`wrap`, `gcd`, `chinese_remainder`), `is_prime`, `factors`, `factorial`, `choose` |
-| `std/c` | C strings and `rawptr` text: `strlen`, `to_string`, `to_string_lossy`, `str_eq` |
-| `std/mem` | the arena behind a `context`: bind one and the stdlib allocates from it |
+| `std.prelude` | read without importing: `Option`/`Result` methods, `List<T>`, `HashMap<K, V>` |
+| `std.strings` | order, scanning, byte classes, trims, an in-place rune walk, `Buffer`, `split`/`join`/`replace`, the parse family through `parse_radix` and `numbers` |
+| `std.fs` | reads that keep a file's NULs, `read_lines`/`read_stdin` through one owned `Lines`, `size`, `append`, and path text as pure text |
+| `std.sort` | a stable bottom-up merge, in place through the view, with an ascending shortcut |
+| `std.search` | whether-and-where over anything, and `binary_search`/`lower_bound` over sorted runs |
+| `std.algo` | `each`, `sum`, `map`, `keep_if`, `reduce`, `reverse`, `rotate_left`, `dedup`, `rows` |
+| `std.math` | `sqrt`, `isqrt` exact where `sqrt(v as f64)` is not, the ring (`wrap`, `gcd`, `chinese_remainder`), `is_prime`, `factors`, `factorial`, `choose` |
+| `std.c` | C strings and `rawptr` text: `strlen`, `to_string`, `to_string_lossy`, `str_eq` |
+| `std.mem` | the arena behind a `context`: bind one and the stdlib allocates from it |
 
 The house rules of the standard library (`DESIGN.md`): a result is a view or
 an owned thing and the comment says which first; collections belong to the
@@ -68,10 +68,13 @@ gives a comparator its address; failure is a value, not a stop.
 cargo test
 ```
 
-The gate is `crates/duxc/tests/e2e.rs`: every `tests/e2e/*.dux` fixture is
-compiled with the built compiler, run, and its stdout compared with the
-checked-in `.expected`. Directives at the top of a fixture say what the run
-is given — `//@args`, `//@stdin <file>`, `//@cwd <dir>`, `//@exit <n>`,
+The gate is `crates/duxc/tests/e2e.rs`: every `tests/e2e/<name>/<name>.dux`
+program is compiled with the built compiler, run, and its stdout compared
+with the checked-in `.expected`. A fixture is a directory because a program
+is one: a fixture may hold several packages, and one it shares with another
+fixture lives under `tests/e2e/_packages/` and is joined by name. Directives
+at the top of a fixture say what the run is given — `//@args`,
+`//@stdin <file>`, `//@cwd <dir>`, `//@deps <dir>`, `//@exit <n>`,
 `//@expect-error`, `//@stderr <text>`, `//@stderr_empty` — and the release
 road re-runs every fixture
 that does not say `//@debug_only`, in `--release`, against the same stdout.
@@ -87,8 +90,8 @@ crates/dux_lexer      dux_parser      dux_hir       dux_diag      dux_source
 crates/dux_codegen    dux_cinterop    dux_std       dux_driver
 crates/dux_lsp        duxc            (the driver binary)
 std/                  the standard library, in Dux, embedded at build time
-example/              syntax probes, one per language area (see example/README.md)
-tests/e2e/            .dux fixtures + pinned output; the gate on every commit
+example/              syntax probes, one per language area, one directory each (example/README.md)
+tests/e2e/            one directory per program + pinned output; the gate on every commit
 tests/interop/        C headers and libraries the importer must survive
 docs/                 status.md, stdlib.md, traits.md (how traits are built)
 DESIGN.md             the language as decided

@@ -7,7 +7,7 @@ with the fixtures of §6.9 pinning `E0300`–`E0306` and running fixtures under
 `tests/e2e/`. The library now speaks the traits too: `Show`, `Eq`, `Ord` and
 `Key` are declared in `std/prelude.dux` and answered there for every built-in
 scalar and for `string` (the `impl Ord for string` lives with `strings.less`,
-which it delegates to); the ordering half of `std/sort` and `std/search` asks
+which it delegates to); the ordering half of `std.sort` and `std.search` asks
 for `Ord` rather than reading `<`; and `HashMap` probes by `Key.hash` and
 compares by `Eq.same`, so a key can be a type of the program's own.
 What is *not* in: `impl`s for pointers,
@@ -20,7 +20,7 @@ borrows the name of the value, so a message about it reads as the line the
 program wrote.
 The §2 gap table and the §10 questions therefore still stand for
 equality and the operators, which are untouched: `==` is still the identity the
-checker's lattice hands out, and `std/sort` still carries two merge bodies
+checker's lattice hands out, and `std.sort` still carries two merge bodies
 because the address of an instantiated generic cannot be taken.
 
 The document reopens §1.1 ("No traits / typeclasses / interfaces") and D22
@@ -170,17 +170,17 @@ exactly the machinery §1.1 exists to keep out.
 ### 6.1 Surface
 
 ```
-pub trait Show {
+trait Show {
     fn show(self) -> string                     // required
     fn show_line(self) { println(self.show()) } // default body, checked once
 }
 
-pub trait Key {
+trait Key {
     fn hash(self) -> u64
     fn same(self, other: Self) -> bool
 }
 
-pub trait Ord {
+trait Ord {
     fn less(self, other: Self) -> bool
 }
 
@@ -256,9 +256,9 @@ One `impl Tr for Ty` per program — with no separate compilation, the whole
 program is visible and the duplicate check is a table lookup. Overlap
 (against a bounded impl on the same shape) is refused at declaration. The
 orphan rule, stated before any code is written: *an impl must live in a
-module that either declares the trait or declares the type* — which lets a
-program implement `std`'s `Key` for its own `Point`, and forbids the module
-that owns neither. C-imported records count as types declared by the module
+package that either declares the trait or declares the type* — which lets a
+program implement `std`'s `Key` for its own `Point`, and forbids the package
+that owns neither. C-imported records count as types declared by the package
 that imports them, so `impl Show for ctm` is legal where it is imported.
 
 ### 6.5 The hidden context (D10)
@@ -332,7 +332,7 @@ A new `E03xx` family (the table in DESIGN §"diagnostics" has room):
 | `E0303` | `p.show()` is ambiguous between `Show` and `Debug`; write `Show::show(p)` |
 | `E0304` | the bound `T: Show` is not satisfied at this instantiation |
 | `E0305` | `fn wiggle` is not a method of `Show` |
-| `E0306` | this module may not write `impl` of `X` for `Y` (orphan rule) |
+| `E0306` | this package may not write `impl` of `X` for `Y` (orphan rule) |
 | `E0307` | an `impl` gives its trait the wrong number of arguments, or a generic `impl` answers a trait that carries parameters |
 
 Every negative rule ships with a fixture that pins its code — the house rule
@@ -381,8 +381,8 @@ to write an LLVM function twice.
 `Show`, `Eq`, `Ord` and `Key` are declared in `std/prelude.dux` — not in a
 `std/kinds.dux` of §8's T5 — so every program sees them without an import, and
 they are answered there for `bool`, `string` and the ten number types;
-`string`'s `Ord` lives in `std/strings` beside the `strings.less` it delegates
-to, because a built-in belongs to no module and either side may be written from
+`string`'s `Ord` lives in `std.strings` beside the `strings.less` it delegates
+to, because a built-in belongs to no package and either side may be written from
 anywhere. `Option` answers `Eq`, `Ord` and `Key` over whatever it holds (`None`
 sorts first); `Result` answers `Eq` and `Key` over both its arms. The bound is
 now load-bearing in the library: `sort.sort_ascending<T: Ord>`,
@@ -390,7 +390,7 @@ now load-bearing in the library: `sort.sort_ascending<T: Ord>`,
 splits the shape of a table, which asks nothing of a key, from the lookups,
 which probe with `Key.hash` and compare with `Eq.same` — so a table keyed by a
 type with no `impl` is refused at the call, and `tests/e2e/sort_without_ord/sort_without_ord.dux`
-and `tests/e2e/hashmap_without_key/hashmap_without_key.dux` pin that refusal. `std/sort` keeps two
+and `tests/e2e/hashmap_without_key/hashmap_without_key.dux` pin that refusal. `std.sort` keeps two
 merge bodies, because handing the comparison from `Ord` to the shared merge
 still means taking the address of an instantiated generic, which does not parse.
 No container answers `Show`, deliberately: a body that showed what a `Some`
@@ -404,7 +404,7 @@ the library's to say, not a mechanical walk's.
 an `impl` naming a trait leads to where the trait is written; a method signature
 prints its receiver as the source wrote it rather than the `Self` the parser
 kept. What the editor does not do is resolve a call through a receiver: `a.loud()`
-is a name after a dot, and it has only ever resolved a name after a *module* —
+is a name after a dot, and it has only ever resolved a name after a *package* —
 a gap of the editor's, older than traits, whose fix is the checker's types
 reaching the editor rather than the editor walking more syntax.
 
@@ -417,8 +417,8 @@ parameter is a type mismatch — every bounded ordering would have been refused.
 Two smaller ones came with it, both of them a name resolved at the wrong
 moment: a literal `1` is a number *whose value is known*, whose shape is an
 `i32` for dispatch purposes, and an `impl` for a type that lives in another
-module was not found by the orphan rule, which asked whether the type was
-declared in this module by name rather than by what the name resolves to.
+package was not found by the orphan rule, which asked whether the type was
+declared in this package by name rather than by what the name resolves to.
 
 **Still to do.** Pointer `impl`s (`impl Show for *T`) wait on the same question
 §6.4 asks of `==` on a pointer: is a pointer comparable because of the address it

@@ -15,20 +15,20 @@ probed against the current compiler — nothing here promises a construct `duxc`
 
 ### 1.1 In this document
 
-| area | module | today | after |
+| area | package | today | after |
 |---|---|---|---|
-| text | `std/strings` | 8 functions | ~40 functions + `Buffer` |
-| files | `std/fs` | 9 functions | 17 functions + `Lines` |
-| ordering | `std/sort` | — | 6 functions |
-| finding | `std/search` | — | 18 functions |
-| transforming | `std/algo` | — | 13 functions |
-| numbers | `std/math` | `sqrt` | 16 functions |
-| the prelude | `std/prelude` | `List`, `HashMap`, `Option::unwrap_or` | `+ Option::unwrap`, the `Result` methods, `List` and `HashMap` methods |
+| text | `std.strings` | 8 functions | ~40 functions + `Buffer` |
+| files | `std.fs` | 9 functions | 17 functions + `Lines` |
+| ordering | `std.sort` | — | 6 functions |
+| finding | `std.search` | — | 18 functions |
+| transforming | `std.algo` | — | 13 functions |
+| numbers | `std.math` | `sqrt` | 16 functions |
+| the prelude | `std.prelude` | `List`, `HashMap`, `Option::unwrap_or` | `+ Option::unwrap`, the `Result` methods, `List` and `HashMap` methods |
 
 ### 1.2 Out of this document, on purpose
 
 `HashSet`, `Deque`, `Grid`, `graph` (BFS/Dijkstra), `path`, `rand`, `time` beyond
-`std/time`, serialisation, and any general iterator/"lazy adapter" machinery. Each is a
+`std.time`, serialisation, and any general iterator/"lazy adapter" machinery. Each is a
 milestone of its own (§16). Walking a collection is no longer one of them: `for item in walk`
 walks anything whose `next()` answers `Option<T>` (D43), and `List.iter()` is the standard
 library's walk over a `List`. The lazy adapters — `map`, `filter`, `take` — still are, because
@@ -37,10 +37,10 @@ each is a generic record holding the walk it wraps and a bound cannot yet carry 
 
 ---
 
-## 2. Rules every module follows
+## 2. Rules every package follows
 
 These are not style preferences; each one keeps the debug allocator's leak report and the
-type checker honest, and keeps two modules from solving the same problem two ways.
+type checker honest, and keeps two packages from solving the same problem two ways.
 
 **R1 — a result is either a view or an owned value, and the function says which.**
 *View*: borrowed from an argument (or from a record you already hold), no allocation, must
@@ -86,8 +86,8 @@ shapes follow, and the first is the one a new algorithm should reach for:
   where it already serves, not written anew.
 
 **R5 — a type parameter must appear in a parameter type.** `m.f<T>(x)` does not parse
-today (§3.3), so a module's generic function is reachable only through inference. Anything
-whose `T` appears only in the result is unreachable across a module boundary and is not
+today (§3.3), so a package's generic function is reachable only through inference. Anything
+whose `T` appears only in the result is unreachable across a package boundary and is not
 part of this design.
 
 **R6 — failure is a value.** `Option<T>` for "the answer may not be there" (`find`,
@@ -107,14 +107,14 @@ meaningful; ties in AoC answers should never depend on a shuffle. `search.binary
 and `search.lower_bound` are undefined-garbage on unsorted input, and say so in one line;
 `sort.is_sorted` is the check.
 
-**R9 — the prelude imports nothing.** It is read into every program; a `std/prelude` that
-depends on `std/algo` would drag `std/algo` into programs that never name it, and would
-make the two impossible to test apart. Where the prelude and a module offer the same
+**R9 — the prelude imports nothing.** It is read into every program; a `std.prelude` that
+depends on `std.algo` would drag `std.algo` into programs that never name it, and would
+make the two impossible to test apart. Where the prelude and a package offer the same
 ability (`List::reverse` and `algo.reverse`), the prelude's copy is written out.
 
 **R10 — words, not symbols.** `less` not `<`, `push_all` not `+=`, `keep_if` not `filter`
 where a name would collide with a keyword, `first`/`last` not `[0]`/`[^1]`. Operators are
-the traits a type answers (D40), not names a module exports — a module that must name a
+the traits a type answers (D40), not names a package exports — a package that must name a
 relation names it in words, and a caller who wants the symbol writes the `impl`. Names
 follow the existing library's voice: `starts_with`, `split_lines`, `parse_int`,
 `read_bytes`.
@@ -134,10 +134,10 @@ row below was measured with `duxc run` against the current build, not read off t
 | operators inside a generic body (`sum += xs[at]`, `xs[at] < xs[low]`) | probe: `sum<T>`, `smallest<T>` |
 | zero from an untyped literal in a generic body: `total: T = 0` | probe: `sum<i32>` |
 | `make(T, n)` / `del` inside a generic, returning `[]T` | probe: `copy_of<T>` |
-| two type parameters, callback with both: `fn map_all<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B)` | probe: cross-module, inferred |
+| two type parameters, callback with both: `fn map_all<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B)` | probe: cross-package, inferred |
 | `if Some(v) := callback(v)` pattern condition inside a generic | probe: `keep_map<A, B>` |
-| module-qualified generic call with **inferred** arguments: `trans.map_all(xs, &out, &label)` | probe |
-| record containing a `List`, with methods, used across modules; `Option<Record>` matched with a pattern condition | probe |
+| package-qualified generic call with **inferred** arguments: `trans.map_all(xs, &out, &label)` | probe |
+| record containing a `List`, with methods, used across packages; `Option<Record>` matched with a pattern condition | probe |
 | tuple returns: `fn triple() -> (i64, i64, i64)`, `t.0` | probe |
 | field access through a **value** receiver of a generic record, and `make(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `make(B, self.count)` reported "`make` counts elements, and `<opaque>` is not a number" |
 | `impl Result<T, E>` in the prelude, `panic(reason)` as the last arm of a `match` | probe: `is_ok`/`unwrap`/`unwrap_or`/`ok` |
@@ -153,8 +153,8 @@ row below was measured with `duxc run` against the current build, not read off t
 |---|---|
 | **`&generic_fn<T>` does not parse** — the address of an instantiated generic cannot be taken | `sort_ascending<T: Ord>` cannot delegate to `sort<T>` with a comparison borrowed from `Ord`: a trait method has no address either. The bound-driven and callback-driven algorithms are separate bodies (R4), not one wrapped in the other. |
 | **`m.f<T>(x)` does not parse** — a qualified call cannot carry type arguments | R5: type parameters appear in parameter types, so inference always has something to read. |
-| **an `impl` of another module's type is the orphan rule's business (E0306)** | A *trait* `impl` may be written where either the trait or the type was declared, and a built-in belongs to no module, so `impl Ord for string` is at home in `std/strings`. An *inherent* `impl` of a foreign type is still refused, so every new method on `Option`/`Result`/`List`/`HashMap` goes in `std/prelude`, and every other algorithm is a free function over a slice or a `*List<T>` |
-| **`pub` inside `impl` is refused** | methods are written bare; visibility of a method is the module's business, as it is for `List::push` today |
+| **an `impl` of another package's type is the orphan rule's business (E0306)** | A *trait* `impl` may be written where either the trait or the type was declared, and a built-in belongs to no package, so `impl Ord for string` is at home in `std.strings`. An *inherent* `impl` of a foreign type is still refused, so every new method on `Option`/`Result`/`List`/`HashMap` goes in `std.prelude`, and every other algorithm is a free function over a slice or a `*List<T>` |
+| **a method is written bare** | `private` marks a declaration written at the top of a file and nothing else, so keeping a method in its package is not a thing you write — as it is for `List::push` today |
 | a `$".."` hole may not contain a quote | tests and examples bind the text to a local first; not a library problem |
 | `#[no_context]` may not allocate (`$"{n}"` in one is E0007) | R3's split is real: predicates are `#[no_context]`, builders are not |
 | `.runes()` allocates a `[]rune` the loop cannot name | R7: `strings.for_each_rune`, `strings.rune_count` decode without allocating |
@@ -172,22 +172,22 @@ row below was measured with `duxc run` against the current build, not read off t
 
 ---
 
-## 4. Module map
+## 4. Package map
 
 ```
-std/prelude    Option, Result, List, HashMap + their methods      (implicit in every file)
-std/strings    text: predicates, trim, cutting, Buffer, numbers   import "std/strings"
-std/fs         files, lines of a file, stdin                      import "std/fs"
-std/sort       ordering a slice                                   import "std/sort"
-std/search     finding in a slice                                 import "std/search"
-std/algo       walking, filling, reshaping a slice                import "std/algo"
-std/math       numeric helpers AoC reaches for                    import "std/math"
-std/vec        Vec2/Vec3: positions, velocities, directions       import "std/vec"
-std/mem        Arena                                              (unchanged)
-std/c          C text across the boundary                         (unchanged)
-std/fmt        println/print by name                              (unchanged)
-std/time       clock                                              (unchanged)
-std/threads    worker threads                                     (unchanged)
+std.prelude    Option, Result, List, HashMap + their methods      (implicit in every file)
+std.strings    text: predicates, trim, cutting, Buffer, numbers   import std.strings
+std.fs         files, lines of a file, stdin                      import std.fs
+std.sort       ordering a slice                                   import std.sort
+std.search     finding in a slice                                 import std.search
+std.algo       walking, filling, reshaping a slice                import std.algo
+std.math       numeric helpers AoC reaches for                    import std.math
+std.vec        Vec2/Vec3: positions, velocities, directions       import std.vec
+std.mem        Arena                                              (unchanged)
+std.c          C text across the boundary                         (unchanged)
+std.fmt        println/print by name                              (unchanged)
+std.time       clock                                              (unchanged)
+std.threads    worker threads                                     (unchanged)
 ```
 
 The split between `search`, `algo` and `sort` is by question asked: *is it there / where*
@@ -196,13 +196,13 @@ The split between `search`, `algo` and `sort` is by question asked: *is it there
 
 ---
 
-## 5. `std/prelude`
+## 5. `std.prelude`
 
 `Option` and `Result` are predeclared enums; `List` and `HashMap` are prelude Dux. The
 additions are the methods a program reaches for in the first five minutes of an AoC day.
 
 The prelude is also where the four traits the language brings are declared, so that every
-program sees them without an import and no module has to be named to compare two things:
+program sees them without an import and no package has to be named to compare two things:
 
 ```dux
 trait Show { fn show(self) -> string }
@@ -214,8 +214,8 @@ impl HashMap<K: Key + Eq, V>      // the lookups probe by `hash`, compare by `sa
 ```
 
 They are answered here for `bool`, for the ten number types, for `string` (whose `Ord` sits
-in `std/strings` beside the `strings.less` it delegates to, because a built-in belongs to no
-module and either half may be written from anywhere), for `Option<T>` over whatever it holds
+in `std.strings` beside the `strings.less` it delegates to, because a built-in belongs to no
+package and either half may be written from anywhere), for `Option<T>` over whatever it holds
 (`None` sorts first) and for `Result<T, E>` over both arms. Not for `List`, and no container
 answers `Show`: see R1. A method of a *pointer* is reached through what the pointer points
 at, which is a decision about ownership this library has not made yet.
@@ -273,7 +273,7 @@ Notes.
 
 ---
 
-## 6. `std/strings`
+## 6. `std.strings`
 
 Text is a view: `{ data, len }` over bytes. Every function here either answers about text,
 answers with a view of the text it was handed, or builds from the `context`.
@@ -281,29 +281,29 @@ answers with a view of the text it was handed, or builds from the `context`.
 ### 6.1 Order and comparison — all `#[no_context]`
 
 ```dux
-pub fn less(a: string, b: string) -> bool          // existing, gains #[no_context]
-pub fn greater(a: string, b: string) -> bool
+fn less(a: string, b: string) -> bool          // existing, gains #[no_context]
+fn greater(a: string, b: string) -> bool
 ```
 
 `&strings.less` and `&strings.greater` are the comparators `sort.sort` and
 `search.search_by` take. Byte order, which is what "sort the words" means. The same
 question is asked two other ways now: `impl Ord for string` is written here — a built-in
-belongs to no module, so an `impl` for one may be written where the trait is or where the
+belongs to no package, so an `impl` for one may be written where the trait is or where the
 function that answers it is — and it delegates to `strings.less`, so `"a".less("b")`,
 `search.min` and `sort.sort_ascending` all mean what this says they mean.
 
 ### 6.2 Questions and scanning — all `#[no_context]`
 
 ```dux
-pub fn starts_with(text: string, prefix: string) -> bool     // existing
-pub fn ends_with(text: string, suffix: string) -> bool       // existing
-pub fn contains(text: string, needle: string) -> bool        // existing
-pub fn find(text: string, needle: string) -> Option<usize>   // existing: byte offset
-pub fn find_from(text: string, needle: string, low: usize) -> Option<usize>
-pub fn find_last(text: string, needle: string) -> Option<usize>
-pub fn count_matches(text: string, needle: string) -> usize  // non-overlapping
-pub fn rune_count(text: string) -> usize                     // decoded length, no allocation
-pub fn for_each_rune(text: string, visit: fn(rune))          // decodes in place
+fn starts_with(text: string, prefix: string) -> bool     // existing
+fn ends_with(text: string, suffix: string) -> bool       // existing
+fn contains(text: string, needle: string) -> bool        // existing
+fn find(text: string, needle: string) -> Option<usize>   // existing: byte offset
+fn find_from(text: string, needle: string, low: usize) -> Option<usize>
+fn find_last(text: string, needle: string) -> Option<usize>
+fn count_matches(text: string, needle: string) -> usize  // non-overlapping
+fn rune_count(text: string) -> usize                     // decoded length, no allocation
+fn for_each_rune(text: string, visit: fn(rune))          // decodes in place
 ```
 
 `find` on an empty `needle` answers `Some(0)`, as an empty slice does match at the front.
@@ -314,15 +314,15 @@ steps one byte — and allocates nothing.
 ### 6.3 Byte classes — ASCII, all `#[no_context]`, all taking `u8`
 
 ```dux
-pub fn is_space(b: u8) -> bool      // ' ' \t \n \r \v \f: the ones isspace names
-pub fn is_digit(b: u8) -> bool
-pub fn is_hex_digit(b: u8) -> bool
-pub fn is_alpha(b: u8) -> bool
-pub fn is_alnum(b: u8) -> bool
-pub fn is_upper(b: u8) -> bool
-pub fn is_lower(b: u8) -> bool
-pub fn upper_byte(b: u8) -> u8      // ASCII case only; other bytes come back unchanged
-pub fn lower_byte(b: u8) -> u8
+fn is_space(b: u8) -> bool      // ' ' \t \n \r \v \f: the ones isspace names
+fn is_digit(b: u8) -> bool
+fn is_hex_digit(b: u8) -> bool
+fn is_alpha(b: u8) -> bool
+fn is_alnum(b: u8) -> bool
+fn is_upper(b: u8) -> bool
+fn is_lower(b: u8) -> bool
+fn upper_byte(b: u8) -> u8      // ASCII case only; other bytes come back unchanged
+fn lower_byte(b: u8) -> u8
 ```
 
 Byte classes are the fast path and the one a `fn(u8) -> bool` slot can use. A rune-level
@@ -332,15 +332,15 @@ that is stated rather than papered over.
 ### 6.4 Trim and cut — every answer is a `View:`
 
 ```dux
-pub fn trim(text: string) -> string          // both ends, is_space
-pub fn trim_left(text: string) -> string
-pub fn trim_right(text: string) -> string
-pub fn trim_matches(text: string, cutset: string) -> string   // both ends, any byte in cutset
+fn trim(text: string) -> string          // both ends, is_space
+fn trim_left(text: string) -> string
+fn trim_right(text: string) -> string
+fn trim_matches(text: string, cutset: string) -> string   // both ends, any byte in cutset
 
-pub fn split(text: string, sep: string) -> List<string>            // existing (D32)
-pub fn split_lines(text: string) -> List<string>                   // existing, drops \r
-pub fn split_whitespace(text: string) -> List<string>              // runs of blanks, no empty part
-pub fn split_matches(text: string, cutset: string) -> List<string> // runs of cutset, no empty part
+fn split(text: string, sep: string) -> List<string>            // existing (D32)
+fn split_lines(text: string) -> List<string>                   // existing, drops \r
+fn split_whitespace(text: string) -> List<string>              // runs of blanks, no empty part
+fn split_matches(text: string, cutset: string) -> List<string> // runs of cutset, no empty part
 ```
 
 `split` keeps empty parts because `a,,b` cut on `,` is three parts; `split_whitespace` and
@@ -351,7 +351,7 @@ All four answer a `List<string>` of views (R2): `destroy` the list, owe nothing 
 ### 6.5 Building — every answer is `Owned:`
 
 ```dux
-pub struct Buffer { items: List<u8> }
+struct Buffer { items: List<u8> }
 
 impl Buffer
     fn new() -> Buffer
@@ -366,11 +366,11 @@ impl Buffer
     fn clear(self: *Buffer)
     fn destroy(self: *Buffer)
 
-pub fn join(parts: []string, sep: string) -> string
-pub fn replace(text: string, from: string, to: string) -> string
-pub fn repeat(text: string, count: usize) -> string    // existing: now one allocation
-pub fn to_upper(text: string) -> string
-pub fn to_lower(text: string) -> string
+fn join(parts: []string, sep: string) -> string
+fn replace(text: string, from: string, to: string) -> string
+fn repeat(text: string, count: usize) -> string    // existing: now one allocation
+fn to_upper(text: string) -> string
+fn to_lower(text: string) -> string
 ```
 
 `Buffer` is the answer to "`a + b` allocates and the temporary is nobody's to free": one
@@ -389,21 +389,21 @@ without a hole.
 ### 6.6 Numbers in text
 
 ```dux
-pub fn parse_int(text: string) -> Option<i32>     // existing
-pub fn parse_i64(text: string) -> Option<i64>     // existing
-pub fn parse_usize(text: string) -> Option<usize> // existing
-pub fn parse_i8(text: string) -> Option<i8>
-pub fn parse_i16(text: string) -> Option<i16>
-pub fn parse_i32(text: string) -> Option<i32>
-pub fn parse_u8(text: string) -> Option<u8>
-pub fn parse_u16(text: string) -> Option<u16>
-pub fn parse_u32(text: string) -> Option<u32>
-pub fn parse_u64(text: string) -> Option<u64>
-pub fn parse_f32(text: string) -> Option<f32>
-pub fn parse_f64(text: string) -> Option<f64>
-pub fn parse_radix(text: string, radix: u32) -> Option<i64>   // 2..=36
-pub fn is_number(text: string) -> bool
-pub fn numbers(text: string) -> List<i64>         // Owned: every integer in the text
+fn parse_int(text: string) -> Option<i32>     // existing
+fn parse_i64(text: string) -> Option<i64>     // existing
+fn parse_usize(text: string) -> Option<usize> // existing
+fn parse_i8(text: string) -> Option<i8>
+fn parse_i16(text: string) -> Option<i16>
+fn parse_i32(text: string) -> Option<i32>
+fn parse_u8(text: string) -> Option<u8>
+fn parse_u16(text: string) -> Option<u16>
+fn parse_u32(text: string) -> Option<u32>
+fn parse_u64(text: string) -> Option<u64>
+fn parse_f32(text: string) -> Option<f32>
+fn parse_f64(text: string) -> Option<f64>
+fn parse_radix(text: string, radix: u32) -> Option<i64>   // 2..=36
+fn is_number(text: string) -> bool
+fn numbers(text: string) -> List<i64>         // Owned: every integer in the text
 ```
 
 The integer reads share one rule, stated once: blanks, an optional sign, at least one digit,
@@ -422,7 +422,7 @@ signs are part of the numbers". The `List` is owned; the `i64`s in it are values
 
 ---
 
-## 7. `std/fs`
+## 7. `std.fs`
 
 The file is the feature; the C library already speaks it, so this stays a thin, honest
 layer over `stdio`. Text travels as a `string`, and one allocation backs each read.
@@ -430,14 +430,14 @@ layer over `stdio`. Text travels as a `string`, and one allocation backs each re
 ### 7.1 Existing, unchanged in signature
 
 ```dux
-pub fn exists(path: string) -> bool
-pub fn read(path: string) -> Option<string>
-pub fn read_bytes(path: string) -> Option<[]u8>
-pub fn write(path: string, text: string) -> bool
-pub fn write_bytes(path: string, bytes: []u8) -> bool
-pub fn join(one: string, two: string) -> string
-pub fn cwd() -> string
-pub fn exe_dir() -> string
+fn exists(path: string) -> bool
+fn read(path: string) -> Option<string>
+fn read_bytes(path: string) -> Option<[]u8>
+fn write(path: string, text: string) -> bool
+fn write_bytes(path: string, bytes: []u8) -> bool
+fn join(one: string, two: string) -> string
+fn cwd() -> string
+fn exe_dir() -> string
 ```
 
 `read` changes in one way: it stops measuring the buffer with `strlen` and hands back the
@@ -447,7 +447,7 @@ it. Its comment apologises for that loss today; the apology is withdrawn.
 ### 7.2 New
 
 ```dux
-pub struct Lines { whole: string, parts: List<string> }   // owns both
+struct Lines { whole: string, parts: List<string> }   // owns both
 
 impl Lines
     fn len(self) -> usize
@@ -456,15 +456,15 @@ impl Lines
     fn text(self) -> string               // View: the whole file, newlines intact
     fn destroy(self: *Lines)              // one call frees the text and the list
 
-pub fn read_lines(path: string) -> Option<Lines>          // Owned: the file, cut into lines
-pub fn size(path: string) -> Option<i64>                   // bytes, or None
-pub fn append(path: string, text: string) -> bool
-pub fn dir(path: string) -> string         // View: up to the last separator
-pub fn base(path: string) -> string        // View: after the last separator
-pub fn stem(path: string) -> string        // View: base without its last extension
-pub fn extension(path: string) -> string   // View: after the last dot of the base, or ""
-pub fn read_stdin() -> Option<string>                      // Owned: all of stdin
-pub fn read_stdin_lines() -> Option<Lines>                 // Owned: stdin, cut into lines
+fn read_lines(path: string) -> Option<Lines>          // Owned: the file, cut into lines
+fn size(path: string) -> Option<i64>                   // bytes, or None
+fn append(path: string, text: string) -> bool
+fn dir(path: string) -> string         // View: up to the last separator
+fn base(path: string) -> string        // View: after the last separator
+fn stem(path: string) -> string        // View: base without its last extension
+fn extension(path: string) -> string   // View: after the last dot of the base, or ""
+fn read_stdin() -> Option<string>                      // Owned: all of stdin
+fn read_stdin_lines() -> Option<Lines>                 // Owned: stdin, cut into lines
 ```
 
 `Lines` exists so that "the file, as lines" is one owned thing with one `destroy`. A
@@ -484,7 +484,7 @@ the end, so a pipe of any length works; `read_stdin_lines` is the same bytes in 
 
 ---
 
-## 8. `std/search`
+## 8. `std.search`
 
 Everything here reads a `[]T` and never writes it. The ordering forms ask `Ord` of the
 element, and `Eq` as well where they also test for one; the `…_if`/`…_by` forms ask nothing,
@@ -493,29 +493,29 @@ by `==`, which is the identity of what was handed over — a view, a number, the
 pointer holds — and not the value a pointer points at.
 
 ```dux
-pub fn find<T>(xs: []T, value: T) -> Option<usize>                 // first index where ==
-pub fn find_last<T>(xs: []T, value: T) -> Option<usize>
-pub fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize>
-pub fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize>
-pub fn contains<T>(xs: []T, value: T) -> bool
-pub fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool
-pub fn count<T>(xs: []T, value: T) -> usize
-pub fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize
-pub fn any<T>(xs: []T, test: fn(T) -> bool) -> bool
-pub fn all<T>(xs: []T, test: fn(T) -> bool) -> bool
-pub fn none<T>(xs: []T, test: fn(T) -> bool) -> bool
+fn find<T>(xs: []T, value: T) -> Option<usize>                 // first index where ==
+fn find_last<T>(xs: []T, value: T) -> Option<usize>
+fn find_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize>
+fn find_last_if<T>(xs: []T, test: fn(T) -> bool) -> Option<usize>
+fn contains<T>(xs: []T, value: T) -> bool
+fn contains_if<T>(xs: []T, test: fn(T) -> bool) -> bool
+fn count<T>(xs: []T, value: T) -> usize
+fn count_if<T>(xs: []T, test: fn(T) -> bool) -> usize
+fn any<T>(xs: []T, test: fn(T) -> bool) -> bool
+fn all<T>(xs: []T, test: fn(T) -> bool) -> bool
+fn none<T>(xs: []T, test: fn(T) -> bool) -> bool
 
-pub fn min<T: Ord>(xs: []T) -> Option<T>               // first least, `Ord.less`
-pub fn max<T: Ord>(xs: []T) -> Option<T>               // first greatest
-pub fn min_at<T: Ord>(xs: []T) -> Option<usize>
-pub fn max_at<T: Ord>(xs: []T) -> Option<usize>
-pub fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
-pub fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
+fn min<T: Ord>(xs: []T) -> Option<T>               // first least, `Ord.less`
+fn max<T: Ord>(xs: []T) -> Option<T>               // first greatest
+fn min_at<T: Ord>(xs: []T) -> Option<usize>
+fn max_at<T: Ord>(xs: []T) -> Option<usize>
+fn min_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
+fn max_by<T>(xs: []T, before: fn(T, T) -> bool) -> Option<T>
 
-pub fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize>   // sorted by `less`
-pub fn lower_bound<T: Ord>(xs: []T, value: T) -> usize              // first index not less
-pub fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize              // first index greater
-pub fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize>
+fn binary_search<T: Ord + Eq>(xs: []T, value: T) -> Option<usize>   // sorted by `less`
+fn lower_bound<T: Ord>(xs: []T, value: T) -> usize              // first index not less
+fn upper_bound<T: Ord + Eq>(xs: []T, value: T) -> usize              // first index greater
+fn search_by<T>(xs: []T, value: T, before: fn(T, T) -> bool) -> Option<usize>
 ```
 
 An empty slice answers `None` / 0 / `false` for `any` and `true` for `all` and `none`; the
@@ -527,15 +527,15 @@ comparator `sort.sort` takes, so one `&strings.less` serves both.
 
 ---
 
-## 9. `std/sort`
+## 9. `std.sort`
 
 ```dux
-pub fn sort<T>(xs: []T, before: fn(T, T) -> bool)     // stable bottom-up merge sort
-pub fn sort_ascending<T: Ord>(xs: []T)                 // the same, ordered by `Ord.less`
-pub fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T   // Owned: a sorted copy
-pub fn sorted_ascending<T: Ord>(xs: []T) -> []T              // Owned: a sorted copy
-pub fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool
-pub fn is_sorted_ascending<T: Ord>(xs: []T) -> bool
+fn sort<T>(xs: []T, before: fn(T, T) -> bool)     // stable bottom-up merge sort
+fn sort_ascending<T: Ord>(xs: []T)                 // the same, ordered by `Ord.less`
+fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T   // Owned: a sorted copy
+fn sorted_ascending<T: Ord>(xs: []T) -> []T              // Owned: a sorted copy
+fn is_sorted<T>(xs: []T, before: fn(T, T) -> bool) -> bool
+fn is_sorted_ascending<T: Ord>(xs: []T) -> bool
 ```
 
 * **In place, on the view.** `sort` writes through the slice it is handed, so
@@ -562,23 +562,23 @@ pub fn is_sorted_ascending<T: Ord>(xs: []T) -> bool
 
 ---
 
-## 10. `std/algo`
+## 10. `std.algo`
 
 ```dux
-pub fn for_each<T>(xs: []T, visit: fn(T))
-pub fn sum<T>(xs: []T) -> T                         // 0 for an empty slice
-pub fn product<T>(xs: []T) -> T                     // 1 for an empty slice
-pub fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B)
-pub fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool)
-pub fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>)
-pub fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B
-pub fn reverse<T>(xs: []T)
-pub fn rotate_left<T>(xs: []T, by: usize)           // by 0 or by len leaves it alone
-pub fn fill<T>(xs: []T, value: T)
-pub fn copy_into<T>(from: []T, into: []T) -> usize   // the count written: min of the two
-pub fn dedup<T>(xs: []T) -> usize                   // sorted input, `==`; the new length
-pub fn rows<T>(grid: []T, width: usize, into: *List<[]T>)
-pub fn swap<T>(xs: []T, a: usize, b: usize)
+fn for_each<T>(xs: []T, visit: fn(T))
+fn sum<T>(xs: []T) -> T                         // 0 for an empty slice
+fn product<T>(xs: []T) -> T                     // 1 for an empty slice
+fn map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B)
+fn keep_if<A>(xs: []A, into: *List<A>, keep: fn(A) -> bool)
+fn keep_map<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> Option<B>)
+fn reduce<A, B>(xs: []A, start: B, fold: fn(B, A) -> B) -> B
+fn reverse<T>(xs: []T)
+fn rotate_left<T>(xs: []T, by: usize)           // by 0 or by len leaves it alone
+fn fill<T>(xs: []T, value: T)
+fn copy_into<T>(from: []T, into: []T) -> usize   // the count written: min of the two
+fn dedup<T>(xs: []T) -> usize                   // sorted input, `==`; the new length
+fn rows<T>(grid: []T, width: usize, into: *List<[]T>)
+fn swap<T>(xs: []T, a: usize, b: usize)
 ```
 
 * **Output goes to a `*List` the caller owns** (R2). `map`/`keep_if`/`keep_map` push into
@@ -599,27 +599,27 @@ pub fn swap<T>(xs: []T, a: usize, b: usize)
 
 ---
 
-## 11. `std/math`
+## 11. `std.math`
 
-`std/math` today is one `sqrt` and a `#[link]`. It becomes the numeric toolbox.
+`std.math` today is one `sqrt` and a `#[link]`. It becomes the numeric toolbox.
 
 ```dux
-pub fn sqrt(x: f32) -> f32                 // existing
-pub fn sqrt_f64(x: f64) -> f64             // the C `sqrt`, by #[c_name]
-pub fn abs<T>(v: T) -> T                   // `if v < 0 { return 0 - v }`
-pub fn sign<T>(v: T) -> i32                // -1, 0, 1
-pub fn clamp<T>(v: T, low: T, high: T) -> T
-pub fn wrap<T>(v: T, modulus: T) -> T      // always in [0, modulus): the AoC ring
-pub fn pow<T>(base: T, exponent: u32) -> T // by squaring, wraps like the type
-pub fn gcd(a: i64, b: i64) -> i64          // never negative
-pub fn lcm(a: i64, b: i64) -> i64          // 0 if either is 0
-pub fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64)   // (gcd, x, y) with a*x + b*y = gcd
-pub fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64)>
-pub fn isqrt(v: i64) -> i64                // the largest i64 whose square is <= v
-pub fn is_prime(v: i64) -> bool
-pub fn factors(n: u64, into: *List<u64>)   // prime factors, ascending, with multiplicity
-pub fn factorial(n: u32) -> i64
-pub fn choose(n: u32, k: u32) -> i64
+fn sqrt(x: f32) -> f32                 // existing
+fn sqrt_f64(x: f64) -> f64             // the C `sqrt`, by #[c_name]
+fn abs<T>(v: T) -> T                   // `if v < 0 { return 0 - v }`
+fn sign<T>(v: T) -> i32                // -1, 0, 1
+fn clamp<T>(v: T, low: T, high: T) -> T
+fn wrap<T>(v: T, modulus: T) -> T      // always in [0, modulus): the AoC ring
+fn pow<T>(base: T, exponent: u32) -> T // by squaring, wraps like the type
+fn gcd(a: i64, b: i64) -> i64          // never negative
+fn lcm(a: i64, b: i64) -> i64          // 0 if either is 0
+fn extended_gcd(a: i64, b: i64) -> (i64, i64, i64)   // (gcd, x, y) with a*x + b*y = gcd
+fn chinese_remainder(r1: i64, m1: i64, r2: i64, m2: i64) -> Option<(i64, i64)>
+fn isqrt(v: i64) -> i64                // the largest i64 whose square is <= v
+fn is_prime(v: i64) -> bool
+fn factors(n: u64, into: *List<u64>)   // prime factors, ascending, with multiplicity
+fn factorial(n: u32) -> i64
+fn choose(n: u32, k: u32) -> i64
 ```
 
 * **`wrap` is the modulo AoC arithmetic wants**: `-1 % 5` in C and Dux is `-1`, and a
@@ -701,10 +701,10 @@ puzzle input in a file, one line of it read from stdin too.
 ```dux
 package main
 
-import "std/fs"
-import "std/strings"
-import "std/search"
-import "std/sort"
+import std.fs
+import std.strings
+import std.search
+import std.sort
 
 fn main() {
     if Some(book) := fs.read_lines("input.txt") {
@@ -774,7 +774,7 @@ empty`-style pinning catches a library function that leaks on the caller's behal
 ### 14.2 Rust-side tests
 
 * the cast case in `dux_codegen`'s IR tests: a `[]u8 as string` lowers to a view of the same
-  data and length, with no `strlen` call in the module.
+  data and length, with no `strlen` call in the package.
 * `dux_driver::run` hands the child the parent's stdin (a fixture that echoes stdin).
 * the harness reads `//@stdin` and `//@cwd`, and a missing sidecar is an error, not a
   silently-empty run.
@@ -797,21 +797,21 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | 0 | this document | — |
 | 1 | the two compiler enablers: view↔text cast, stdin for `duxc run`, harness `//@stdin`/`//@cwd` | `bytes_and_text`, `stdin_reaches_the_program`, `run_from_a_directory`, driver tests |
 | 2 | prelude: `Option`/`Result` methods, `List` methods, `HashMap` methods | `prelude_unwrap`, `prelude_unwrap_traps`, `prelude_collections` |
-| 3 | `std/strings`: order, questions, byte classes, trim, rune walk, `#[no_context]` where it applies | `strings_text`, `strings_runes`, `strings_trim` |
-| 4 | `std/strings`: `split_whitespace`, `split_matches`, `Buffer`, `join`, `replace`, `repeat`, case | `strings_split`, `strings_buffer` |
-| 5 | `std/strings`: the parse family, `parse_radix`, `is_number`, `numbers` | `strings_parse` |
-| 6 | `std/fs`: `Lines`, `read_lines`, `size`, `append`, path text, `read_stdin*`, `read` keeping NULs | `fs_lines`, `fs_paths`, `fs_stdin`, `aoc_calibration` |
-| 7 | `std/search` | `search_slices`, `search_binary` |
-| 8 | `std/sort` | `sort_slices` |
-| 9 | `std/algo` | `algo_slices` |
-| 10 | `std/math` | `math_numbers` |
+| 3 | `std.strings`: order, questions, byte classes, trim, rune walk, `#[no_context]` where it applies | `strings_text`, `strings_runes`, `strings_trim` |
+| 4 | `std.strings`: `split_whitespace`, `split_matches`, `Buffer`, `join`, `replace`, `repeat`, case | `strings_split`, `strings_buffer` |
+| 5 | `std.strings`: the parse family, `parse_radix`, `is_number`, `numbers` | `strings_parse` |
+| 6 | `std.fs`: `Lines`, `read_lines`, `size`, `append`, path text, `read_stdin*`, `read` keeping NULs | `fs_lines`, `fs_paths`, `fs_stdin`, `aoc_calibration` |
+| 7 | `std.search` | `search_slices`, `search_binary` |
+| 8 | `std.sort` | `sort_slices` |
+| 9 | `std.algo` | `algo_slices` |
+| 10 | `std.math` | `math_numbers` |
 | 11 | `docs/status.md`, `README.md`, and the DESIGN.md decision entries (D34 the cast, D35 the library's rules, D36 the run-stdin and harness directives); delete nothing from `todo.md` | corpus still green |
 
 ---
 
 ## 16. Roadmap past this document
 
-| module | why it will be asked for | shape it will take |
+| package | why it will be asked for | shape it will take |
 |---|---|---|
 | `std/set` | "have I seen this cell" is half of day 6 | `HashSet<K>` over the prelude's probe, so `remove` learns what `HashMap::remove` learned |
 | `std/deque` | BFS without an `O(n²)` `pop(0)` | a ring over `make(T, n)` with head/tail, `push_back`/`pop_front` |
@@ -819,7 +819,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | `std/graph` | shortest path, flood fill, reachability | `bfs<K>(start, neighbours, visit)` and `dijkstra<K>(.., cost, into_distances)` over `HashMap<K, i64>`, all callbacks `#[no_context]` |
 | `std/path` | `join` has opinions, and Windows will arrive | separator as data, `normalize`, `extension` families moved out of `fs` |
 | `std/rand` | seeded shuffles for testing, and one puzzle per year really does want it | xorshift/splitmix64 in a record the caller owns — never global state |
-| `std/fmt` grows | `{:>8.2}` and column output for a report | format holes in the language first (D29's note says holes are compiler work) |
+| `std.fmt` grows | `{:>8.2}` and column output for a report | format holes in the language first (D29's note says holes are compiler work) |
 | argv for `main` | `duxc run day4.dux -- input.txt` | the language item: `fn main(args: []string)`, which DESIGN OPEN-11 already half-opens |
 | iterator machinery | `map`/`filter` chains would replace `into: *List` | the loop is in (D43): `for item in walk` walks anything whose `next()` answers `Option<T>`, and `List.iter()` is the first walk. What is missing is the `trait Iterator<Item>` a generic function would bound on — bounds cannot yet carry a type (`docs/traits.md` §6.8) — and the adapters are records over that bound |
 
@@ -827,8 +827,8 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 
 ## 17. Questions for the owner
 
-1. **`std/algo` as a name.** `strings`, `threads`, `math` are words; `algo`, `fs`, `fmt` are
-   abbreviations already in the library. `std/algo` matches the second camp and is short.
+1. **`std.algo` as a name.** `strings`, `threads`, `math` are words; `algo`, `fs`, `fmt` are
+   abbreviations already in the library. `std.algo` matches the second camp and is short.
    Alternatives: `std/series`, `std/sequence`. One word decides it.
 2. **`parse_int` vs `parse_i32`.** §6.6 keeps both, which is two names for one read. If the
    house prefers one, `parse_int` is the one in the corpus and the one `docs/status.md`

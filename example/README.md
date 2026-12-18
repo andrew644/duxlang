@@ -1,7 +1,9 @@
 # Syntax examples — please edit these
 
-Each file is a syntax probe for one area of the language. Nothing compiles yet
-(no compiler exists), so the fastest way to change the language is to change a
+Each file is a syntax probe for one area of the language, and each is a
+directory holding the file it is named for — a program is a directory now, so a
+probe may be more than one package. `docs/status.md` says what still waits on the
+compiler. The fastest way to change the language is to change a
 file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 `for init, cond, step`, `println`, `$"..{}.."`.
 
@@ -22,10 +24,11 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `control_flow/control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
 | `generics/generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `traits/traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
-| `c_interop/c_interop.dux` | `#[c_include] mod ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
+| `c_interop/c_interop.dux` | `#[c_include] namespace ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
 | `bitwise/bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
 | `arguments/arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
 | `data_tables/data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
+| `visibility/visibility.dux` | three packages — the program, `ledger` and `play` — each writing `package` at its top: `import ledger`, `import ledger as book` bound inside another package, and the `private` names the ledger keeps to itself |
 | `closures/closures.dux` | a `fn` written as a value, bound to a name and passed to a `fn` parameter, a comparator written inline for `sort`, a closure reading a `global` and calling file-level functions, and the capture that a bare address cannot carry |
 
 ## The rules these files assume
@@ -61,7 +64,14 @@ Decided across two review rounds, written down so a disagreement is easy to poin
     library is *declared* in an `extern "C" { }` block — which holds declarations and never
     a body.
 15. Prelude: `Option`, `Result`, `List`, `String`, `HashMap` and the methods on primitives need
-    no import. Everything else (`mem`, `fmt`, `math`, `fs`, `c`) is a namespace from an import.
+    no import. Everything else is reached through one: `import std.math`, and then `math.sqrt`.
+15a. **A package is a name a file writes for itself** — `package game.render` on its first line,
+    the dots being only how a person reads it. A build gathers the program's directory and every
+    `--deps` root, so `import std.strings` names a package it already read; `as text` binds another
+    word for it. A name is open unless it says `private`, which keeps it in the package that wrote
+    it. `std` is the standard library's to give. A C header's declarations answer to a
+    `namespace`, written with the `#[c_include]` above it — there is no `mod` and no `pub` anymore,
+    and an old one written in a file is answered with what to write now.
 16. **Statements end at a newline.** No semicolon is needed at the end of a line, and none is
     forbidden: `;` also ends a statement, and it is *required* between clauses that share one
     line (`for i := 1, i <= 100, i += 1`). A line that ends mid-expression continues on the next
@@ -86,7 +96,7 @@ wrong.
 1. **Two leftovers from your edit pass.** (a) One typed declaration was written
    `mask: u64 := 0xff00` while the rest are `n: i64 = 4`; I normalised every typed
    declaration to `: T = value` and left `:=` for inference only — say the word if
-   `: T :=` was intentional. (b) You deleted `static hits: i32 = 0`; module-level
+   `: T :=` was intentional. (b) You deleted `static hits: i32 = 0`; package-level
    mutable storage now reads `global hits: i32 = 0` (Odin's keyword). Confirm
    `global`, or name it, or tell me globals are not a thing.
 2. **Methods.** Rust `impl` blocks with `self` (copy) and `self: *T` (pointer
@@ -120,7 +130,6 @@ wrong.
 
 ## Still missing from the surface (not decided, not invented here)
 
-- Visibility (`pub`?), package/module layout beyond `package main` + `import "…"`.
 - `dux test` attribute (`#[test]`) and `assert`/`assert_always` spelling.
 - Bit fields, `#[repr(C)]` / `#[repr(packed)]`, explicit alignment.
 - `union` (C's overlapping members) — needed for C interop fidelity, currently unspelled.
