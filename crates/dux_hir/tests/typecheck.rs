@@ -90,7 +90,7 @@ fn main() {
 fn an_implicit_lossy_conversion_is_e0200_and_names_as() {
     let diagnostics = diagnose(
         "fn main() {
-    wide := 1
+    wide: i64 = 1
     narrow: i8 = 0
     narrow = wide
 }

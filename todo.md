@@ -4,17 +4,6 @@
 - global and const need to be re-though.
 - global doesn't work for global memo := HashMap<>.new(). Figure-out how to support running code at the start for setup like this. Check how rust, odin, etc do this.
 
-- Type inference
-    examples of what should work:
-
-        strings.is_upper('A')
-
-        test := 5
-        parse_i8(test)
-
-        thing := my_func() // returns a u64
-        print_u64(thing) // takes a u64
-
 - Duxlang should produce static binaries where possible. This will require reducing the reliance on C libs for the stdlib. Look into using musl for static binaries.
 - Windows support.
 - Investigate doing something like rust derive. Does this make the compiler much slower?

@@ -1,0 +1,28 @@
+package main
+
+fn takes_i8(n: i8) -> i8 {
+    return n
+}
+
+fn takes_u64(n: u64) -> u64 {
+    return n
+}
+
+fn is_upper(b: u8) -> bool {
+    return b >= 'A' && b <= 'Z'
+}
+
+fn echo(flag: bool) -> bool {
+    return flag
+}
+
+fn main() {
+    test := 5
+    small := takes_i8(test)
+    big := takes_u64(5)
+    letter := 'A'
+    shout := echo(is_upper(letter))
+    alias := 3
+    shared := takes_i8(alias)
+    println($"{} {} {} {}", small, big, shout, shared)
+}

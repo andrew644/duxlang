@@ -2,8 +2,12 @@
 //@stderr `i32` does not fit `i8` for free
 package main
 
+fn one() -> i32 {
+    return 1
+}
+
 fn main() {
-    wide := 1
+    wide := one()
     narrow: i8 = 0
     narrow = wide
 }

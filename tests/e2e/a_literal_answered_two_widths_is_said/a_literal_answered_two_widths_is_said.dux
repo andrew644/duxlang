@@ -1,0 +1,18 @@
+//@expect-error E0200
+//@stderr `i8` does not fit `u32` for free
+package main
+
+fn takes_i8(n: i8) -> i8 {
+    return n
+}
+
+fn takes_u32(n: u32) -> u32 {
+    return n
+}
+
+fn main() {
+    test := 5
+    a := takes_i8(test)
+    b := takes_u32(test)
+    println($"{} {}", a, b)
+}

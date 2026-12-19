@@ -8864,12 +8864,31 @@ impl Emitter {
                 self.context.bool_type().const_int(*value as u64, false),
                 DuxType::Bool,
             )),
-            Expr::Char { value, .. } => Some(Typed::int(
-                self.context
-                    .i32_type()
-                    .const_int(*value as u32 as u64, false),
-                DuxType::I32,
-            )),
+            Expr::Char { value, span } => {
+                let want = expected.filter(|ty| ty.is_integral() || *ty == DuxType::Bool);
+                if let Some(to) = want {
+                    if to.fits(*value as u128, false) {
+                        return Some(Typed::int(
+                            to.int_type(self.context).const_int(*value as u64, false),
+                            to,
+                        ));
+                    }
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            code::LITERAL_OUT_OF_RANGE,
+                            format!("the character {value:?} does not fit a `{}`", to.name()),
+                        )
+                        .with_span(*span),
+                    );
+                    return None;
+                }
+                Some(Typed::int(
+                    self.context
+                        .i32_type()
+                        .const_int(*value as u32 as u64, false),
+                    DuxType::I32,
+                ))
+            }
             Expr::Str { text, kind, span } => Some(self.string_literal(text, *kind, *span)),
             Expr::Ident { name, span } => {
                 if let Some((ty, slot)) = self.slot_of(name) {

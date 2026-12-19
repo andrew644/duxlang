@@ -895,6 +895,34 @@ struct Context {
     name: String,
     ty: Ty,
     is_const: bool,
+    /// The waiting literal this name stands on, if it stands on one.
+    pending: Option<usize>,
+}
+
+/// A local binding carrying a literal's value whose machine width the program
+/// never wrote down. A use that demands a concrete numeric type settles the
+/// cell to that width — the literal is checked to fit at every such use, and
+/// the first settled answer stands. Where no use ever answers, the cell falls
+/// back to the customary default (`i32` for a small integer, wider where the
+/// value demands it, `f64` for a float). Names written over one binding share
+/// its cell, so `y := x` keeps `y` and `x` one width.
+struct Pending {
+    holds: Ty,
+    settled: Option<Ty>,
+    /// The cell a merged name now answers through.
+    alias: Option<usize>,
+    /// Every binding standing on this cell, so each gets the answered width
+    /// written back into the source.
+    names: Vec<(String, Span)>,
+}
+
+/// A width the checker settled where the program left one unwritten, kept to
+/// be written into the binding after the reading is done.
+struct BindingNote {
+    function: String,
+    name: String,
+    span: Span,
+    ty: Ty,
 }
 
 pub(crate) struct Checker<'a> {
@@ -961,6 +989,15 @@ pub(crate) struct Checker<'a> {
     /// The function whose body is being read right now: reading it again,
     /// which a call back into itself would ask for, would never stop.
     reading: std::collections::HashSet<String>,
+    /// The literal bindings whose width is still unwritten, cells waiting for
+    /// a use to answer them. Drained when the function that made them is read.
+    pending: Vec<Pending>,
+    /// Cells the literals of the expression being checked are standing on:
+    /// the next concrete numeric answer settles them.
+    pending_use: Vec<usize>,
+    /// The widths the checker answered for bindings, written into the source
+    /// once the reading is done.
+    binding_notes: Vec<BindingNote>,
     /// The place an assignment is being read, so a value that does not fit it
     /// is said as `a string does not fit the place point.tag writes`.
     slot: Option<String>,
@@ -999,6 +1036,9 @@ impl<'a> Checker<'a> {
             filled: HashMap::new(),
             deferred: Vec::new(),
             fills: HashMap::new(),
+            pending: Vec::new(),
+            pending_use: Vec::new(),
+            binding_notes: Vec::new(),
             returns: Vec::new(),
             reading: std::collections::HashSet::new(),
         };
@@ -1497,6 +1537,9 @@ impl<'a> Checker<'a> {
         }
         for (declared, argument) in generic.params.iter().zip(args) {
             let seen = self.infer(argument);
+            // A type parameter answers with a concrete type; a waiting
+            // literal answering for it takes its default.
+            self.settle_uses();
             self.fill(&generic.type_params, declared, &seen, &mut bound);
         }
         bound
@@ -1648,6 +1691,7 @@ impl<'a> Checker<'a> {
                     name,
                     ty,
                     is_const: false,
+                    pending: None,
                 });
             }
         }
@@ -1897,12 +1941,96 @@ impl<'a> Checker<'a> {
     }
 
     fn define(&mut self, name: &str, ty: Ty, is_const: bool) {
+        self.define_cell(name, ty, is_const, None);
+    }
+
+    fn define_cell(&mut self, name: &str, ty: Ty, is_const: bool, pending: Option<usize>) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(Context {
                 name: name.to_string(),
                 ty,
                 is_const,
+                pending,
             });
+        }
+    }
+
+    /// A binding standing on a waiting literal.
+    fn define_pending(&mut self, name: &str, holds: Ty, cell: usize) {
+        self.define_cell(name, holds, false, Some(cell));
+    }
+
+    fn new_cell(&mut self, holds: Ty, name: &str, span: Span) -> usize {
+        self.pending.push(Pending {
+            holds,
+            settled: None,
+            alias: None,
+            names: vec![(name.to_string(), span)],
+        });
+        self.pending.len() - 1
+    }
+
+    fn add_name(&mut self, cell: usize, name: &str, span: Span) {
+        self.pending[cell].names.push((name.to_string(), span));
+    }
+
+    /// The cell a name truly stands on, once any merged names are followed.
+    fn root(&self, cell: usize) -> usize {
+        let mut at = cell;
+        while let Some(next) = self.pending[at].alias {
+            at = next;
+        }
+        at
+    }
+
+    /// Join two waiting literals to one cell, so one use answers both names.
+    /// A cell whose width is already answered carries the answer over.
+    fn share(&mut self, into: usize, with: usize) {
+        let (into, with) = (self.root(into), self.root(with));
+        if into == with {
+            return;
+        }
+        let keep = if self.pending[into].settled.is_none() && self.pending[with].settled.is_some() {
+            with
+        } else {
+            into
+        };
+        let gone = if keep == into { with } else { into };
+        let moved = std::mem::take(&mut self.pending[gone].names);
+        let answered = self.pending[gone].settled.clone();
+        self.pending[gone].alias = Some(keep);
+        self.pending[keep].names.extend(moved);
+        if self.pending[keep].settled.is_none() {
+            self.pending[keep].settled = answered;
+        }
+    }
+
+    fn settled_of(&self, cell: usize) -> Option<Ty> {
+        self.pending[self.root(cell)].settled.clone()
+    }
+
+    fn holds_of(&self, cell: usize) -> Ty {
+        self.pending[self.root(cell)].holds.clone()
+    }
+
+    /// Answer a waiting cell with a width, once; the first answer stands.
+    fn settle(&mut self, cell: usize, to: Ty) {
+        let root = self.root(cell);
+        let cell = &mut self.pending[root];
+        if cell.settled.is_none() {
+            cell.settled = Some(to);
+        }
+    }
+
+    /// The literals of the expression just read stand where nothing will
+    /// answer them: they take the width they would have defaulted to.
+    fn settle_uses(&mut self) {
+        for cell in std::mem::take(&mut self.pending_use) {
+            let root = self.root(cell);
+            if self.pending[root].settled.is_none() {
+                let to = self.pending[root].holds.defaulted();
+                self.pending[root].settled = Some(to);
+            }
         }
     }
 
@@ -2177,6 +2305,16 @@ impl<'a> Checker<'a> {
     /// failure modes distinctly: a literal that does not reach the type
     /// (E0204), and a typed value the type will not hold for free (E0200).
     fn coerce(&mut self, value: Ty, expected: &Ty, span: Span) -> Ty {
+        // A concrete numeric place answers the widths of the literals that
+        // stood on it: this is the use a waiting binding was looking for.
+        if matches!(value, Ty::IntConst(_) | Ty::FloatConst(_)) {
+            let uses: Vec<usize> = std::mem::take(&mut self.pending_use);
+            if expected.is_numeric() {
+                for cell in uses {
+                    self.settle(cell, expected.clone());
+                }
+            }
+        }
         // A `fn` written without its types takes them from the place it
         // lands in, once; what it became is then checked like any other.
         if let Ty::Unwritten(named) = &value {
@@ -2193,6 +2331,16 @@ impl<'a> Checker<'a> {
             return expected.clone();
         }
         match (&value, expected) {
+            // A literal read against a waiting literal is read against the
+            // width that waiting literal would fall back to.
+            (Ty::IntConst(literal), Ty::IntConst(_) | Ty::FloatConst(_)) => {
+                let gate = expected.defaulted();
+                self.coerce(Ty::IntConst(*literal), &gate, span)
+            }
+            (Ty::FloatConst(literal), Ty::IntConst(_) | Ty::FloatConst(_)) => {
+                let gate = expected.defaulted();
+                self.coerce(Ty::FloatConst(*literal), &gate, span)
+            }
             (Ty::IntConst(literal), to) if *to == Ty::Bool => {
                 self.report(
                     span,
@@ -2830,6 +2978,9 @@ impl<'a> Checker<'a> {
     /// The count side of a shift: any whole number will do, and its width
     /// says nothing about the value being stepped.
     fn shift_count(&mut self, count: Ty, span: Span) {
+        // A shift distance is a machine thing; a waiting literal standing as
+        // one takes its default.
+        self.settle_uses();
         if count.is_integral() {
             return;
         }
@@ -3125,7 +3276,11 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let target = self.infer(operand).defaulted();
+                let stood = self.infer(operand);
+                // An address is a place of some one width: a waiting literal
+                // whose address is taken is a variable of its default width.
+                self.settle_uses();
+                let target = stood.defaulted();
                 match target {
                     // `&arr` and `&arr[a..b]` both make a view; taking the
                     // address of a view is the same view, unchanged.
@@ -3371,7 +3526,11 @@ impl<'a> Checker<'a> {
         }
         let inferred: Vec<Ty> = args
             .iter()
-            .map(|argument| self.infer(argument).defaulted())
+            .map(|argument| {
+                let seen = self.infer(argument);
+                self.settle_uses();
+                seen.defaulted()
+            })
             .collect();
         let instantiation = self.instantiation(&shape, &payload, &inferred, expected);
         let resolved = self.payload_of(&shape, &instantiation, &payload);
@@ -4145,11 +4304,25 @@ impl<'a> Checker<'a> {
                 },
                 _ => Ty::Str,
             },
-            Expr::Ident { name, span } => match self.lookup(name).map(|context| context.ty.clone())
-            {
-                Some(ty) => ty,
-                None => self.nullary_variant(name, *span, expected),
-            },
+            Expr::Ident { name, span } => {
+                let found = self
+                    .lookup(name)
+                    .map(|context| (context.ty.clone(), context.pending));
+                match found {
+                    // A name standing on a waiting literal says its width is
+                    // unwritten and leaves the answering to wherever the
+                    // value lands.
+                    Some((_, Some(cell))) => match self.settled_of(cell) {
+                        Some(settled) => settled,
+                        None => {
+                            self.pending_use.push(cell);
+                            self.holds_of(cell)
+                        }
+                    },
+                    Some((ty, None)) => ty,
+                    None => self.nullary_variant(name, *span, expected),
+                }
+            }
             Expr::Paren { inner, .. } => self.typed(inner, expected),
             // The name is matched where the callee's parameters are known;
             // what the checker measures is the value written after it.
@@ -4407,6 +4580,7 @@ impl<'a> Checker<'a> {
                 span,
             } => {
                 let subject = self.infer(subject);
+                self.settle_uses();
                 self.arms(arms, &subject, expected, *span)
             }
             Expr::If {
@@ -5131,7 +5305,9 @@ impl<'a> Checker<'a> {
         if let Ty::Unwritten(named) = &stood {
             let mut given = Vec::new();
             for argument in args {
-                given.push(self.infer(argument).defaulted());
+                let seen = self.infer(argument);
+                self.settle_uses();
+                given.push(seen.defaulted());
             }
             let asked = Ty::Function {
                 params: given,
@@ -5411,6 +5587,8 @@ impl<'a> Checker<'a> {
 
     fn function(&mut self, function: &dux_ast::FnDecl, receiver: Option<&str>, owner: &Ty) {
         let named = format!("{}{}", self.home, function.name.name);
+        self.pending_use.clear();
+        let cell_mark = self.pending.len();
         // A `fn` written where a value goes is read with the shape the place
         // it landed in answered for it, not with the marks it was written with.
         let shape = self.filled.get(&named).cloned();
@@ -5505,6 +5683,25 @@ impl<'a> Checker<'a> {
         self.returns = saved_returns;
         self.reading.remove(&named);
         let _ = function.body.span;
+        // Every literal width this function left unwritten answers with its
+        // default now, and every binding that waited writes that answer into
+        // the source for the rest of the build to read.
+        self.pending_use.clear();
+        let waited: Vec<Pending> = self.pending.drain(cell_mark..).collect();
+        for cell in waited {
+            if cell.names.is_empty() {
+                continue;
+            }
+            let answered = cell.settled.unwrap_or_else(|| cell.holds.defaulted());
+            for (bound, at) in cell.names {
+                self.binding_notes.push(BindingNote {
+                    function: named.clone(),
+                    name: bound,
+                    span: at,
+                    ty: answered.clone(),
+                });
+            }
+        }
         self.scopes.pop();
     }
 
@@ -6308,6 +6505,7 @@ impl<'a> Checker<'a> {
     }
 
     fn statement(&mut self, statement: &Stmt) {
+        self.pending_use.clear();
         match statement {
             Stmt::Binding {
                 name,
@@ -6427,6 +6625,9 @@ impl<'a> Checker<'a> {
                 span,
             } => {
                 let subject = self.infer(subject);
+                // A `match` reads its subject as a value of some one width;
+                // a waiting literal standing there takes its default.
+                self.settle_uses();
                 let _ = self.arms(arms, &subject, None, *span);
             }
             Stmt::Error { .. } => {}
@@ -6646,6 +6847,7 @@ impl<'a> Checker<'a> {
     /// scope its bindings live in and answers `true` to say the caller owns the
     /// matching pop, which happens when the body has been checked.
     fn condition(&mut self, cond: &Expr) -> bool {
+        self.pending_use.clear();
         if let Expr::CondBinding { pattern, value, .. } = cond {
             let subject = self.infer(value);
             self.scopes.push(Vec::new());
@@ -6661,19 +6863,63 @@ impl<'a> Checker<'a> {
 
     fn binding(&mut self, name: &str, ty: Option<&Type>, value: Option<&Expr>, span: Span) {
         let declared = ty.map(|ty| self.resolve_type(ty));
-        let bound = match (&declared, value) {
-            (Some(to), Some(value)) => {
-                self.expect(value, to);
+        if let (None, Some(value)) = (&declared, value) {
+            let seen = self.infer(value);
+            // A literal's unwritten width waits for a use to answer it, in a
+            // body the checker reads once with its own types; anywhere a
+            // parameter still stands for many types, nothing waits.
+            if self.instantiation.is_empty() && matches!(seen, Ty::IntConst(_) | Ty::FloatConst(_))
+            {
+                let uses = std::mem::take(&mut self.pending_use);
+                let cell = match uses.first() {
+                    Some(&first) => {
+                        for &other in &uses[1..] {
+                            self.share(first, other);
+                        }
+                        self.add_name(first, name, span);
+                        first
+                    }
+                    None => self.new_cell(seen.clone(), name, span),
+                };
+                self.define_pending(name, seen, cell);
+                return;
+            }
+            self.define(name, seen.defaulted(), false);
+            return;
+        }
+        let bound = match &declared {
+            Some(to) => {
+                if let Some(value) = value {
+                    self.expect(value, to);
+                }
                 to.clone()
             }
-            (Some(to), None) => to.clone(),
-            (None, Some(value)) => self.infer(value).defaulted(),
-            (None, None) => {
-                let _ = span;
-                Ty::Opaque
-            }
+            None => Ty::Opaque,
         };
         self.define(name, bound, false);
+    }
+
+    /// The width an assignment writes into a waiting binding: a literal the
+    /// program wrote does not answer the width (it is checked against the
+    /// width the binding would fall back to, and the wait goes on); anything
+    /// else, and any compound assignment, ends the wait at that fallback.
+    fn settled_slot(&mut self, cell: usize, op: AssignOp, value: &Expr) -> Ty {
+        let root = self.root(cell);
+        if let Some(settled) = self.pending[root].settled.clone() {
+            return settled;
+        }
+        let holds = self.pending[root].holds.clone();
+        if op == AssignOp::Set
+            && matches!(
+                value,
+                Expr::Int { .. } | Expr::Float { .. } | Expr::Char { .. }
+            )
+        {
+            return holds;
+        }
+        let gate = holds.defaulted();
+        self.settle(root, gate.clone());
+        gate
     }
 
     fn assignment(&mut self, target: &Expr, op: AssignOp, value: &Expr, span: Span) {
@@ -6693,9 +6939,9 @@ impl<'a> Checker<'a> {
         {
             let existing = self
                 .lookup(name)
-                .map(|context| (context.ty.clone(), context.is_const));
+                .map(|context| (context.ty.clone(), context.pending, context.is_const));
             match existing {
-                Some((_, true)) => {
+                Some((_, _, true)) => {
                     self.report(
                         *name_span,
                         Diagnostic::error(
@@ -6707,7 +6953,11 @@ impl<'a> Checker<'a> {
                     );
                     return;
                 }
-                Some((to, false)) => {
+                Some((to, cell, false)) => {
+                    let to = match cell {
+                        Some(cell) => self.settled_slot(cell, op, value),
+                        None => to,
+                    };
                     self.assigned_into(target, op, value, &to);
                     if op != AssignOp::Set {
                         self.compound(op, &to, span);
@@ -6891,7 +7141,11 @@ impl<'a> Checker<'a> {
                 );
             }
             (Some(value), Ty::Infer) => {
-                let answer = self.infer(value).defaulted();
+                let seen = self.infer(value);
+                // The answer of a function is a concrete thing; a waiting
+                // literal standing where it is returned takes its default.
+                self.settle_uses();
+                let answer = seen.defaulted();
                 self.returns.push((answer, value.span()));
             }
             (Some(value), to) => {
@@ -6909,7 +7163,7 @@ impl<'a> Checker<'a> {
 
     // ---------------------------------------------------------------- driver
 
-    fn run(mut self) -> (Vec<Diagnostic>, HashMap<String, Fill>) {
+    fn run(mut self) -> (Vec<Diagnostic>, HashMap<String, Fill>, Vec<BindingNote>) {
         for entry in self.program.scoped().iter() {
             self.home = entry.home.clone();
             if let Decl::Impl(block) = entry.decl {
@@ -6948,6 +7202,7 @@ impl<'a> Checker<'a> {
                             name,
                             ty: bound,
                             is_const: true,
+                            pending: None,
                         },
                     );
                 }
@@ -6969,6 +7224,7 @@ impl<'a> Checker<'a> {
                             name,
                             ty: bound,
                             is_const: false,
+                            pending: None,
                         },
                     );
                 }
@@ -7076,7 +7332,7 @@ impl<'a> Checker<'a> {
         self.home.clear();
         self.read_the_deferred();
         self.home.clear();
-        (self.diagnostics, self.fills)
+        (self.diagnostics, self.fills, self.binding_notes)
     }
 
     /// Read the functions that were held back because a `fn` written deeper
@@ -7427,11 +7683,11 @@ fn operator_words(symbol: &str, left: &str, right: Option<String>) -> String {
 
 /// Check one program whose names have already resolved. Silence is the
 /// correct output for anything the checker cannot prove wrong yet. Where the
-/// program left a `fn`'s types unwritten and the checker could see them, it
-/// writes them down: what the rest of the build reads is the program as it
-/// now stands.
+/// program left a `fn`'s types or a binding's width unwritten and the checker
+/// could see them, it writes them down: what the rest of the build reads is
+/// the program as it now stands.
 pub fn check(program: &mut Program) -> Vec<Diagnostic> {
-    let (diagnostics, fills) = Checker::new(&*program).run();
+    let (diagnostics, fills, notes) = Checker::new(&*program).run();
     for (_, fill) in fills {
         let Some(function) = program.function_named_mut(&fill.named) else {
             continue;
@@ -7446,7 +7702,69 @@ pub fn check(program: &mut Program) -> Vec<Diagnostic> {
             function.return_ty = fill.return_ty.clone();
         }
     }
+    for note in notes {
+        let Some(spelled) = written_as(&note.ty, note.span) else {
+            continue;
+        };
+        let Some(function) = program.function_named_mut(&note.function) else {
+            continue;
+        };
+        write_the_width(&mut function.body.stmts, &note.name, note.span, spelled);
+    }
     diagnostics
+}
+
+/// Write an answered width into the binding it answers, wherever that binding
+/// stands in a function body.
+fn write_the_width(stmts: &mut [Stmt], name: &str, span: Span, spelled: Type) {
+    for stmt in stmts.iter_mut() {
+        match stmt {
+            Stmt::Binding {
+                name: bound,
+                ty,
+                span: here,
+                ..
+            } => {
+                if *here == span && bound.name == name && ty.is_none() {
+                    *ty = Some(spelled.clone());
+                }
+            }
+            Stmt::Defer { stmt: inner, .. } => {
+                write_the_width(std::slice::from_mut(inner), name, span, spelled.clone());
+            }
+            Stmt::Block { block, .. } => {
+                write_the_width(&mut block.stmts, name, span, spelled.clone());
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                write_the_width(&mut then_branch.stmts, name, span, spelled.clone());
+                if let Some(other) = else_branch {
+                    write_the_width(std::slice::from_mut(other), name, span, spelled.clone());
+                }
+            }
+            Stmt::Loop { body, .. } => {
+                write_the_width(&mut body.stmts, name, span, spelled.clone());
+            }
+            Stmt::For { kind, body, .. } => {
+                if let ForKind::ThreeClause { init, step, .. } = kind {
+                    write_the_width(std::slice::from_mut(init), name, span, spelled.clone());
+                    write_the_width(std::slice::from_mut(step), name, span, spelled.clone());
+                }
+                write_the_width(&mut body.stmts, name, span, spelled.clone());
+            }
+            Stmt::Match { arms, .. } => {
+                for arm in arms.iter_mut() {
+                    if let dux_ast::MatchBody::Block(block) = &mut arm.body {
+                        write_the_width(&mut block.stmts, name, span, spelled.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Whether the failure `?` holds carries a reason of its own.
