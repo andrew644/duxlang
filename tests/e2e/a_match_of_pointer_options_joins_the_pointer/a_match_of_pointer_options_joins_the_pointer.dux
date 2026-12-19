@@ -1,0 +1,31 @@
+package main
+
+// A `match` whose arms answer with pointer options joins them as pointers:
+// an `Option` of one pointer is a sum the backend carries in the pointer
+// itself, so the join of two arms is a pointer phi, not a struct one.
+
+fn picked(room: []u32, look: Option<rawptr>) -> Option<*u32> {
+    return match look {
+        Some(_) => Some(&room[0]),
+        None => None,
+    }
+}
+
+fn main() {
+    room := make(u32, 1)
+    room[0] = 7
+    gone := picked(room, None)
+    empty := match gone {
+        Some(_) => false,
+        None => true,
+    }
+    assert(empty)
+    held := picked(room, Some(room.data() as rawptr))
+    seen := match held {
+        Some(at) => *at,
+        None => 0,
+    }
+    assert(seen == 7)
+    println("{}", seen)
+    del(room)
+}

@@ -13182,28 +13182,18 @@ fn niche_of(
     .then_some(carrier as u32)
 }
 
-/// A `phi` result, said in the type the branches agreed on.
+/// A `phi` result, said in the type the branches agreed on. The shape comes
+/// from the value, not the type: a niche sum (`Option` over one pointer) is
+/// agreed on as an enum yet carried as a pointer, exactly as `load` reads one.
 fn typed_of(value: BasicValueEnum<'static>, ty: DuxType) -> Typed {
-    if ty.is_float() {
-        Typed::float(value.into_float_value(), ty)
-    } else if ty == DuxType::Ptr || matches!(ty, DuxType::Pointer(_)) {
-        Typed::pointer(value.into_pointer_value(), ty)
-    } else if ty == DuxType::Str
-        || ty.slice_element().is_some()
-        || matches!(
-            ty,
-            DuxType::Struct(_) | DuxType::Enum(_) | DuxType::Tuple(_)
-        )
-    {
-        Typed {
-            core: Core::Aggregate(value.into_struct_value()),
-            ty,
-        }
-    } else if ty == DuxType::Bool || ty.is_numeric() {
-        Typed::int(value.into_int_value(), ty)
-    } else {
-        Typed::error()
-    }
+    let core = match value {
+        BasicValueEnum::IntValue(value) => Core::Int(value),
+        BasicValueEnum::FloatValue(value) => Core::Float(value),
+        BasicValueEnum::PointerValue(value) => Core::Ptr(value),
+        BasicValueEnum::StructValue(value) => Core::Aggregate(value),
+        _ => return Typed::error(),
+    };
+    Typed { core, ty }
 }
 
 /// The type the payload field of a variant holds, when the instantiation is
