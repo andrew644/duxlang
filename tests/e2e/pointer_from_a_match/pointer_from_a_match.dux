@@ -29,7 +29,7 @@ fn main() {
     println("{}", second.side)
     third := if second == &b { &a } else { &b }
     println("{}", third.side)
-    made := new(Thing)
+    made := make(Thing)
     made.side = 3
     held: Option<*Thing> = Some(made)
     fourth := match held {

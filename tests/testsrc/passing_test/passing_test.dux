@@ -11,7 +11,7 @@ fn doubling_doubles() {
 
 #[test]
 fn heap_answers_once_released() {
-    cell := new(i32)
+    cell := make(i32)
     *cell = 7
     assert_always(*cell == 7)
     free(cell)

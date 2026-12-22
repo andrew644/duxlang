@@ -2462,16 +2462,16 @@ impl<'a> Parser<'a> {
                 TokenKind::Punct(Punct::LParen) => {
                     self.bump();
                     let mut args = Vec::new();
-                    // `new(T)` and `make(T, n)` name a type in the first
+                    // `make(T)` and `makes(T, n)` name a type in the first
                     // argument: when the call is to the prelude's word — no
                     // member path in front of it — and the argument wears
                     // type clothing (`Option<rawptr>`, `vk.Handle`) past a
                     // plain name, read it as a type. A program that declares
-                    // its own `make`, or writes `new(x)` of a binding, keeps
+                    // its own `makes`, or writes `make(x)` of a binding, keeps
                     // the expression reading.
                     if matches!(
                         &expr,
-                        Expr::Ident { name, .. } if name == "new" || name == "make"
+                        Expr::Ident { name, .. } if name == "make" || name == "makes"
                     ) && self.peek().kind == TokenKind::Ident
                     {
                         let mark = self.cursor;

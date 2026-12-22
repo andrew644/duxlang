@@ -1,6 +1,6 @@
 package main
 
-// `List<T>` is the prelude's growable array: `make` and `del` through the
+// `List<T>` is the prelude's growable array: `makes` and `free` through the
 // hidden context, written in Dux, not built in.
 
 fn fill(xs: *List<i32>, n: i32) {

@@ -404,7 +404,7 @@ fn a_function_pointer_is_called_through_its_address() {
 
 #[test]
 fn the_context_frees_through_its_own_slot() {
-    let ir = build("package main\nfn main() { p := new(i32)\n free(p) }")
+    let ir = build("package main\nfn main() { p := make(i32)\n free(p) }")
         .expect("builds")
         .ir_text();
     assert!(
@@ -1139,11 +1139,11 @@ fn a_view_of_bytes_and_text_are_one_view_said_twice() {
     let ir = build(
         "package main
 fn main() {
-    room := make(u8, 4)
+    room := makes(u8, 4)
     text := room as string
     back := text as []u8
     if back.len() > 2 { println(\"long\") }
-    del(room)
+    free(room)
 }",
     )
     .expect("builds")
@@ -1251,7 +1251,7 @@ fn an_allocating_function_carries_the_context_and_main_creates_one() {
     let ir = build(
         "package main
 fn spare() -> *i32 {
-    return new(i32)
+    return make(i32)
 }
 fn main() {
     p := spare()
@@ -1292,7 +1292,7 @@ fn quiet(x: i32) -> i32 {
     return x * 2
 }
 fn loud() -> *i32 {
-    return new(i32)
+    return make(i32)
 }
 fn main() {
     println($\"{}\", quiet(2))
@@ -1315,7 +1315,7 @@ fn main() {
 #[test]
 fn a_release_build_drops_the_debug_bookkeeping() {
     let ir = build_with(
-        "package main\nfn main() {\n    p := new(i32)\n    free(p)\n}\n",
+        "package main\nfn main() {\n    p := make(i32)\n    free(p)\n}\n",
         Options {
             opt_level: OptLevel::Balanced,
             debug_allocator: false,
@@ -1340,7 +1340,7 @@ fn a_release_build_drops_the_debug_bookkeeping() {
 
 #[test]
 fn the_debug_allocator_arms_a_guard_page_and_tabulates_every_block() {
-    let ir = build("package main\nfn main() {\n    p := new(i32)\n    free(p)\n}\n")
+    let ir = build("package main\nfn main() {\n    p := make(i32)\n    free(p)\n}\n")
         .expect("builds")
         .ir_text();
     assert!(
@@ -1370,9 +1370,9 @@ fn make_zeroes_the_block_it_hands_back() {
     let ir = build(
         "package main
 fn main() {
-    xs := make(i32, 4)
+    xs := makes(i32, 4)
     println($\"{}\", xs.len())
-    del(xs)
+    free(xs)
 }",
     )
     .expect("builds")
@@ -1391,7 +1391,7 @@ fn main() {
     outer := context
     {
         context = outer
-        p := new(i32)
+        p := make(i32)
         free(p)
     }
     println($\"{}\", 1)
@@ -1493,7 +1493,7 @@ fn main() {
     b := \"cd\"
     whole := a + b
     println(whole)
-    del(whole)
+    free(whole)
 }",
     )
     .expect("builds")
@@ -1600,7 +1600,7 @@ fn label(name: string) -> string {
 fn main() {
     text := label(\"dux\")
     println(text)
-    del(text)
+    free(text)
 }",
     )
     .expect("builds")
@@ -2155,7 +2155,7 @@ fn main_hands_its_context_down_to_an_allocating_package_function() {
     let ir = built_from(&[
         (
             "bld",
-            "fn build(n: usize) -> []u8 {\n    return make(u8, n)\n}\n",
+            "fn build(n: usize) -> []u8 {\n    return makes(u8, n)\n}\n",
         ),
         (
             "",

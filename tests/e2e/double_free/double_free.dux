@@ -9,7 +9,7 @@ package main
 // pointer is caught at the second free rather than in a later crash.
 
 fn main() {
-    p := new(i32)
+    p := make(i32)
     *p = 1
     free(p)
     free(p)

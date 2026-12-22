@@ -12,7 +12,7 @@ fn show(text: string) {
 }
 
 fn main() {
-    room := make(u8, 7)
+    room := makes(u8, 7)
     room[0] = 'd' as u8
     room[1] = 'u' as u8
     room[2] = 'x' as u8
@@ -33,5 +33,5 @@ fn main() {
     word := room[0..3] as string
     println($"cut={} {}", word.len(), word)
 
-    del(room)
+    free(room)
 }

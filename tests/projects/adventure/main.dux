@@ -15,5 +15,5 @@ fn main() {
     bound := z.compressBound(greet.twice(21) as c_ulong)
     println($"{word} bytes={}", word.bytes().len())
     println($"room={room} bound={}", bound)
-    del(word)
+    free(word)
 }

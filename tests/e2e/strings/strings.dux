@@ -46,7 +46,7 @@ fn main() {
     echo(c"arrives as bytes")
     report := describe(greeting, 3)
     println(report)
-    del(report)
-    del(whole)
-    del(loud)
+    free(report)
+    free(whole)
+    free(loud)
 }

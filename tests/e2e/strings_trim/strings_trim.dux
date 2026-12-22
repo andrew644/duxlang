@@ -21,7 +21,7 @@ fn main() {
     show("left:", strings.trim_left(padded))
     show("right:", strings.trim_right(padded))
 
-    blanks := make(u8, 6)
+    blanks := makes(u8, 6)
     blanks[0] = ' ' as u8
     blanks[1] = '\t' as u8
     blanks[2] = '\n' as u8
@@ -29,7 +29,7 @@ fn main() {
     blanks[4] = 11
     blanks[5] = 12
     show("blank:", strings.trim(blanks[0..6] as string))
-    del(blanks)
+    free(blanks)
     show("clean:", strings.trim("dux"))
     show("empty:", strings.trim(""))
 

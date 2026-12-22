@@ -5,7 +5,7 @@ package std.fs
 // boundary — the file is the feature, and the C library already speaks it.
 //
 // A `read` hands back a view of memory the context allocated; the caller's
-// `del` reclaims it, like every other string the language builds. The read
+// `free` reclaims it, like every other string the language builds. The read
 // keeps every byte the file holds — an embedded zero is a byte like any
 // other, and the length is what the read reported, not what a `strlen` would
 // stop at.
@@ -53,7 +53,7 @@ fn read(path: string) -> Option<string> {
         fclose(stream)
         return None
     }
-    room := make(u8, size as usize + 1)
+    room := makes(u8, size as usize + 1)
     if room.data() == 0 as rawptr {
         fclose(stream)
         return None
@@ -80,7 +80,7 @@ fn read_bytes(path: string) -> Option<[]u8> {
         fclose(stream)
         return None
     }
-    room := make(u8, size as usize + 1)
+    room := makes(u8, size as usize + 1)
     if room.data() == 0 as rawptr {
         fclose(stream)
         return None
@@ -136,7 +136,7 @@ fn join(one: string, two: string) -> string {
 
 // The directory the program is working in, as C says it.
 fn cwd() -> string {
-    room := make(u8, 4096)
+    room := makes(u8, 4096)
     if room.data() == 0 as rawptr {
         return ""
     }
@@ -149,7 +149,7 @@ fn cwd() -> string {
 // The directory the running program lives in, read off the machine. This
 // is the Linux `/proc`; the promise is only as wide as the kernel's.
 fn exe_dir() -> string {
-    room := make(u8, 4096)
+    room := makes(u8, 4096)
     if room.data() == 0 as rawptr {
         return ""
     }
@@ -226,7 +226,7 @@ impl Lines {
 
     fn destroy(self: *Lines) {
         self.parts.destroy()
-        del(self.whole)
+        free(self.whole)
     }
 }
 
@@ -248,15 +248,15 @@ fn read_lines(path: string) -> Option<Lines> {
 
 // Owned: all of stdin, in one string. The reads walk in 8 KiB steps until
 // the reader says the end, so a pipe of any length arrives whole. The answer
-// owns a block the caller frees with `del`.
+// owns a block the caller hands back with `free`.
 fn read_stdin() -> Option<string> {
     book := strings.Buffer.new()
-    step := make(u8, 8192)
+    step := makes(u8, 8192)
     done := false
     for !done {
         seen := read_fd(STDIN, step.data(), 8192)
         if seen < 0 {
-            del(step)
+            free(step)
             book.destroy()
             return None
         }
@@ -266,7 +266,7 @@ fn read_stdin() -> Option<string> {
             book.push(step[0..seen as usize] as string)
         }
     }
-    del(step)
+    free(step)
     return Some(book.text())
 }
 

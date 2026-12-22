@@ -752,11 +752,11 @@ fn primitive(name: &str) -> Option<Ty> {
 fn builtin_result(name: &str) -> Option<Ty> {
     match name {
         "print" | "println" => Some(Ty::Unit),
-        // Checked where the argument is a type: `new(i32)` is not a call with
+        // Checked where the argument is a type: `make(i32)` is not a call with
         // a value argument, so the shape is picked apart before this.
-        "new" => Some(Ty::Ptr),
-        "make" => Some(Ty::Opaque),
-        "free" | "del" => Some(Ty::Unit),
+        "make" => Some(Ty::Ptr),
+        "makes" => Some(Ty::Opaque),
+        "free" => Some(Ty::Unit),
         // `hash` reads a value's bits, which is what a generic key needs
         // before any type an `impl` can name exists. What counts as hashable
         // is the lowering's question, per concrete type.
@@ -4336,13 +4336,13 @@ impl<'a> Checker<'a> {
                 let _ = self.infer(value);
                 self.resolve_type(target)
             }
-            // A type names nothing to read: only `new` and `make` take one,
+            // A type names nothing to read: only `make` and `makes` take one,
             // and they answer with the memory they reserved.
             Expr::TypeLit { ty, span } => {
                 let _ = self.resolve_type(ty);
                 self.error(
                     code::TYPE_MISMATCH,
-                    "a type is only welcome after `new` or `make`",
+                    "a type is only welcome after `make` or `makes`",
                     *span,
                 );
                 Ty::Opaque
@@ -4835,20 +4835,20 @@ impl<'a> Checker<'a> {
         diagnostic
     }
 
-    /// `new(T)` and `make(T, n)` name a type, not a value: the first argument
-    /// must be a type, `new` takes nothing else and `make` one length, and
-    /// what `make` counts must be counted in numbers.
+    /// `make(T)` and `makes(T, n)` name a type, not a value: the first
+    /// argument must be a type, `make` takes nothing else and `makes` one
+    /// length, and what `makes` counts must be counted in numbers.
     fn allocation_call(&mut self, name: &str, args: &[Expr], span: Span) -> Ty {
-        let wants = if name == "new" { 1 } else { 2 };
+        let wants = if name == "make" { 1 } else { 2 };
         if args.len() != wants {
             self.report(
                 span,
                 Diagnostic::error(
                     code::WRONG_ARITY,
-                    if name == "new" {
-                        "`new` wants exactly one type: what to allocate".to_string()
+                    if name == "make" {
+                        "`make` wants exactly one type: what to allocate".to_string()
                     } else {
-                        "`make` wants a type and a length: what to allocate and how many"
+                        "`makes` wants a type and a length: what to allocate and how many"
                             .to_string()
                     },
                 ),
@@ -4889,7 +4889,7 @@ impl<'a> Checker<'a> {
                 return Ty::Opaque;
             }
         };
-        if name == "make" {
+        if name == "makes" {
             if args.len() != 2 {
                 for argument in args.iter().skip(1) {
                     let _ = self.infer(argument);
@@ -4915,7 +4915,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`make` counts elements, and `{}` is not a number",
+                            "`makes` counts elements, and `{}` is not a number",
                             length.name()
                         ),
                     ),
@@ -4926,9 +4926,10 @@ impl<'a> Checker<'a> {
         Ty::Targeted(Box::new(element))
     }
 
-    /// `free` gives back what `new` took and `del` what `make` took; a
-    /// program that hands either something else — or more than one thing —
-    /// hears about it before anything runs.
+    /// `free` gives back one owner — the pointer `make` answered with, the
+    /// run `makes` answered with, or the bytes a text operation built; a
+    /// program that hands it something else, or more than one thing, hears
+    /// about it before anything runs.
     fn release_call(&mut self, name: &str, args: &[Expr], span: Span) -> Ty {
         if args.len() != 1 {
             self.report(
@@ -4950,22 +4951,17 @@ impl<'a> Checker<'a> {
         // A type the checker could not work out — across a module boundary,
         // most likely — is no licence to complain: the release is refused
         // where the types are known and kept quiet where they are not.
-        let fits = match name {
-            "free" => matches!(held, Ty::Ptr | Ty::Targeted(_) | Ty::Opaque),
-            _ => matches!(held, Ty::Slice(_) | Ty::Ptr | Ty::Str | Ty::Opaque),
-        };
+        let fits = matches!(
+            held,
+            Ty::Ptr | Ty::Targeted(_) | Ty::Slice(_) | Ty::Str | Ty::Opaque
+        );
         if !fits {
             self.report(
                 args[0].span(),
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
                     format!(
-                        "`{name}` gives back {}, and `{}` holds none",
-                        if name == "free" {
-                            "what `new` allocated"
-                        } else {
-                            "what `make` or a string operation allocated"
-                        },
+                        "`free` gives back what `make`, `makes` or a text operation allocated, and `{}` holds none",
                         held.name()
                     ),
                 ),
@@ -4984,12 +4980,12 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let Some(name) = &name {
-            // `new(T)` and `make(T, n)` name a type, not a value, so their
+            // `make(T)` and `makes(T, n)` name a type, not a value, so their
             // result is known without checking the first argument.
-            if matches!(name.as_str(), "new" | "make") && !self.functions.contains_key(name) {
+            if matches!(name.as_str(), "make" | "makes") && !self.functions.contains_key(name) {
                 return self.allocation_call(name, args, span);
             }
-            if matches!(name.as_str(), "free" | "del") && !self.functions.contains_key(name) {
+            if name == "free" && !self.functions.contains_key(name) {
                 return self.release_call(name, args, span);
             }
             let named = self.at_home(name, |spelling| {

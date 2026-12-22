@@ -87,10 +87,9 @@ pub fn resolve_imports(program: &mut Program, imports: &Imports) -> Resolution {
 pub const UNIVERSE: &[&str] = &[
     "print",
     "println",
-    "new",
     "make",
+    "makes",
     "free",
-    "del",
     "hash",
     "context",
     "assert",

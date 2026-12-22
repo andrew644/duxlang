@@ -1,0 +1,8 @@
+//@expect-error E0201
+//@stderr `make` wants a type to allocate, and this is a value
+package main
+
+fn main() {
+    p := make(5)
+    println("never")
+}

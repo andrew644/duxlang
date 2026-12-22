@@ -5,7 +5,7 @@ package main
 // so this prints no report.
 
 fn main() {
-    kept := new(i32)
+    kept := make(i32)
     *kept = 7
     println($"release build={} and no leak report", *kept)
 }

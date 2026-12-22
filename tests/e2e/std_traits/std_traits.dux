@@ -45,20 +45,20 @@ fn main() {
     for at < board.len() {
         one := board[at].show()
         print($" {one}")
-        del(one)
+        free(one)
         at += 1
     }
     println("")
     least := board[0].show()
     println($"{} {least}", sort.is_sorted_ascending(board))
-    del(least)
+    free(least)
 
     // The least and the greatest, by the same `less`.
     low := search.min(board).unwrap().show()
     high := search.max(board).unwrap().show()
     println($"least {low}, greatest {high}")
-    del(low)
-    del(high)
+    free(low)
+    free(high)
 
     // A slice in order is a place to search: `7` is the middle score, and the
     // two bounds say how many sit below it.

@@ -931,7 +931,7 @@ enum Deferred {
         hidden_context: bool,
         span: Span,
     },
-    /// `defer free(p)` and `defer del(s)`: the memory is handed back at the
+    /// `defer free(p)` and `defer free(xs)`: the memory is handed back at the
     /// end of the function, through the context of the `defer`.
     Release {
         slot: (DuxType, PointerValue<'static>),
@@ -2988,7 +2988,7 @@ impl Emitter {
         hash
     }
 
-    /// `new`, `make`, `free` and `del` reach the allocator through the hidden
+    /// `make`, `makes` and `free` reach the allocator through the hidden
     /// context. Their first argument names a type, which is not a value the
     /// lowering can otherwise evaluate.
     /// Bytes from the current context's allocator. The count is in bytes; the
@@ -3016,24 +3016,26 @@ impl Emitter {
         }
         let location = self.location(args.first().map_or(span, Expr::span));
         match name {
-            "new" => {
+            "make" => {
                 let element = self.type_argument(args.first(), name)?;
                 let llvm = element.llvm(self.context);
                 let size = self.size_of(llvm)?;
                 let align = self.alignment_of(llvm);
                 let pointer =
                     self.call_alloc(args.first()?.span(), size, align as u64, location)?;
+                let zero = self.context.i8_type().const_zero();
+                let _ = self.builder.build_memset(pointer, align, zero, size);
                 Some(Typed {
                     core: Core::Ptr(pointer),
                     ty: self.pointer_to(element),
                 })
             }
-            "make" => {
+            "makes" => {
                 if args.len() != 2 {
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::WRONG_ARITY,
-                            "`make` takes a type and a length".to_string(),
+                            "`makes` takes a type and a length".to_string(),
                         )
                         .with_span(span),
                     );
@@ -3042,7 +3044,7 @@ impl Emitter {
                 let element = self.type_argument(args.first(), name)?;
                 let count = self.expr(module, &args[1], Some(DuxType::I64))?;
                 let Some(count) = count.int_value() else {
-                    self.unsupported(args[1].span(), "a non-integer length for `make`");
+                    self.unsupported(args[1].span(), "a non-integer length for `makes`");
                     return None;
                 };
                 let llvm = element.llvm(self.context);
@@ -3056,17 +3058,15 @@ impl Emitter {
             }
             "free" => {
                 let value = self.expr(module, args.first()?, None)?;
-                let Some(pointer) = value.pointer_value() else {
-                    self.unsupported(args[0].span(), "`free` of something that is not a pointer");
-                    return None;
-                };
-                self.call_free(span, pointer);
-                Some(Typed::void())
-            }
-            "del" => {
-                let value = self.expr(module, args.first()?, None)?;
+                if let Some(pointer) = value.pointer_value() {
+                    self.call_free(span, pointer);
+                    return Some(Typed::void());
+                }
                 let Some((pointer, _)) = self.slice_parts(value) else {
-                    self.unsupported(args[0].span(), "`del` of something that is not a slice");
+                    self.unsupported(
+                        args[0].span(),
+                        "`free` of something that is neither a pointer nor a view",
+                    );
                     return None;
                 };
                 self.call_free(span, pointer);
@@ -3076,7 +3076,7 @@ impl Emitter {
         }
     }
 
-    /// The type named as a builtin's first argument, as in `new(Vec3)`.
+    /// The type named as a builtin's first argument, as in `make(Vec3)`.
     fn type_argument(&mut self, argument: Option<&Expr>, name: &str) -> Option<DuxType> {
         if let Some(Expr::TypeLit { ty, span }) = argument {
             return match self.type_of(ty) {
@@ -5519,7 +5519,7 @@ impl Emitter {
             self.defer_write(module, name, args, span);
             return;
         }
-        if name == "free" || name == "del" {
+        if name == "free" {
             let Some(value) =
                 self.expr(module, args.first().unwrap_or(&Expr::Error { span }), None)
             else {
@@ -10871,7 +10871,7 @@ impl Emitter {
         }
         // The allocation builtins belong to the prelude, so a program that
         // declares its own `make` wins.
-        if matches!(name, "new" | "make" | "free" | "del") && !self.functions.contains_key(name) {
+        if matches!(name, "make" | "makes" | "free") && !self.functions.contains_key(name) {
             return self.memory_builtin(module, name, args, span);
         }
         if name == "hash" && !self.functions.contains_key(name) {
@@ -12781,7 +12781,7 @@ fn expression_name(expr: &Expr) -> &'static str {
 /// `allocation_analysis` walks them.
 #[derive(Default)]
 struct Scan {
-    /// A call to `new`, `make`, `free` or `del`, or a `+` that joins text.
+    /// A call to `make`, `makes` or `free`, or a `+` that joins text.
     allocates: bool,
     /// A read or rebinding of `context`.
     reads_context: bool,
@@ -12946,7 +12946,7 @@ impl Scan {
                 }
                 match callee.as_ref() {
                     Expr::Ident { name, .. }
-                        if matches!(name.as_str(), "new" | "make" | "free" | "del") =>
+                        if matches!(name.as_str(), "make" | "makes" | "free") =>
                     {
                         self.allocates = true;
                     }

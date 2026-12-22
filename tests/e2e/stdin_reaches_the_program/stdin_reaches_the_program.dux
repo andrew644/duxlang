@@ -10,7 +10,7 @@ extern "C" {
 }
 
 fn main() {
-    room := make(u8, 4096)
+    room := makes(u8, 4096)
     seen := read(0, room.data(), 4095)
     if seen < 0 {
         println("nothing")
@@ -19,5 +19,5 @@ fn main() {
         text := room.data() as string
         println($"seen={} ends_newline={}", text.len(), text[text.len() - 1] == 10)
     }
-    del(room)
+    free(room)
 }

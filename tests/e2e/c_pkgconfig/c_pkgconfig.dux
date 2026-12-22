@@ -14,10 +14,10 @@ fn main() {
     text := "dux compresses through pkg-config, pkg-config, pkg-config"
     raw := text.bytes()
     room := z.compressBound(raw.len() as c_ulong)
-    packed := make(u8, room)
+    packed := makes(u8, room)
     size: c_ulong = room
     code := z.compress2((&packed[0]) as *c_uchar, &size, (&raw[0]) as *c_uchar, raw.len() as c_ulong, 6)
-    back := make(u8, raw.len())
+    back := makes(u8, raw.len())
     whole: c_ulong = raw.len() as c_ulong
     code2 := z.uncompress((&back[0]) as *c_uchar, &whole, (&packed[0]) as *c_uchar, size)
     same := code == 0 && code2 == 0 && whole == raw.len() as c_ulong
@@ -29,6 +29,6 @@ fn main() {
         }
     }
     println($"code={} {} bytes back={} whole={}", code, code2, whole, same)
-    del(packed)
-    del(back)
+    free(packed)
+    free(back)
 }

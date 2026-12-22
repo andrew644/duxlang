@@ -9,7 +9,7 @@ package main
 // the heap around it.
 
 fn main() {
-    p := new(i64)
+    p := make(i64)
     *p = 1
     far := (p as *i64) + 512
     *far = 7

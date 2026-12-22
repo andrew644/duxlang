@@ -13,13 +13,13 @@ fn bump(p: *i32) {
 }
 
 fn main() {
-    single := new(i32)
+    single := make(i32)
     *single = 21
     bump(single)
-    println($"through new={}", *single)
+    println($"through make={}", *single)
     free(single)
 
-    point := new(Point)
+    point := make(Point)
     point.x = 3
     point.y = 4
     point.z = 5

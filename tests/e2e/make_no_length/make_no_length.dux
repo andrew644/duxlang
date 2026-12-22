@@ -1,8 +1,0 @@
-//@expect-error E0112
-//@stderr `make` wants a type and a length: what to allocate and how many
-package main
-
-fn main() {
-    xs := make(i32)
-    println("never")
-}

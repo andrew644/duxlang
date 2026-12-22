@@ -395,7 +395,7 @@ struct HashMap<K: Key + Eq, V> {
 
 impl HashMap<K, V> {
     fn new() -> HashMap<K, V> {
-        return HashMap<K, V> { keys: make(K, 16), values: make(V, 16), used: make(bool, 16), count: 0 }
+        return HashMap<K, V> { keys: makes(K, 16), values: makes(V, 16), used: makes(bool, 16), count: 0 }
     }
 
     fn len(self) -> usize {
@@ -407,9 +407,9 @@ impl HashMap<K, V> {
     }
 
     // Owned: the keys in slot order, which is neither sorted nor stable across
-    // a rehash — it is for walking, not for a pinned order. The caller `del`s.
+    // a rehash — it is for walking, not for a pinned order. The caller frees it.
     fn keys(self) -> []K {
-        out := make(K, self.count)
+        out := makes(K, self.count)
         at: usize = 0
         seen: usize = 0
         for seen < self.used.len() {
@@ -422,9 +422,9 @@ impl HashMap<K, V> {
         return out
     }
 
-    // Owned: the values in the same slot order as `keys`. The caller `del`s.
+    // Owned: the values in the same slot order as `keys`. The caller frees them.
     fn values(self) -> []V {
-        out := make(V, self.count)
+        out := makes(V, self.count)
         at: usize = 0
         seen: usize = 0
         for seen < self.used.len() {
@@ -470,9 +470,9 @@ impl HashMap<K: Key + Eq, V> {
     }
 
     fn destroy(self: *HashMap<K, V>) {
-        del(self.keys)
-        del(self.values)
-        del(self.used)
+        free(self.keys)
+        free(self.values)
+        free(self.used)
         self.keys = self.keys[0..0]
         self.values = self.values[0..0]
         self.used = self.used[0..0]
@@ -541,9 +541,9 @@ impl HashMap<K: Key + Eq, V> {
         keys := self.keys
         values := self.values
         used := self.used
-        self.keys = make(K, span)
-        self.values = make(V, span)
-        self.used = make(bool, span)
+        self.keys = makes(K, span)
+        self.values = makes(V, span)
+        self.used = makes(bool, span)
         self.count = 0
         at: usize = 0
         for at < used.len() {
@@ -552,13 +552,13 @@ impl HashMap<K: Key + Eq, V> {
             }
             at += 1
         }
-        del(keys)
-        del(values)
-        del(used)
+        free(keys)
+        free(values)
+        free(used)
     }
 }
 
-// `List<T>` is a growable array written against the context: the storage comes from `make` and goes back with `del`, and nothing
+// `List<T>` is a growable array written against the context: the storage comes from `makes` and goes back with `free`, and nothing
 // here is a builtin.
 struct List<T> {
     items: []T,
@@ -567,7 +567,7 @@ struct List<T> {
 
 impl List<T> {
     fn new() -> List<T> {
-        return List<T> { items: make(T, 8), count: 0 }
+        return List<T> { items: makes(T, 8), count: 0 }
     }
 
     fn len(self) -> usize {
@@ -625,7 +625,7 @@ impl List<T> {
     // program saying it is done, and using the `List` after is the program's
     // mistake to make.
     fn destroy(self: *List<T>) {
-        del(self.items)
+        free(self.items)
         self.items = self.items[0..0]
         self.count = 0
     }
@@ -717,13 +717,13 @@ impl List<T> {
         for room < needed {
             room *= 2
         }
-        taller := make(T, room)
+        taller := makes(T, room)
         at: usize = 0
         for at < self.count {
             taller[at] = self.items[at]
             at += 1
         }
-        del(self.items)
+        free(self.items)
         self.items = taller
     }
 }

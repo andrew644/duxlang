@@ -1,0 +1,8 @@
+//@expect-error E0112
+//@stderr `makes` wants a type and a length: what to allocate and how many
+package main
+
+fn main() {
+    xs := makes(i32)
+    println("never")
+}

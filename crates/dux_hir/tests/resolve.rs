@@ -211,8 +211,8 @@ fn main() {
     assert_eq!(
         codes(
             "fn main() {
-    new(i32)
-    make(i32, 4)
+    make(i32)
+    makes(i32, 4)
     println($\"{}\", 1)
 }
 "
@@ -719,11 +719,11 @@ fn an_impls_parameters_reach_its_method_bodies() {
 
 impl Buf<T> {
     fn one() -> Buf<T> {
-        return Buf<T> { data: new(T) }
+        return Buf<T> { data: make(T) }
     }
 
     fn many(n: usize) -> []T {
-        return make(T, n)
+        return makes(T, n)
     }
 }
 
@@ -746,7 +746,7 @@ fn a_name_that_is_not_an_impls_parameter_is_still_unknown_in_its_methods() {
 
 impl Buf<T> {
     fn one() -> Buf<T> {
-        return Buf<T> { data: new(Z) }
+        return Buf<T> { data: make(Z) }
     }
 }
 

@@ -6,7 +6,7 @@ package std.sort
 // method because a module cannot grow one.
 //
 // The sort is a stable bottom-up merge: runs of 1, 2, 4… merged into one
-// scratch span from the `context`, copied back each pass, and `del`'d before
+// scratch span from the `context`, copied back each pass, and freed before
 // the return. One allocation, one hand-back, no leak report, and no worst
 // case past `O(n log n)`. Stable means equal elements keep the order they
 // arrived in, which is what makes a second sort by another key meaningful.
@@ -27,9 +27,9 @@ fn sort<T>(xs: []T, before: fn(T, T) -> bool) {
     if xs.len() < 2 {
         return
     }
-    scratch := make(T, xs.len())
+    scratch := makes(T, xs.len())
     merge_up(xs, scratch, before)
-    del(scratch)
+    free(scratch)
 }
 
 // The slice in place, ordered by the type's own `Ord`. Any type that answers
@@ -38,15 +38,15 @@ fn sort_ascending<T: Ord>(xs: []T) {
     if xs.len() < 2 {
         return
     }
-    scratch := make(T, xs.len())
+    scratch := makes(T, xs.len())
     run_up(xs, scratch)
-    del(scratch)
+    free(scratch)
 }
 
 // Owned: a copy, in order — the callback form, so text and records can use
-// it too. The caller's `del` hands the block back.
+// it too. The caller's `free` hands the block back.
 fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
-    copy := make(T, xs.len())
+    copy := makes(T, xs.len())
     at: usize = 0
     for at < xs.len() {
         copy[at] = xs[at]
@@ -56,9 +56,9 @@ fn sorted<T>(xs: []T, before: fn(T, T) -> bool) -> []T {
     return copy
 }
 
-// Owned: a copy, in ascending order. The caller's `del` hands the block back.
+// Owned: a copy, in ascending order. The caller's `free` hands the block back.
 fn sorted_ascending<T: Ord>(xs: []T) -> []T {
-    copy := make(T, xs.len())
+    copy := makes(T, xs.len())
     at: usize = 0
     for at < xs.len() {
         copy[at] = xs[at]

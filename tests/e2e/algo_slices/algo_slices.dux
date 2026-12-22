@@ -59,7 +59,7 @@ fn show(label: string, xs: []i64) {
 
 fn main() {
     numbers: [i64; 8] = [4, 1, 7, 2, 7, 9, 3, 7]
-    nothing := make(i64, 0)
+    nothing := makes(i64, 0)
 
     three: [i64; 3] = [1, 2, 3]
     println($"sum={} product={}", algo.sum(&numbers), algo.product(&three))
@@ -111,13 +111,13 @@ fn main() {
     algo.rotate_left(&one, 3 as usize)
     show("one", &one)
 
-    hole := make(i64, 4)
+    hole := makes(i64, 4)
     algo.fill(hole, 6)
     show("filled", hole)
     short: [i64; 3] = [1, 2, 3]
     println($"copied={}", algo.copy_into(&short, hole[0..2]))
     show("overlapped", hole)
-    del(hole)
+    free(hole)
 
     lined: [i64; 7] = [1, 1, 2, 2, 2, 3, 4]
     kept := algo.dedup(&lined)
@@ -149,5 +149,5 @@ fn main() {
     println($"ragged={} last={}", ragged.len(), ragged.get(2).unwrap_or(nothing).len())
     ragged.destroy()
     book.destroy()
-    del(nothing)
+    free(nothing)
 }

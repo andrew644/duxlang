@@ -78,9 +78,9 @@ fn lighter(a: Weight, b: Weight) -> bool {
 }
 
 fn main() {
-    nothing := make(i64, 0)
+    nothing := makes(i64, 0)
     show("empty", nothing)
-    del(nothing)
+    free(nothing)
 
     one: [i64; 1] = [4]
     show("one", &one)

@@ -641,8 +641,8 @@ pub enum Expr {
         otherwise: Box<Expr>,
         span: Span,
     },
-    /// A type written where a value goes, and only `new` and `make` read
-    /// it: `make(Option<rawptr>, 4)` names a type, and the parser says so.
+    /// A type written where a value goes, and only `make` and `makes` read
+    /// it: `makes(Option<rawptr>, 4)` names a type, and the parser says so.
     TypeLit {
         ty: Type,
         span: Span,
