@@ -34,7 +34,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   `fn(A) -> B` slot — nor C — can receive, so it waits for the closure type and
   the fat `fn` the roadmap names.
 - **Concatenation temporaries are not reclaimed.** `a + b` and `$"{a} {b}"`
-  allocate from the context, and only what is bound can be `del`'d. An arena
+  allocate from the context, and only what is bound can be `free`'d. An arena
   behind the context — which is what the context is *for* — reclaims them in a
   block; the debug allocator reports them at exit instead.
 - **Guard pages guard the tail.** The debug allocator maps every block flush
@@ -899,6 +899,35 @@ and `an_unclosed_marked_text_names_the_marks_that_close_it.dux` pin the two
 refusals. The lexer's tests hold the reading — marks, lines, no escapes, the
 escape set `$"…"` now shares with `"…"` — and the parser's hold the marks
 through the formatter.
+
+## What changed this session — two words build memory, one gives it back (D55)
+
+Four words stood where three do now. `new` and `make` differed only in how
+many, `free` and `del` only in which shape the answer wore, so every caller
+carried two pairings that say nothing and a view released by the wrong word
+was a compiler message rather than a mistake.
+
+- **`make(T) -> *T`** builds one zeroed cell and answers with a pointer to
+  it; **`makes(T, n) -> []T`** builds `n` zeroed elements and answers with a
+  view over them. The type still stands in the first argument, which remains
+  the one argument read as a type rather than a value.
+- **`free(owner)` gives back the one owner it is handed** — the pointer, the
+  run, or the text an operation built. A number, a bool or a record holds
+  nothing to give back and is refused where it was written, as are two owners
+  written in one call.
+- **`del` is gone**, and with it the second release idiom: `defer free(x)`
+  is written wherever memory is owed, whatever shape it arrived in.
+- **The old words answer for themselves.** `new` and `del` are ordinary
+  names now, so a program that binds one for its own work is heard as
+  itself; a program that only calls one is answered where it stands, with
+  the word that replaces it named in its help.
+
+`one_free_answers_every_owner.dux` gives back a cell, a run and a joined text
+from one program and prints nothing on the way out;
+`new_and_del_are_answered_with_the_words_that_replace_them.dux` pins the two
+helps, and the resolver's tests that a program binding either word for itself
+is heard as itself. The whole corpus — the stdlib, the examples and the
+fixtures — speaks the three words.
 
 ## The editor's road
 

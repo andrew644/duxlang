@@ -44,11 +44,11 @@ type checker honest, and keeps two packages from solving the same problem two wa
 
 **R1 — a result is either a view or an owned value, and the function says which.**
 *View*: borrowed from an argument (or from a record you already hold), no allocation, must
-not be `del`'d. *Owned*: built from the `context` by this call, and you own it — `del` for a
+not be `free`'d. *Owned*: built from the `context` by this call, and you own it — `free` for a
 `string`/`[]T`, `destroy` for a `List`/`HashMap`/`Buffer`. The doc comment of every function
 that returns one starts with `View:` or `Owned:`. There is no third kind: no function hands
 back something it kept a reference to. A trait method that hands back a `string` is held to
-the same rule on *every* path: `del` refuses text that never came from the allocator, so an
+the same rule on *every* path: `free` refuses text that never came from the allocator, so an
 `impl` that allocates on one arm and returns a literal on the next leaves the caller nothing
 correct to do — which is why nothing in `std` shows a container (§5).
 
@@ -133,13 +133,13 @@ row below was measured with `duxc run` against the current build, not read off t
 | generic function taking a comparator: `fn pick<T>(xs: []T, before: fn(T, T) -> bool)`, called `pick<i32>(&xs, &below)` | probe: sorts in place, debug and release |
 | operators inside a generic body (`sum += xs[at]`, `xs[at] < xs[low]`) | probe: `sum<T>`, `smallest<T>` |
 | zero from an untyped literal in a generic body: `total: T = 0` | probe: `sum<i32>` |
-| `make(T, n)` / `del` inside a generic, returning `[]T` | probe: `copy_of<T>` |
+| `makes(T, n)` / `free` inside a generic, returning `[]T` | probe: `copy_of<T>` |
 | two type parameters, callback with both: `fn map_all<A, B>(xs: []A, into: *List<B>, turn: fn(A) -> B)` | probe: cross-package, inferred |
 | `if Some(v) := callback(v)` pattern condition inside a generic | probe: `keep_map<A, B>` |
 | package-qualified generic call with **inferred** arguments: `trans.map_all(xs, &out, &label)` | probe |
 | record containing a `List`, with methods, used across packages; `Option<Record>` matched with a pattern condition | probe |
 | tuple returns: `fn triple() -> (i64, i64, i64)`, `t.0` | probe |
-| field access through a **value** receiver of a generic record, and `make(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `make(B, self.count)` reported "`make` counts elements, and `<opaque>` is not a number" |
+| field access through a **value** receiver of a generic record, and `makes(T, n)` under it | fixed while writing `HashMap::keys` (§12.4): the checker typed a bare `self` as nothing, so `makes(B, self.count)` reported "`makes` counts elements, and `<opaque>` is not a number" |
 | `impl Result<T, E>` in the prelude, `panic(reason)` as the last arm of a `match` | probe: `is_ok`/`unwrap`/`unwrap_or`/`ok` |
 | `impl HashMap<K: Key + Eq, V>`: an `impl` that asks its key questions, and a generic `impl` of a trait over the type it holds | probe, and `tests/e2e/hashmap_keys/hashmap_keys.dux` |
 | a bounded parameter's methods are exactly its bounds', and the call decides which body runs: `sort.sort_ascending<T: Ord>` reading `xs[at].less(x)` | probe, and `tests/e2e/std_traits/std_traits.dux` |
@@ -244,8 +244,8 @@ impl List<T>
 
 impl HashMap<K, V>                          // the shape, which asks nothing of a key
     fn len(self) -> usize
-    fn keys(self) -> []K                    // Owned: a fresh span, caller `del`s
-    fn values(self) -> []V                  // Owned: a fresh span, caller `del`s
+    fn keys(self) -> []K                    // Owned: a fresh span, caller `free`s
+    fn values(self) -> []V                  // Owned: a fresh span, caller `free`s
 
 impl HashMap<K: Key + Eq, V>                // the lookups, which need a key that answers
     fn get_or(self, key: K, fallback: V) -> V
@@ -543,7 +543,7 @@ fn is_sorted_ascending<T: Ord>(xs: []T) -> bool
   (`&table`) with equal ease. There is no `List::sort` method (the orphan rule, §3.2), and
   the slice *is* the interface.
 * **Stable, always, both builds.** Bottom-up merge sort: runs of 1, 2, 4… merged into one
-  scratch span `make(T, xs.len())` from the `context`, copied back each pass, and `del`'d
+  scratch span `makes(T, xs.len())` from the `context`, copied back each pass, and `free`'d
   before the return — so a sort allocates once, frees once, and reports no leak. It is
   `O(n log n)` with no worst case, which matters more than the constant does here.
 * **Two bodies, not one wrapped in the other**, because neither half of the pair can be
@@ -680,8 +680,8 @@ honours them like it honours `//@args`.
 (`generic_method` → `read_body`) only asked the written type, and a value receiver is
 written as the bare word `self`, which names no type — so `self` was typed as nothing and
 every field of it came back opaque. It hid behind an opaque type that unifies with anything,
-until `make(T, n)` — the one place that inspects an argument's kind rather than unifying it —
-said `make counts elements, and <opaque> is not a number`.
+until `makes(T, n)` — the one place that inspects an argument's kind rather than unifying it —
+said `makes counts elements, and <opaque> is not a number`.
 
 * The checker now carries the record being instantiated and binds a bare `self` to it,
   pointed at or not exactly as the receiver was written. A pointer receiver already worked,
@@ -768,7 +768,7 @@ file compiles, runs, and its stdout is pinned.
 
 Every fixture runs in both the debug and the release build (the harness's release road), so
 an algorithm that differs under `-O2` is caught. Fixtures that build a `List` or a `string`
-`destroy`/`del` it, so the debug allocator's exit report stays silent — and `//@stderr
+`destroy`/`free` it, so the debug allocator's exit report stays silent — and `//@stderr
 empty`-style pinning catches a library function that leaks on the caller's behalf.
 
 ### 14.2 Rust-side tests
@@ -814,7 +814,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
 | package | why it will be asked for | shape it will take |
 |---|---|---|
 | `std/set` | "have I seen this cell" is half of day 6 | `HashSet<K>` over the prelude's probe, so `remove` learns what `HashMap::remove` learned |
-| `std/deque` | BFS without an `O(n²)` `pop(0)` | a ring over `make(T, n)` with head/tail, `push_back`/`pop_front` |
+| `std/deque` | BFS without an `O(n²)` `pop(0)` | a ring over `makes(T, n)` with head/tail, `push_back`/`pop_front` |
 | `std/grid` | the map is 2-D more often than not | `Grid<T> { cells: []T, width }`, `at(y, x)`, `neighbours(y, x, into)` — `algo.rows` is the seed |
 | `std/graph` | shortest path, flood fill, reachability | `bfs<K>(start, neighbours, visit)` and `dijkstra<K>(.., cost, into_distances)` over `HashMap<K, i64>`, all callbacks `#[no_context]` |
 | `std/path` | `join` has opinions, and Windows will arrive | separator as data, `normalize`, `extension` families moved out of `fs` |
@@ -838,7 +838,7 @@ Each step is one commit, green (`cargo test`, whole corpus, both builds) before 
    reports its own site); does the library's message also want a reason for `unwrap`, which
    only `expect` can carry?
 4. **`Lines` vs a second return value.** `read_lines` could return `Option<(string,
-   List<string>)>` — one owned text and one owned list, two `del`s instead of one
+   List<string>)>` — one owned text and one owned list, two `free`s instead of one
    `destroy`. The record is friendlier; the tuple is more honest about there being two
    owners. §7.2 chose the record.
 5. **Is `std/set` allowed to arrive early?** `HashSet` is the one missing collection that

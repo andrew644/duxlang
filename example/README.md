@@ -20,7 +20,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `sum_types/sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
 | `option_result/option_result.dux` | `Option`/`Result` as predeclared enums, per-function `E`, `if P := e`, `never` arms, `?`, the chain written `.?`, and `??` standing in for what nothing is held |
 | `pointers/pointers.dux` | non-null `*T`, `Option<*T>` as the only nullable, `for P := e`, `[]T` slices, `rawptr` |
-| `memory/memory.dux` | hidden `context`, `new`/`make`/`free`/`del`, arena rebinding, `#[no_context]`, `fn` pointers |
+| `memory/memory.dux` | hidden `context`, `make`/`makes`/`free`, arena rebinding, `#[no_context]`, `fn` pointers |
 | `control_flow/control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
 | `generics/generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `traits/traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
@@ -112,7 +112,7 @@ wrong.
 5. **`List<T>` / `HashMap<K, V>` as stdlib types** (with `context`), replacing the
    earlier `[dynamic]T` / `map[K]V` built-in-syntax default. Constructor
    `List<string>.new()` is clunky — candidates: `List::<string>.new()`,
-   `new_list(string)`, or make `new` a keyword operator: `new List<string>()`.
+   `make_list(string)`, or a keyword operator that builds one: `make List<string>()`.
 6. **Function pointer type** `fn(i32) -> i32` and taking one with `&f`.
    Alternative: keep Odin's `proc(i32) -> i32` for the *type*, since `fn` now
    declares functions.
