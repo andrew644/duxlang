@@ -887,7 +887,9 @@ impl<'a> Resolver<'a> {
         )
         .with_span(span)
         .with_label("not found in this scope");
-        if let Some(meant) = similar_name(name, self.reachable_names()) {
+        if let Some(saying) = retired_word(name) {
+            diagnostic = diagnostic.with_help(saying);
+        } else if let Some(meant) = similar_name(name, self.reachable_names()) {
             diagnostic = diagnostic.with_help(format!(
                 "a name that looks like `{name}` is in scope: `{meant}`"
             ));
@@ -1055,5 +1057,16 @@ fn callee_name(callee: &Expr) -> String {
     match callee {
         Expr::Ident { name, .. } => name.clone(),
         _ => "this expression".to_string(),
+    }
+}
+
+/// The words allocation used to answer with. Neither is reserved — a program
+/// that declares `new` or `del` for its own work is heard as itself — so this
+/// answers only the program that called the word and bound nothing.
+fn retired_word(name: &str) -> Option<&'static str> {
+    match name {
+        "new" => Some("there is no `new`: one cell is built by `make(T)`"),
+        "del" => Some("there is no `del`: any owner is given back by `free(x)`"),
+        _ => None,
     }
 }

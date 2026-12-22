@@ -153,6 +153,35 @@ fn a_misspelled_name_is_answered_with_the_name_it_reached_for() {
 }
 
 #[test]
+fn a_word_allocation_used_to_answer_with_says_the_word_that_replaced_it() {
+    let diagnostics = diagnose(
+        "fn main() {
+    cell := new(i32)
+    del(cell)
+}
+",
+    );
+    for (word, saying) in [
+        ("new", "there is no `new`: one cell is built by `make(T)`"),
+        (
+            "del",
+            "there is no `del`: any owner is given back by `free(x)`",
+        ),
+    ] {
+        let retired = diagnostics
+            .iter()
+            .find(|d| d.code == "E0110" && d.message.contains(word))
+            .unwrap_or_else(|| panic!("`{word}` is reported: {diagnostics:?}"));
+        assert_eq!(retired.help.as_deref(), Some(saying), "{retired:?}");
+    }
+    assert_eq!(
+        codes("fn del(x: i32) {}\n\nfn new(x: i32) -> i32 {\n    return x\n}\n\nfn main() {\n    del(new(1))\n}\n"),
+        Vec::<&'static str>::new(),
+        "a program that binds either word for its own work is heard as itself"
+    );
+}
+
+#[test]
 fn a_call_that_supplies_the_wrong_number_of_arguments_is_e0112() {
     let declares_add = "fn add(a: i32, b: i32) -> i32 {
     return a + b
