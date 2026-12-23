@@ -476,6 +476,32 @@ fn a_literal_that_does_not_fit_its_annotation_is_an_error() {
 }
 
 #[test]
+fn two_bools_compare_in_the_lattice() {
+    let ir = build(
+        "package main
+fn agree(a: bool, b: bool) -> bool {
+    return a == b
+}
+fn main() {
+    if agree(true, false) {
+        print(\"x\")
+    }
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    let body = ir
+        .split("\ndefine")
+        .find(|unit| unit.starts_with(" i1 @agree("))
+        .unwrap_or_else(|| panic!("`agree` is not in the module:\n{ir}"));
+    assert!(body.contains("icmp eq i1"), "{body}");
+    assert!(
+        !body.contains("call"),
+        "a comparison between two bools answers itself and calls nothing:\n{body}"
+    );
+}
+
+#[test]
 fn three_clause_for_lowers_to_cond_body_step_exit() {
     let ir = build("package main\nfn main() { for i := 0, i < 3, i += 1 { print(\"x\") } }")
         .expect("builds")

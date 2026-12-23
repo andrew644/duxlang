@@ -179,6 +179,12 @@ to types that implement the right trait.
 | `& \| ^ << >> ~` | `BitAnd<Rhs, Out>` `BitOr` `BitXor` `Shl` `Shr`, `Not` | `fn bit_and(self, rhs: Rhs) -> Out`, `fn not(self) -> Self` | ruling 3; the lattice answers whole numbers first and untouched (`&` on a float stays refused) |
 | unary `-` | `Neg` | `fn neg(self) -> Self` | out type fixed to `Self`: there is no sensible `-Vec3 -> f32` |
 
+`bool` belongs to the lattice for one pair of operators: `==` and `!=` between
+two `bool` values are checked and lowered by the compiler, and `Eq` is never
+looked for. That is what lets the prelude's `impl Eq for bool` say
+`return self == other` — the compiler's own comparison answers first, so the
+`impl` does not call itself. `<` and `&` on a `bool` stay refused.
+
 Rewriting: `a + b` where the lattice refuses lowers to `Add.add(a, b)` and
 is checked as a trait call; everything a trait call does (bound
 satisfaction `E0300`-style, monomorphised direct call in codegen) already

@@ -9434,6 +9434,12 @@ impl Emitter {
         if left.ty == DuxType::Str || right.ty == DuxType::Str {
             return self.text_binary(module, op, left, right, span);
         }
+        if left.ty == DuxType::Bool
+            && right.ty == DuxType::Bool
+            && matches!(op, BinaryOp::Eq | BinaryOp::NotEq)
+        {
+            return self.binary_typed(module, op, left, right, span);
+        }
         if !left.ty.is_numeric() || !right.ty.is_numeric() {
             let bad = if !left.ty.is_numeric() {
                 left.ty

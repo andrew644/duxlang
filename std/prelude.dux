@@ -101,10 +101,7 @@ impl Show for bool {
 
 impl Eq for bool {
     fn same(self, other: bool) -> bool {
-        if self {
-            return other
-        }
-        return !other
+        return self == other
     }
 }
 

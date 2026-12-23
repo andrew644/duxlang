@@ -1815,6 +1815,40 @@ fn main() {
 }
 
 #[test]
+fn two_bools_answer_to_be_the_same() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    left := true
+    right := false
+    same := left == right
+    apart := left != right
+    println(\"{same} {apart}\")
+}",
+    );
+    assert!(
+        diagnostics.is_empty(),
+        "`==` and `!=` between two bools are answered: {:?} were said",
+        diagnostics
+    );
+}
+
+#[test]
+fn two_bools_are_ordered_by_nothing() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    left := true
+    right := false
+    first := left < right
+    println(\"{first}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert_eq!(diagnostics[0].message, "there is no `<` on `bool` values");
+}
+
+#[test]
 fn a_bitwise_operator_on_bool_points_at_the_condition_operators() {
     let diagnostics = diagnose(
         "package main

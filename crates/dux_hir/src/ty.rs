@@ -2765,6 +2765,9 @@ impl<'a> Checker<'a> {
             self.mismatch(span, &left, &right);
             return Ty::Opaque;
         }
+        if left == Ty::Bool && right == Ty::Bool && matches!(op, BinaryOp::Eq | BinaryOp::NotEq) {
+            return Ty::Bool;
+        }
         if op.is_bitwise() {
             return self.bitwise_types(op, left, right, span);
         }
