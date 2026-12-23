@@ -1,0 +1,11 @@
+//@expect-error E0005
+//@stderr `namespace` is the word a C import used to answer to
+//@stderr c_import time {
+package main
+
+#[c_include("time.h")]
+namespace time;
+
+fn main() {
+    println("ok")
+}

@@ -15,7 +15,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `sum_types.dux` | compiles, runs; variants, payloads, guards, or-patterns, ranges and exhaustiveness all reach machine code, and the dispatch is the `switch` on the tag | — |
 | `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std.prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
-| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `namespace` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
+| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `c_import` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `link` and `pkg_config` entries reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
 | `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
@@ -119,8 +119,8 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   records, passing by value the way clang passes it, widened from an IEEE
   float for free and narrowed only by a written `as`. What waits: the
   owned-copy `to_cstr`.
-- **A header is a namespace of the program.** `#[c_include("time.h")] namespace
-  ctime;` hands the name to libclang, walks the declarations in the order the
+- **A header is a namespace of the program.** `c_import ctime { include:
+  "time.h", }` hands the name to libclang, walks the declarations in the order the
   preprocessed header presents them, and spells them as Dux text — which the
   normal parser then parses, so the importer's output is ordinary source and
   the checker knows nothing special about it. `typedef` chains resolve to

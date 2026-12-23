@@ -6,8 +6,9 @@ package main
 // spelled through other macros and through a function-like macro folds
 // to the one number C computes for it.
 
-#[c_include("chandles.h")]
-namespace ch;
+c_import ch {
+    include: "chandles.h",
+}
 
 fn main() {
     widgets := makes(ch.Widget, 3)

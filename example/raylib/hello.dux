@@ -1,7 +1,7 @@
 package main
 
 // The classic raylib starting screen, with no binding layer in between.
-// `#[c_include]` reads raylib.h through libclang and `#[c_pkgconfig]`
+// `c_import` reads raylib.h through libclang and `pkg_config`
 // asks pkg-config what it takes to link. The colors are the raylib 5.5
 // shapes — four `unsigned char`s, which is what `raylib.h` says today
 // and what the importer read, not what a 2021 tutorial said. Records
@@ -10,9 +10,10 @@ package main
 // call below that receives a `Vector2` from `GetMousePosition` is
 // ordinary Dux.
 
-#[c_include("raylib.h")]
-#[c_pkgconfig("raylib")]
-namespace rl;
+c_import rl {
+    include: "raylib.h",
+    pkg_config: "raylib",
+}
 
 fn main() {
     rl.InitWindow(800, 450, c"dux on raylib")

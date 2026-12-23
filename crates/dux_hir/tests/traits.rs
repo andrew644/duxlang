@@ -22,7 +22,7 @@ fn gathered(pieces: &[(&str, &str)]) -> Program {
             continue;
         }
         program.decls.push(Decl::Namespace(NamespaceDecl {
-            attributes: Vec::new(),
+            setup: Vec::new(),
             private: false,
             name: Ident {
                 name: name.to_string(),

@@ -59,7 +59,7 @@ pub mod code {
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";
-    /// Two `#[c_include]` namespaces that read the same headers, which spell
+    /// Two `c_import`s that read the same headers, which spell
     /// two distinct types for one C vocabulary.
     pub const DUPLICATE_C_IMPORT: &str = "W0002";
 }

@@ -39,7 +39,7 @@ impl Imports {
     }
 
     /// A word of this build answers to a namespace the program declares
-    /// itself — a `#[c_include]` namespace, which is a header spoken in Dux
+    /// itself — a `c_import` namespace, which is a header spoken in Dux
     /// rather than a package — so it is not a package word anywhere.
     pub fn aside(&mut self, word: &str) {
         self.held.remove(word);

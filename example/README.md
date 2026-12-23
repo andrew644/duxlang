@@ -24,7 +24,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `control_flow/control_flow.dux` | all loop forms, `loop`, ranges, a walk over a `next`, `if`/`match` as expressions, `defer` order |
 | `generics/generics.dux` | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `const N: usize` parameters |
 | `traits/traits.dux` | `trait` with a default body, `impl Trait for Type` for a record, a sum type and a built-in, a generic `impl`, bounds `T: Ord`, a call that spells its trait out, the four traits the prelude brings answered by hand, and a parameter written `impl Show` |
-| `c_interop/c_interop.dux` | `#[c_include] namespace ns;`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
+| `c_interop/c_interop.dux` | `c_import ns { include: "head.h", }`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
 | `bitwise/bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
 | `arguments/arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
 | `data_tables/data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
@@ -72,7 +72,7 @@ Decided across two review rounds, written down so a disagreement is easy to poin
     package's own word: inside `std.strings`, `strings.less(..)` is the function written there.
     A name is open unless it says `private`, which keeps it in the package that wrote
     it. `std` is the standard library's to give. A C header's declarations answer to a
-    `namespace`, written with the `#[c_include]` above it — there is no `mod` and no `pub` anymore,
+    `c_import` namespace, written with its setup in a block — there is no `mod` and no `pub` anymore,
     and an old one written in a file is answered with what to write now.
 16. **Statements end at a newline.** No semicolon is needed at the end of a line, and none is
     forbidden: `;` also ends a statement, and it is *required* between clauses that share one

@@ -19,7 +19,7 @@ Four headline features:
 1. **Rust-shaped sum types.** One `enum` keyword with per-variant payloads and `match`, plus
    `Option<T>` / `Result<T, E>` predeclared as ordinary enums. Optional and error handling are
    language-shaped, not stdlib-shaped.
-2. **Zig-style C interop.** `#[c_include("SDL2/SDL.h")] namespace sdl;` and the declarations are
+2. **Zig-style C interop.** `c_import sdl { include: "SDL2/SDL.h", }` and the declarations are
    *there* — no binding files, no committed codegen, no separate build step. Header-only
    libraries work.
 3. **Odin's implicit `context`.** `make`/`makes`/`free` and every allocating stdlib call take a
@@ -196,7 +196,7 @@ Summary of the surface (details and rationale in `example/README.md`):
 | strings | `"…"`, `r"…"`, `c"…"` (NUL-terminated), `$"…{}…{name}…"` interpolation — and a text wearing `#` marks (`r#"…"#`, `c#"…"#`, `$#"…"#`, `r##"…"##`, …) is written exactly as it reads, runs over lines and holds quotes, the count saying what closes it (D54); `+` allocates |
 | conversion | implicit iff lossless; otherwise `expr as T`, always written |
 | attributes | `#[repr(C)]`, `#[no_context]`, `#[cc("stdcall")]`, `#[link(name = "m")]`, `#[test]` |
-| C import | `#[c_include("h")] #[c_link("…")] #[c_flag("…")] namespace ns;` plus `extern "C" { … }` |
+| C import | `c_import ns { include: "h", link: "…", flag: "…", pkg_config: "…", define: "NAME" = "1", }` plus `extern "C" { … }` |
 | packages | `package game.render` at the top of the file · `import std.strings` · `import std.strings as text` · `private fn helper(…)` keeps a name inside the package that wrote it |
 | allocation | `make(T) -> *T` and `makes(T, n) -> []T`, both zeroed; `free(owner)` gives back the cell, the run or the text a building built (D55); `List<T>`/`HashMap<K, V>` in stdlib |
 | failure | `panic("…")` → print + trap; `Option::unwrap`, `Result::unwrap` panic |
@@ -445,9 +445,10 @@ package main
 
 import std.c
 
-#[c_include("SDL2/SDL.h")]
-#[c_pkgconfig("sdl2")]
-namespace sdl;
+c_import sdl {
+    include: "SDL2/SDL.h",
+    pkg_config: "sdl2",
+}
 
 fn main() {
     match sdl.SDL_Init(sdl.SDL_INIT_VIDEO) {            // c_int; the literal adapts to it
@@ -459,11 +460,12 @@ fn main() {
 
 ### 5.1 Mechanism
 
-1. `#[c_include("path")] namespace ns;` records a *lazy* import bound to a namespace. Nothing is
+1. `c_import ns { include: "path", .. }` records a *lazy* import bound to a namespace. Nothing is
    parsed at the declaration site.
 2. On the first use of a name under `ns`, the driver builds a synthetic translation unit —
-   `#include "path"` plus that namespace's accumulated `#[c_flag]` / `#[c_define]` /
-   `#[c_include]` entries — and runs **libclang** over it once per (header-set, flags) pair,
+   the namespace's accumulated `define` entries as `#define`, then its `include` entries as
+   `#include` — and runs **libclang** over it once per (header-set, flags) pair, with the
+   `flag` entries and the `pkg_config` compiler flags on the command line,
    caching the result in `.dux/cache/cimport/<hash>.bin`.
 3. Cursor walk (`CXCursor_inclusion` → `FunctionDecl`, `StructDecl`, `UnionDecl`,
    `EnumDecl`, `Typedef`, `Var`, macro through `clang_getPreprocessingResult`) normalises into
@@ -512,12 +514,13 @@ fn main() {
 ### 5.3 Build flags
 
 ```dux
-#[c_include("GL/gl.h")]
-#[c_link("GL")]
-#[c_flag("-DGL_GLEXT_PROTOTYPES")]
-#[c_define("GL_VERSION_4_6", "1")]
-#[c_pkgconfig("gl")]
-namespace gl;
+c_import gl {
+    include: "GL/gl.h",
+    link: "GL",
+    flag: "-DGL_GLEXT_PROTOTYPES",
+    define: "GL_VERSION_4_6" = "1",
+    pkg_config: "gl",
+}
 ```
 
 - Both per-namespace attributes **and** `dux.mod` `[cdeps]` with pkg-config, so a project can
@@ -651,7 +654,7 @@ tests/e2e/
   hello/hello.dux + hello.expected
   sum_types/sum_types.dux + sum_types.expected
   c_header_lib/c_header_lib.dux + c_header_lib.expected, with `cedge.h` beside the file that
-      names it in `#[c_include("cedge.h")]`
+      names it in `c_import edge { include: "cedge.h", }`
   c_imports/c_imports.dux + a `//@deps _packages` line, which says the packages under
       tests/e2e/_packages/ — `cns.doubling` and friends — are in this program
   _inputs/, a directory of program input that is nobody's program

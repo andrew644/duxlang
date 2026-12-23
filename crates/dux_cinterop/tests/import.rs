@@ -258,10 +258,20 @@ fn static_inline_reaches_the_module_through_a_wrapper() {
         text.contains("#[c_name(\"__duxw_mini_dux_twice\")] fn dux_twice(x: c_int) -> c_int"),
         "the declaration binds to the doorway, not the private name:\n{text}"
     );
-    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);
+    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &[], &decls);
     assert!(
         source.contains("int __duxw_mini_dux_twice(int __p0) { return (dux_twice)(__p0); }"),
         "the wrapper is what clang compiles:\n{source}"
+    );
+    let with_defines = dux_cinterop::c_source(
+        "mini",
+        &["mini.h".to_string()],
+        &[("MINI_ON".to_string(), "1".to_string())],
+        &decls,
+    );
+    assert!(
+        with_defines.starts_with("#define MINI_ON 1\n#include \"mini.h\"\n"),
+        "a define lands above the include, where a header can read it:\n{with_defines}"
     );
     assert!(
         !source.contains("__duxw_mini_dux_add"),
@@ -301,7 +311,7 @@ fn a_union_member_of_a_record_crosses_with_it() {
         text.contains("#[c_name(\"__duxw_mini_pixel_red\")] fn pixel_red(p: pixel) -> c_uint"),
         "a union by value travels through a wrapper, like any record:\n{text}"
     );
-    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);
+    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &[], &decls);
     assert!(
         source.contains("union pixel *__p0"),
         "the doorway opens the union with C's own spelling:\n{source}"

@@ -667,7 +667,7 @@ fn gathered(entry: &std::path::Path) -> (Program, Imports) {
         program
             .decls
             .push(dux_ast::Decl::Namespace(dux_ast::NamespaceDecl {
-                attributes: Vec::new(),
+                setup: Vec::new(),
                 private: false,
                 name: dux_ast::Ident { name: own, span },
                 decls: decls.clone(),

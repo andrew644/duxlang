@@ -5,8 +5,9 @@ package main
 // has to remember to link. The header *is* the library. And the widest
 // float C has — `long double` — crosses as `c_long_double`, whole.
 
-#[c_include("cedge.h")]
-namespace edge;
+c_import edge {
+    include: "cedge.h",
+}
 
 fn main() {
     println($"service={}", edge.cedge_service(2))

@@ -26,7 +26,7 @@ use dux_source::Span;
 /// even where the widths agree, so an LLP64 or a 32-bit `time_t` build is a
 /// type error rather than quietly wrong bytes. The widths are the host C
 /// ABI's — LP64 here — because a hand-written declaration says what the C
-/// says, and C on this machine means LP64. A future `#[c_include]` reads
+/// says, and C on this machine means LP64. A future `c_import` reads
 /// widths from clang instead of assuming them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CInt {

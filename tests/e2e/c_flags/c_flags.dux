@@ -4,8 +4,9 @@ package main
 // to keep: the flags are built by macros that cross from C, and the same
 // expression is computed twice — once by clang in `cf_ledger`, once here.
 
-#[c_include("cflags.h")]
-namespace cf;
+c_import cf {
+    include: "cflags.h",
+}
 
 fn main() {
     println($"read={cf.CF_READ} write={cf.CF_WRITE} low={cf.CF_LOW}")

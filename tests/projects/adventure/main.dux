@@ -1,13 +1,14 @@
 package main
 
 // The manifest found `greet` a directory away and vouched for zlib: no
-// per-module `#[c_pkgconfig]` is written below, yet the header is found,
+// per-module `pkg_config` is written below, yet the header is found,
 // the -D it asks for is said, and -lz reaches the link.
 
 import greet
 
-#[c_include("zlib.h")]
-namespace z;
+c_import z {
+    include: "zlib.h",
+}
 
 fn main() {
     word := greet.hello("adventure")

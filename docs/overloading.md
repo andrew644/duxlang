@@ -114,7 +114,7 @@ R4. **Diagnostics beat convenience.** When no candidate matches, the error
     ship.
 
 R5. **C interop is untouched.** `extern "C"` declarations and
-    `#[c_include]` imports are never overloaded — C has nothing to overload
+    `c_import` namespaces are never overloaded — C has nothing to overload
     — and no overload may be exported to C by its bare name. A mangled dux
     symbol must never collide with a plausible C symbol (see §6.3).
 

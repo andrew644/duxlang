@@ -63,13 +63,23 @@ pub fn wraps_record(function: &CFunction) -> bool {
             .any(|(_, ty)| returns_record(Some(ty)))
 }
 
-/// The C source: one include per header the reader was given, and one
-/// wrapper per wrappable definition. The wrappers are what `#[c_name]` on
-/// the spelled declaration points at. A namespace built from several
-/// headers compiles as one translation unit, so a definition two headers
-/// both reach is wrapped exactly once.
-pub fn c_source(namespace: &str, headers: &[String], decls: &[CDecl]) -> String {
+/// The C source: one define per promise the reader was given, then one
+/// include per header, then one wrapper per wrappable definition. The
+/// defines come first because a header reads them: `STB_IMAGE_IMPLEMENTATION`
+/// selects the definitions the header only carries when it is asked for.
+/// The wrappers are what `#[c_name]` on the spelled declaration points at.
+/// A namespace built from several headers compiles as one translation unit,
+/// so a definition two headers both reach is wrapped exactly once.
+pub fn c_source(
+    namespace: &str,
+    headers: &[String],
+    defines: &[(String, String)],
+    decls: &[CDecl],
+) -> String {
     let mut out = String::new();
+    for (name, value) in defines {
+        out.push_str(&format!("#define {name} {value}\n"));
+    }
     for header in headers {
         out.push_str(&format!("#include \"{header}\"\n"));
     }

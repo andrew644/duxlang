@@ -7,26 +7,30 @@ import std.c
 // translation unit is compiled (definitions included), so `static inline`
 // functions and header-only libraries are usable, not skipped.
 
-#[c_include("stdio.h")]
-#[c_include("string.h")]
-#[c_include("stdlib.h")]
-#[c_link("c")]
-namespace cs;
+c_import cs {
+    include: "stdio.h",
+    include: "string.h",
+    include: "stdlib.h",
+    link: "c",
+}
 
-#[c_include("time.h")]
-namespace ctime;
+c_import ctime {
+    include: "time.h",
+}
 
 // The header behind the hand-written `glm_vec3_scale` declaration below:
 // a plain C definition the compiled translation unit carries into the
 // program. One `#include`, no library.
-#[c_include("glite.h")]
-namespace gl;
+c_import gl {
+    include: "glite.h",
+}
 
 // Header-only library: the define selects the one translation unit that emits
 // the definitions, exactly as it does in C.
-#[c_include("stb_image.h")]
-#[c_flag("-DSTB_IMAGE_IMPLEMENTATION")]
-namespace stb;
+c_import stb {
+    include: "stb_image.h",
+    flag: "-DSTB_IMAGE_IMPLEMENTATION",
+}
 
 // Escape hatch for the 2% the importer gets wrong, written in place: a manual
 // declaration with an explicit symbol name and library.

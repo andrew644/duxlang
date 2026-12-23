@@ -30,6 +30,18 @@ fn indent(level: usize) -> String {
     "  ".repeat(level)
 }
 
+fn dump_setup(entry: &CSetup) -> String {
+    match entry {
+        CSetup::Include { header, .. } => format!("include: \"{header}\""),
+        CSetup::Link { library, .. } => format!("link: \"{library}\""),
+        CSetup::Flag { flag, .. } => format!("flag: \"{flag}\""),
+        CSetup::PkgConfig { package, .. } => format!("pkg_config: \"{package}\""),
+        CSetup::Define { name, value, .. } => {
+            format!("define: \"{name}\" = \"{value}\"")
+        }
+    }
+}
+
 fn dump_attributes(attributes: &[Attribute]) -> String {
     attributes
         .iter()
@@ -190,15 +202,22 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out
         }
         Decl::Namespace(decl) => {
-            let head = format!(
-                "{}{}",
-                dump_attributes(&decl.attributes),
-                dump_private(decl.private)
-            );
-            if decl.decls.is_empty() {
-                return format!("{pad}{head}namespace {};\n", decl.name.name);
+            let marker = dump_private(decl.private);
+            if !decl.setup.is_empty() {
+                let mut out = format!("{pad}{marker}c_import {} {{\n", decl.name.name);
+                for entry in &decl.setup {
+                    out.push_str(&format!("{pad}  {},\n", dump_setup(entry)));
+                }
+                for inner in &decl.decls {
+                    out.push_str(&dump_decl(inner, level + 1));
+                }
+                out.push_str(&format!("{pad}}}\n"));
+                return out;
             }
-            let mut out = format!("{pad}{head}namespace {} {{\n", decl.name.name);
+            if decl.decls.is_empty() {
+                return format!("{pad}{marker}namespace {};\n", decl.name.name);
+            }
+            let mut out = format!("{pad}{marker}namespace {} {{\n", decl.name.name);
             for inner in &decl.decls {
                 out.push_str(&dump_decl(inner, level + 1));
             }

@@ -5,8 +5,9 @@ package main
 // holding one (the create info), and a function address returned by C and
 // called here (the loaded entry-point table).
 
-#[c_include("cback.h")]
-namespace cb;
+c_import cb {
+    include: "cback.h",
+}
 
 #[no_context]
 fn add_one(x: c_int) -> c_int {

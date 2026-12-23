@@ -1055,7 +1055,10 @@ pub struct TraitDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NamespaceDecl {
-    pub attributes: Vec<Attribute>,
+    /// What the `c_import` block promised: headers, libraries, flags, defines.
+    /// Empty for the namespaces a program gathers from its packages, which
+    /// are assembled by the driver and never written.
+    pub setup: Vec<CSetup>,
     pub private: bool,
     pub name: Ident,
     /// A `mod ns;` says the namespace exists and nothing else. The body of an
@@ -1063,6 +1066,29 @@ pub struct NamespaceDecl {
     /// name the import wrote.
     pub decls: Vec<Decl>,
     pub span: Span,
+}
+
+/// One line of a `c_import` block. The block is the whole C setup: nothing
+/// outside the braces reaches the header or the link.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CSetup {
+    Include { header: String, span: Span },
+    Link { library: String, span: Span },
+    Flag { flag: String, span: Span },
+    PkgConfig { package: String, span: Span },
+    Define { name: String, value: String, span: Span },
+}
+
+impl CSetup {
+    pub fn span(&self) -> Span {
+        match self {
+            CSetup::Include { span, .. }
+            | CSetup::Link { span, .. }
+            | CSetup::Flag { span, .. }
+            | CSetup::PkgConfig { span, .. }
+            | CSetup::Define { span, .. } => *span,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1128,10 +1154,12 @@ impl Decl {
             Decl::Enum(decl) => &decl.attributes,
             Decl::Const(decl) => &decl.attributes,
             Decl::Global(decl) => &decl.attributes,
-            Decl::Namespace(decl) => &decl.attributes,
             Decl::Trait(decl) => &decl.attributes,
             Decl::Extern(decl) => &decl.attributes,
-            Decl::TypeAlias(_) | Decl::Impl(_) | Decl::Error { .. } => &[],
+            Decl::Namespace(_)
+            | Decl::TypeAlias(_)
+            | Decl::Impl(_)
+            | Decl::Error { .. } => &[],
         }
     }
 }

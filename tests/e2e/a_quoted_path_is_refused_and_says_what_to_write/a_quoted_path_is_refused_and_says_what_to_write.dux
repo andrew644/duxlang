@@ -1,6 +1,6 @@
 //@expect-error E0005
 //@stderr there is no `mod` at top level
-//@stderr namespace time;
+//@stderr c_import time {
 package main
 
 mod "std/strings"

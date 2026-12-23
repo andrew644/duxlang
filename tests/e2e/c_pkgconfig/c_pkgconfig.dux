@@ -6,9 +6,10 @@ package main
 // own zlib (here, zlib-ng, with its `-DWITH_GZFILEOP`) is the one imported,
 // compiled against and linked.
 
-#[c_include("zlib.h")]
-#[c_pkgconfig("zlib")]
-namespace z;
+c_import z {
+    include: "zlib.h",
+    pkg_config: "zlib",
+}
 
 fn main() {
     text := "dux compresses through pkg-config, pkg-config, pkg-config"

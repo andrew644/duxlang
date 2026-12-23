@@ -5,13 +5,15 @@ package main
 // meant to import, and the other to read through it. The second door is
 // named where it is written, and one translation unit links once.
 
-#[c_include("zlib.h")]
-#[c_pkgconfig("zlib")]
-namespace z;
+c_import z {
+    include: "zlib.h",
+    pkg_config: "zlib",
+}
 
-#[c_include("zlib.h")]
-#[c_pkgconfig("zlib")]
-namespace z2;
+c_import z2 {
+    include: "zlib.h",
+    pkg_config: "zlib",
+}
 
 fn main() {
     room := z.compressBound(64)

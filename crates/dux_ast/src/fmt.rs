@@ -451,6 +451,18 @@ fn interpolation(printer: &Printer<'_>, parts: &[InterpolationPart], marks: u32)
     format!("${written}\"{body}\"{written}")
 }
 
+fn setup_text(entry: &CSetup) -> String {
+    match entry {
+        CSetup::Include { header, .. } => format!("include: \"{header}\""),
+        CSetup::Link { library, .. } => format!("link: \"{library}\""),
+        CSetup::Flag { flag, .. } => format!("flag: \"{flag}\""),
+        CSetup::PkgConfig { package, .. } => format!("pkg_config: \"{package}\""),
+        CSetup::Define { name, value, .. } => {
+            format!("define: \"{name}\" = \"{value}\"")
+        }
+    }
+}
+
 fn type_arguments(printer: &Printer<'_>, args: &[Type]) -> String {
     if args.is_empty() {
         return String::new();
@@ -654,10 +666,32 @@ impl Printer<'_> {
                 )
             }
             Decl::Namespace(decl) => {
-                let attributes = self.attributes_inline(&decl.attributes);
                 let marker = self.private(decl.private);
+                if !decl.setup.is_empty() {
+                    let rows = decl
+                        .setup
+                        .iter()
+                        .map(|entry| {
+                            (
+                                entry.span(),
+                                format!(
+                                    "{}{}{},\n",
+                                    leaf(entry.span(), level + 1),
+                                    pad(level + 1),
+                                    setup_text(entry)
+                                ),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let body = self.rows(&rows, level + 1);
+                    return format!(
+                        "{marker}c_import {} {{\n{body}{}{p}}}",
+                        decl.name.name,
+                        closing(decl.span.end(), level + 1)
+                    );
+                }
                 if decl.decls.is_empty() {
-                    return format!("{attributes}{marker}namespace {};", decl.name.name);
+                    return format!("{marker}namespace {};", decl.name.name);
                 }
                 let body = decl
                     .decls
@@ -670,7 +704,7 @@ impl Printer<'_> {
 ",
                     );
                 format!(
-                    "{attributes}{marker}namespace {} {{\n{body}\n{}{p}}}",
+                    "{marker}namespace {} {{\n{body}\n{}{p}}}",
                     decl.name.name,
                     closing(decl.span.end(), level + 1)
                 )
