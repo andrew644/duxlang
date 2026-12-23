@@ -998,7 +998,7 @@ fn missing_package(build: &Build, import: &Import) -> Diagnostic {
             .collect::<Vec<_>>()
             .join(", ");
         diagnostic = diagnostic.with_help(format!(
-            "a package's whole name is what an import writes: {said}"
+            "write the whole package name in the import. this build has {said}"
         ));
     } else {
         let said = names
