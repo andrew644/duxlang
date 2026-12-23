@@ -612,7 +612,7 @@ fn reserved_package(name: &str, span: Span) -> Diagnostic {
     )
     .with_span(span)
     .with_label("this file wrote that package name")
-    .with_help("only the standard library writes names under `std`; write yours under another")
+    .with_help("only the standard library writes names under `std`. write yours under another")
 }
 
 /// One file of a package, read and parsed.
@@ -1106,7 +1106,7 @@ fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArt
         if triple != &host && request.opt_level == dux_codegen::OptLevel::None {
             return Err(Failure::bare(vec![Diagnostic::error(
                 code::UNSUPPORTED_IN_BUILD,
-                format!("the debug runtime — guard pages, poison, `mmap` — belongs to `{host}`, not to `{triple}`"),
+                format!("the debug runtime (guard pages, poison, `mmap`) belongs to `{host}`, not to `{triple}`"),
             )
             .with_note("cross builds go `--release`: the release runtime asks the target only for `malloc` and `printf`")]));
         }
@@ -1688,7 +1688,7 @@ fn link(
             format!("cannot run the linker `{linker}`: {e}"),
         )
         .with_note(
-            "set DUX_LINKER to pick another linker; clang is the one this compiler asks for",
+            "set DUX_LINKER to pick another linker. clang is the one this compiler asks for",
         )])
     })?;
     if !status.success() {
@@ -1875,7 +1875,7 @@ fn fill_module(
             .with_span(module.name.span)
             .with_related(*first_span, "the first import of these headers is here")
             .with_help(
-                "two namespaces of one header spell two distinct types; let one package \
+                "two namespaces of one header spell two distinct types, so let one package \
                  hold the `#[c_include]` and the other `import` that module",
             ),
         );

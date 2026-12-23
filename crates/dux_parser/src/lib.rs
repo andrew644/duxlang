@@ -1517,7 +1517,7 @@ impl<'a> Parser<'a> {
                     Diagnostic::error(
                         CODE_EXPECTED_SEMICOLON,
                         format!(
-                            "this statement must be ended before {}",
+                            "this statement must end before {}",
                             token.kind.describe()
                         ),
                     )
@@ -2023,9 +2023,9 @@ impl<'a> Parser<'a> {
                     .with_span(start)
                     .with_label("this hole never closes")
                     .with_help(if reads_escapes {
-                        "a hole holds one expression between `{` and `}`; a `\"` written inside a hole ends the text, so a hole that holds one is written `$#\"…\"#`, and a brace written for itself is doubled: `{{`"
+                        "a hole holds one expression between `{` and `}`. a `\"` written inside a hole ends the text, so a hole that holds one is written `$#\"…\"#`. a brace written for itself is doubled: `{{`"
                     } else {
-                        "a hole holds one expression between `{` and `}`; a brace written for itself is doubled: `{{`"
+                        "a hole holds one expression between `{` and `}`. a brace written for itself is doubled: `{{`"
                     }),
                 );
                 plain.push_str(&inner[index..]);
@@ -3180,7 +3180,7 @@ impl<'a> Parser<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             CODE_UNEXPECTED_TOKEN,
-                            format!("`{spelled}::` is where a variant of it would be written"),
+                            format!("`{spelled}::` is where you write a variant of it"),
                         )
                         .with_span(token.span.merge(here.span)),
                     );
@@ -3503,7 +3503,7 @@ impl<'a> Parser<'a> {
             Diagnostic::error(CODE_UNSUPPORTED_YET, message)
                 .with_span(token.span)
                 .with_note(
-                    "the language allows this; this version of the compiler does not compile it yet",
+                    "the language allows this. this version of the compiler does not compile it yet",
                 ),
         );
     }

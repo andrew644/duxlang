@@ -139,7 +139,7 @@ fn main() {
     for n in tick { }
 }
 "#,
-        "whose `next()` answers `Option<T>`; this one answers `i32`",
+        "whose `next()` answers `Option<T>`, but this one answers `i32`",
     );
 }
 

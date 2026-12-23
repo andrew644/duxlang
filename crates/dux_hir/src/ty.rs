@@ -641,7 +641,7 @@ impl Coverage {
                     .join(", ")
             ))
             .with_help(format!(
-                "ensure every value is handled: add {}",
+                "make sure that every value is handled: add {}",
                 missing
                     .iter()
                     .map(|variant| format!("`{variant} => panic(\"not yet\")`"))
@@ -2127,7 +2127,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`??` stands in for an `Option` that holds nothing; a `{}` owes its failure a word",
+                            "`??` stands in for an `Option` that holds nothing, but a `{}` owes its failure a word",
                             name
                         ),
                     )
@@ -2646,7 +2646,7 @@ impl<'a> Checker<'a> {
                     format!("{context}: this results in nothing"),
                 )
                 .with_label("expected `bool`, found `()`")
-                .with_help("a condition answers `true` or `false`; write the test that was meant"),
+                .with_help("a condition answers `true` or `false`, so write the test that was meant"),
             );
             return;
         }
@@ -2685,8 +2685,8 @@ impl<'a> Checker<'a> {
                     ),
                 )
                 .with_help(format!(
-                    "a trait names the operations it gives; call what `{named}`'s bound names — \
-                     `{named}.method({})` — or write the operator into a trait of your own",
+                    "a trait names the operations it gives, so call what `{named}`'s bound names, \
+                     `{named}.method({})` for example, or write the operator into a trait of your own",
                     named
                 )),
             );
@@ -6069,7 +6069,7 @@ impl<'a> Checker<'a> {
                 )
                 .with_label("the call cannot say which `impl` it means")
                 .with_note(
-                    "two `impl`s answer one trait for one type through different arguments; \
+                    "two `impl`s answer one trait for one type through different arguments, so \
                      the call cannot say which one it means",
                 ),
             );
@@ -6150,7 +6150,7 @@ impl<'a> Checker<'a> {
                     )
                     .with_label("the call cannot say which `impl` it means")
                     .with_note(
-                        "one type may answer one trait through several arguments; \
+                        "one type may answer one trait through several arguments, so \
                          a dot-call cannot say which one it means",
                     ),
                 );
@@ -6730,7 +6730,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`for .. in` walks a value whose `next()` answers `Option<T>`; this one answers `{}`",
+                            "`for .. in` walks a value whose `next()` answers `Option<T>`, but this one answers `{}`",
                             other.name()
                         ),
                     )
@@ -6970,7 +6970,7 @@ impl<'a> Checker<'a> {
                         target.span(),
                         Diagnostic::error(
                             code::ASSIGN_TO_CONST,
-                            format!("`{root}` is a `const`; its fields cannot be assigned"),
+                            format!("`{root}` is a `const`, so you cannot assign to its fields"),
                         ),
                     );
                     return;

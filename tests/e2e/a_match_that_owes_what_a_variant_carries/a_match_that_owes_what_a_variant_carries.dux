@@ -1,6 +1,6 @@
 //@expect-error E0133
 //@stderr non-exhaustive patterns: `Status::Warn(_)`, `Status::Fail(false)` are not covered
-//@stderr ensure every value is handled: add `Status::Warn(_) => panic("not yet")` and `Status::Fail(false) => panic("not yet")`
+//@stderr make sure that every value is handled: add `Status::Warn(_) => panic("not yet")` and `Status::Fail(false) => panic("not yet")`
 package main
 
 enum Status {

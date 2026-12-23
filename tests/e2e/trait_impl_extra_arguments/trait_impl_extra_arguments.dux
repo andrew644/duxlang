@@ -1,5 +1,5 @@
 //@expect-error E0307
-//@stderr `Named` is written without parameters; `impl Named<string> for Cell` gives it arguments
+//@stderr `Named` is written without parameters, but `impl Named<string> for Cell` gives it arguments
 package main
 
 // A trait written without parameters has nothing for an `impl` to answer;

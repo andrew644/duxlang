@@ -705,7 +705,7 @@ impl ConstValue {
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
                             format!(
-                                "this array literal has {} values; the annotation wants {}",
+                                "this array literal has {} values, but the annotation wants {}",
                                 values.len(),
                                 info.len
                             ),
@@ -1639,7 +1639,7 @@ impl Emitter {
                 .with_span(span)
                 .with_label("the package keeps this name to itself")
                 .with_help(format!(
-                    "`{name}` is declared `private` in `{door}`; drop the `private` to let \
+                    "`{name}` is declared `private` in `{door}`, so drop the `private` to let \
                  another package reach it"
                 )),
         );
@@ -5151,7 +5151,7 @@ impl Emitter {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::ASSIGN_TO_CONST,
-                                format!("`{name}` is a `const`; it cannot be assigned"),
+                                format!("`{name}` is a `const`, so you cannot assign to it"),
                             )
                             .with_span(*target_span),
                         );
@@ -5175,7 +5175,7 @@ impl Emitter {
                             message,
                         )
                         .with_span(*target_span)
-                        .with_note("the checker reports undeclared names; this path only fires when codegen is driven directly"),
+                        .with_note("the checker reports undeclared names. this path only fires when codegen is driven directly"),
                     );
                     return;
                 }
@@ -5190,7 +5190,7 @@ impl Emitter {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::ASSIGN_TO_CONST,
-                                format!("`{root}` is a `const`; its fields cannot be assigned"),
+                                format!("`{root}` is a `const`, so you cannot assign to its fields"),
                             )
                             .with_span(target.span()),
                         );
@@ -6550,7 +6550,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "this array literal has {} values; the annotation wants {}",
+                            "this array literal has {} values, but the annotation wants {}",
                             elements.len(),
                             info.len
                         ),
@@ -6634,7 +6634,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "this repeated array has {} values; the annotation wants {}",
+                            "this repeated array has {} values, but the annotation wants {}",
                             count, info.len
                         ),
                     )
@@ -6713,7 +6713,7 @@ impl Emitter {
                         "cannot write through a `string`: its bytes are immutable".to_string(),
                     )
                     .with_span(base_span)
-                    .with_help("strings are immutable; make a `[]u8` if the bytes are yours"),
+                    .with_help("strings are immutable, so if the bytes are yours, make a `[]u8`"),
                 );
                 return None;
             }
@@ -8105,7 +8105,7 @@ impl Emitter {
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
                             format!(
-                                "`?` hands back a `{}`; this function carries a `{}`",
+                                "`?` hands back a `{}`, but this function carries a `{}`",
                                 bad.fields[0].1.name(),
                                 outer_bad.fields[0].1.name()
                             ),
@@ -8125,7 +8125,7 @@ impl Emitter {
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
                     format!(
-                        "`{}`::{failure} carries {} value(s); `{}`::{failure} takes {}",
+                        "`{}`::{failure} carries {} value(s), but `{}`::{failure} takes {}",
                         info.name,
                         bad.fields.len(),
                         outer.name,
@@ -8142,7 +8142,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`?` hands back a `{}`; this function carries a `{}`",
+                            "`?` hands back a `{}`, but this function carries a `{}`",
                             mine.name(),
                             wants.name()
                         ),
@@ -10288,7 +10288,7 @@ impl Emitter {
             Diagnostic::error(
                 code::LOSSY_CONVERSION,
                 format!(
-                    "a `{}` does not fit a `{}` for free; write `as {}` for the explicit conversion",
+                    "a `{}` does not fit a `{}` for free, so write `as {}` for the explicit conversion",
                     value.ty.key(),
                     to.key(),
                     to.key()
@@ -10681,7 +10681,7 @@ impl Emitter {
                                 )
                                 .with_span(span)
                                 .with_note(
-                                    "a trait says what many types can do; write `Type.method(..)` \\n                                     to say which",
+                                    "a trait says what many types can do, so write `Type.method(..)` to say which",
                                 ),
                             );
                             return Some(Typed::error());
@@ -12134,7 +12134,7 @@ impl Emitter {
             )
             .with_span(span)
             .with_note(
-                "the language allows this; this version of the compiler does not compile it yet",
+                "the language allows this. this version of the compiler does not compile it yet",
             ),
         );
     }

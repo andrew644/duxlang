@@ -865,7 +865,7 @@ impl<'a> Resolver<'a> {
                 )
                 .with_span(span)
                 .with_label("the call has not supplied this parameter yet")
-                .with_help("a default stands for what the call left out; it may name a constant, a global, or a call, but not another parameter"),
+                .with_help("a default stands for what the call left out. it may name a constant, a global, or a call, but not another parameter"),
             );
             return;
         }
@@ -995,7 +995,7 @@ impl<'a> Resolver<'a> {
                 .with_span(args[params].span())
                 .with_label(format!("unexpected argument #{}", params + 1))
                 .with_help(format!(
-                    "`{written}` takes only {}; leave the rest out",
+                    "`{written}` takes only {}, so leave the rest out",
                     dux_diag::counted(params, "argument")
                 ));
         }

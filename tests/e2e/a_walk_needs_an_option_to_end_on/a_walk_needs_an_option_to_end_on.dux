@@ -1,5 +1,5 @@
 //@expect-error E0201
-//@stderr whose `next()` answers `Option<T>`; this one answers `i32`
+//@stderr whose `next()` answers `Option<T>`, but this one answers `i32`
 package main
 
 struct Ticker {

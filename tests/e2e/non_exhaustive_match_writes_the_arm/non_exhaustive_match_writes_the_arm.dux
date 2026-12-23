@@ -1,5 +1,5 @@
 //@expect-error E0133
-//@stderr ensure every value is handled: add `Option::None => panic("not yet")`
+//@stderr make sure that every value is handled: add `Option::None => panic("not yet")`
 package main
 
 fn depth(o: Option<i32>) -> i32 {

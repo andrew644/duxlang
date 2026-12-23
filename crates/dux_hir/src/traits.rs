@@ -286,7 +286,7 @@ fn impl_block(
                     block.type_name.name
                 ),
             )
-            .with_note("a trait's arguments name the types an `impl` answers for; a generic `impl` has nothing to answer them with yet")
+            .with_note("a trait's arguments name the types an `impl` answers for, but a generic `impl` has nothing to answer them with yet")
             .with_span(block.span),
         );
         return;
@@ -298,12 +298,12 @@ fn impl_block(
                 code::TRAIT_ARGUMENTS,
                 if definition.params.is_empty() {
                     format!(
-                        "`{named}` is written without parameters; `impl {named}{spelled} for {}` gives it arguments",
+                        "`{named}` is written without parameters, but `impl {named}{spelled} for {}` gives it arguments",
                         block.type_name.name
                     )
                 } else {
                     format!(
-                        "`{named}` names {} {}, `impl {named}{spelled} for {}` gives {}",
+                        "`{named}` names {} {}, but `impl {named}{spelled} for {}` gives {}",
                         definition.params.len(),
                         if definition.params.len() == 1 {
                             "parameter"
