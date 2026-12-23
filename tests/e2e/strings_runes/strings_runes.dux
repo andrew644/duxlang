@@ -4,7 +4,7 @@ package main
 import std.strings
 
 // `for_each_rune` walks the text where it stands: no `[]rune` is built, so
-// there is nothing to `del` afterwards. The callback is `#[no_context]`, which
+// there is nothing to `free` afterwards. The callback is `#[no_context]`, which
 // means it cannot allocate — it keeps tallies in globals instead of printing.
 
 global seen: i64 = 0
@@ -42,9 +42,9 @@ fn main() {
         print($"{r} ")
     }
     println("")
-    del(spelled)
+    free(spelled)
 
-    short := make(u8, 4)
+    short := makes(u8, 4)
     short[0] = 'x' as u8
     short[1] = 0xE2
     short[2] = 0x82
@@ -60,15 +60,15 @@ fn main() {
         print($"{r} ")
     }
     println("")
-    del(limping)
+    free(limping)
 
-    stray := make(u8, 2)
+    stray := makes(u8, 2)
     stray[0] = 0x80
     stray[1] = 'z' as u8
     alone := stray[0..2] as string
     println($"bytes={} runes={}", alone.len(), strings.rune_count(alone))
     strings.for_each_rune(alone, &tally)
     println($"seen={} last={}", seen, last)
-    del(short)
-    del(stray)
+    free(short)
+    free(stray)
 }

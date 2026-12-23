@@ -12,14 +12,14 @@ fn main() {
     }
     println("")
     println($"{runes.len()}")
-    del(runes)
+    free(runes)
     empty := ""
     nothing := empty.runes()
     println($"{nothing.len()}")
-    del(nothing)
+    free(nothing)
     naive := "naïve".runes()
     println($"{naive[2]}")
-    del(naive)
+    free(naive)
     for b in text.bytes() {
         print($"{b} ")
     }
@@ -30,5 +30,5 @@ fn main() {
     } else {
         println($"{text.len()} bytes, {spellings.len()} runes")
     }
-    del(spellings)
+    free(spellings)
 }

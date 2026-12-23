@@ -15,10 +15,10 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `sum_types.dux` | compiles, runs; variants, payloads, guards, or-patterns, ranges and exhaustiveness all reach machine code, and the dispatch is the `switch` on the tag | — |
 | `option_result.dux` | self-contained and pinned end to end: the predeclared `Option`/`Result`, matches that remap one error type into another, and pattern conditions that bind payloads; `std.prelude` hands every program `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none` | — |
 | `generics.dux` | compiles, runs — `max<i32>`, `Pair<i32, string>`, `Either<string, i32>` matched, `zeros<4>()`, `sum(&[1, 2, 3])`, and `HashMap<string, i32>` with `insert`, `get(..).unwrap_or(..)` and `len`, the table and the method being prelude Dux | — |
-| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `namespace` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `#[c_link]` and `#[c_pkgconfig]` reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
+| `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `c_import` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `link` and `pkg_config` entries reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
-| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
+| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v # n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
 | `closures.dux` | compiles and runs: a `fn` written where a value goes — bound to a name, handed to a `fn` parameter, written inline for `sort` and `algo.map` — most of them written without their types, which the place they land in and the calls that reach them answer, a closure that reads a `global` and calls file-level functions, a closure written inside another, and the closure that reads a local of its own function answered where it was written | — |
 
 ## Deliberate runtime gaps today
@@ -34,7 +34,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   `fn(A) -> B` slot — nor C — can receive, so it waits for the closure type and
   the fat `fn` the roadmap names.
 - **Concatenation temporaries are not reclaimed.** `a + b` and `$"{a} {b}"`
-  allocate from the context, and only what is bound can be `del`'d. An arena
+  allocate from the context, and only what is bound can be `free`'d. An arena
   behind the context — which is what the context is *for* — reclaims them in a
   block; the debug allocator reports them at exit instead.
 - **Guard pages guard the tail.** The debug allocator maps every block flush
@@ -119,8 +119,8 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
   records, passing by value the way clang passes it, widened from an IEEE
   float for free and narrowed only by a written `as`. What waits: the
   owned-copy `to_cstr`.
-- **A header is a namespace of the program.** `#[c_include("time.h")] namespace
-  ctime;` hands the name to libclang, walks the declarations in the order the
+- **A header is a namespace of the program.** `c_import ctime { include:
+  "time.h", }` hands the name to libclang, walks the declarations in the order the
   preprocessed header presents them, and spells them as Dux text — which the
   normal parser then parses, so the importer's output is ordinary source and
   the checker knows nothing special about it. `typedef` chains resolve to
@@ -171,7 +171,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **A fixed array crosses the boundary whole.** A result and a parameter are
   the same story: the callee reads the array out of wherever it was standing
   and keeps a copy of its own in a slot, the caller builds it standing in a
-  slot of its own, so `zeros<4>() -> [f32; N]` answers, `total(xs: [i32; 3])`
+  slot of its own, so `zeros<4>() -> [f32, N]` answers, `total(xs: [i32, 3])`
   copies, and mutating a parameter leaves the caller's array alone. `&xs` is
   still how one goes by address, and a C declaration that would take one by
   value is refused, because C has no such thing.
@@ -323,8 +323,8 @@ debug and the release build.
 ## What changed this session — `const` and `global` arrays (D31)
 
 A fixed array is a value type, and file scope now treats it like one:
-`const WORDS: [u32; 3] = [1, 2, 3]`, `const HALVES: [f32; 4] = [0.5; 4]` and
-`global SCRATCH: [u8; 6] = [0; 6]` all declare, and `&WORDS` is a `[]u32`.
+`const WORDS: [u32, 3] = [1, 2, 3]`, `const HALVES: [f32, 4] = [0.5 # 4]` and
+`global SCRATCH: [u8, 6] = [0 # 6]` all declare, and `&WORDS` is a `[]u32`.
 This was `xudlib`'s `L-5`: its generated SPIR-V table is a `const` array of
 words handed to `vkCreateShaderModule` as a pointer, and until now the only
 way to carry those bytes was a generated C header.
@@ -899,6 +899,63 @@ and `an_unclosed_marked_text_names_the_marks_that_close_it.dux` pin the two
 refusals. The lexer's tests hold the reading — marks, lines, no escapes, the
 escape set `$"…"` now shares with `"…"` — and the parser's hold the marks
 through the formatter.
+
+## What changed this session — two words build memory, one gives it back (D55)
+
+Four words stood where three do now. `new` and `make` differed only in how
+many, `free` and `del` only in which shape the answer wore, so every caller
+carried two pairings that say nothing and a view released by the wrong word
+was a compiler message rather than a mistake.
+
+- **`make(T) -> *T`** builds one zeroed cell and answers with a pointer to
+  it; **`makes(T, n) -> []T`** builds `n` zeroed elements and answers with a
+  view over them. The type still stands in the first argument, which remains
+  the one argument read as a type rather than a value.
+- **`free(owner)` gives back the one owner it is handed** — the pointer, the
+  run, or the text an operation built. A number, a bool or a record holds
+  nothing to give back and is refused where it was written, as are two owners
+  written in one call.
+- **`del` is gone**, and with it the second release idiom: `defer free(x)`
+  is written wherever memory is owed, whatever shape it arrived in.
+- **The old words answer for themselves.** `new` and `del` are ordinary
+  names now, so a program that binds one for its own work is heard as
+  itself; a program that only calls one is answered where it stands, with
+  the word that replaces it named in its help.
+
+`one_free_answers_every_owner.dux` gives back a cell, a run and a joined text
+from one program and prints nothing on the way out;
+`new_and_del_are_answered_with_the_words_that_replace_them.dux` pins the two
+helps, and the resolver's tests that a program binding either word for itself
+is heard as itself. The whole corpus — the stdlib, the examples and the
+fixtures — speaks the three words.
+
+## What changed this session — a record field can carry what it stands for
+
+A record with a usual value for a field made every value write it, and the
+interesting difference between two values was buried under the fields that
+agree. A field can now be written with what it stands for, and a record
+value leaves that field out.
+
+- **`struct Counter { name: string = "counter", value: i64 = 0 }`.**
+  `Counter {}`, `Counter { value: 3 }` and `Counter { name: "named", value: 9 }`
+  are one record written three ways. A field written without a default is
+  still owed: leaving it out is answered where the value stands, by name.
+- **Any field may carry one.** A record value writes its fields by name, so
+  a default does not have to sit at the end of the list the way a parameter's
+  does.
+- **The value is made at the record value, for that value.** Nothing written
+  in a default is shared between two values, and a name inside one is read as
+  the record wrote it: a local of the same name where the value stands does
+  not steer it, the way a caller's local cannot steer a parameter's default.
+- **A default names the outside.** It may name a constant, a global, or a
+  call, but not another field of the same record — the value has not made
+  those yet. A variant's fields write no defaults (a variant carries what a
+  value hands it), and a `struct` written with type parameters takes none,
+  because a default must answer to the field's own type and a type parameter
+  has not been said yet.
+
+`struct_field_defaults.dux` builds a record with every field left out, one
+field left out, and none left out, and pins the words all three print.
 
 ## The editor's road
 

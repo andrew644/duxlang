@@ -1,8 +1,8 @@
 package tables.words
 
-const MAGIC: [u32; 3] = [0x07230203, 0x00010000, 0x00000000]
-const SCALED: [f32; 3] = [0.25, 0.5, 1.0]
-global WRITTEN: [u8; 4] = [0; 4]
+const MAGIC: [u32, 3] = [0x07230203, 0x00010000, 0x00000000]
+const SCALED: [f32, 3] = [0.25, 0.5, 1.0]
+global WRITTEN: [u8, 4] = [0 # 4]
 
 fn first() -> u32 {
     return MAGIC[0]

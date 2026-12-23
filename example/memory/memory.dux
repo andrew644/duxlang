@@ -19,13 +19,13 @@ fn build_labels(n: i32) -> []string {
 }
 
 fn main() {
-    single := new(i32)                // *i32   from context.allocator
+    single := make(i32)                // *i32   from context.allocator
     *single = 7
     defer free(single)
 
-    counts := make(i32, 4)            // []i32  zero initialised
+    counts := makes(i32, 4)            // []i32  zero initialised
     counts[0] = 1
-    defer del(counts)
+    defer free(counts)
 
     // Rebinding `context` redirects every later allocation in this block --
     // including stdlib calls and string concatenation -- into the arena.
@@ -44,7 +44,7 @@ fn main() {
         scratch := mem.Arena.new(1024)
         defer scratch.destroy()
         context = scratch.ctx()
-        bump := new(i64)          // gone when `scratch` is destroyed
+        bump := make(i64)          // gone when `scratch` is destroyed
         *bump = 1
         println($"scratch={*bump}")
     }

@@ -3,7 +3,7 @@ package main
 
 // `std/strings`: the questions a `string` answers, written in Dux against
 // `.len()`, byte indexing, `[a..b]`, `==` and `+`. `repeat` is one block
-// now, so the program that `del`s its answer owes the allocator nothing.
+// now, so the program that frees its answer owes the allocator nothing.
 
 import std.strings
 
@@ -20,5 +20,5 @@ fn main() {
     println($"contains={}", strings.contains("hello dux", "dux"))
     path := strings.repeat("ha", 3)
     println($"repeat={} {}", path, path.len())
-    del(path)
+    free(path)
 }

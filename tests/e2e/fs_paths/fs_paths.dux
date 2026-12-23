@@ -29,9 +29,9 @@ fn main() {
     slashed := one + "/"
     both := fs.join(slashed, two)
     println($"[{}] [{}]", plain, both)
-    del(plain)
-    del(both)
-    del(slashed)
+    free(plain)
+    free(both)
+    free(slashed)
     front := fs.join("", two)
     back := fs.join(one, "")
     println($"[{}] [{}]", front, back)

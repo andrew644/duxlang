@@ -3,7 +3,7 @@
 package main
 
 fn main() {
-    p := new(i32)
+    p := make(i32)
     free(p, p)
     println("never")
 }

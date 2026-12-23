@@ -153,7 +153,7 @@ fn main() {
     // What a caller may hand over without the function naming a type for it.
     loud := louder(3, "three")
     println(loud)
-    del(loud)
+    free(loud)
 
     // Nothing about an ordinary method changed: a type's own `impl` still
     // answers by the plain name, and a trait reaches the same type beside it.

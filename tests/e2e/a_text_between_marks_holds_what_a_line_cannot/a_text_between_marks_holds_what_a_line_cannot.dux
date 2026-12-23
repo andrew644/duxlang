@@ -13,17 +13,17 @@ fn main() {
     println(r#"a backslash stays: C:\dux\std"#)
     line := $"an escape arrives: tab[\t] newline[\n]"
     println(line)
-    del(line)
+    free(line)
     quoted := $"a quote written \"inside\" a line"
     println(quoted)
-    del(quoted)
+    free(quoted)
     braces := $"{{n}} is a brace written for itself"
     println(braces)
-    del(braces)
+    free(braces)
     shouted := said("in")
     print($#"a hole holds a quote: {shouted} and a line runs on"#)
     println("")
-    del(shouted)
+    free(shouted)
     marked := c#"a "C" text keeps its backslash: \n"#
     println(c.to_string_lossy(marked as Option<*c_char>))
 }

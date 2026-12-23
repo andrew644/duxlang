@@ -38,14 +38,14 @@ fn main() {
         println($"{}={}", names[at], value)
         at += 1
     }
-    del(names)
+    free(names)
     vals := words.values()
     shown: i32 = 0
     for v in vals {
         shown += v
     }
     println($"shown={}", shown)
-    del(vals)
+    free(vals)
     words.destroy()
 
     table := HashMap<i64, i64>.new()
@@ -72,7 +72,7 @@ fn main() {
     for k in kept {
         total += table.get_or(k, 0)
     }
-    del(kept)
+    free(kept)
     println($"{} {} lost={} total={}", table.len(), table.has(0), lost, total)
     table.destroy()
 }

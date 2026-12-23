@@ -87,10 +87,9 @@ pub fn resolve_imports(program: &mut Program, imports: &Imports) -> Resolution {
 pub const UNIVERSE: &[&str] = &[
     "print",
     "println",
-    "new",
     "make",
+    "makes",
     "free",
-    "del",
     "hash",
     "context",
     "assert",
@@ -228,6 +227,10 @@ impl<'a> Resolver<'a> {
                     if let Some(value) = &decl.value {
                         self.expr(value);
                     }
+                }
+                Decl::Struct(record) => {
+                    self.shape_of_field_defaults(record);
+                    self.field_defaults(record);
                 }
                 _ => {}
             }
@@ -464,6 +467,48 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+    }
+
+    /// A default stands where the record was written, and a record value
+    /// leaves the field out: that is open to any field of a plain `struct`.
+    /// A generic `struct` is refused one, the way a generic function is —
+    /// the value a default makes must answer to the field's own type, and a
+    /// type parameter has not been said yet.
+    fn shape_of_field_defaults(&mut self, record: &dux_ast::StructDecl) {
+        let Some(field) = record.fields.iter().find(|field| field.default.is_some()) else {
+            return;
+        };
+        if record.type_params.is_empty() {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                code::DEFAULT_ARGUMENT,
+                format!(
+                    "`{}` is written with type parameters and a default field",
+                    record.name.name
+                ),
+            )
+            .with_span(field.span)
+            .with_label("a default cannot answer to a type parameter that has not been said")
+            .with_help("leave the default out"),
+        );
+    }
+
+    /// The defaults a `struct` writes are read where the record was written:
+    /// they may name a constant, a global, or a call, but not another field —
+    /// the record value has not made them yet.
+    fn field_defaults(&mut self, record: &dux_ast::StructDecl) {
+        if record.fields.iter().all(|field| field.default.is_none()) {
+            return;
+        }
+        self.scopes.push(Vec::new());
+        for field in &record.fields {
+            if let Some(value) = &field.default {
+                self.expr(value);
+            }
+        }
+        self.scopes.pop();
     }
 
     fn function(&mut self, function: &FnDecl) {
@@ -866,7 +911,7 @@ impl<'a> Resolver<'a> {
                 )
                 .with_span(span)
                 .with_label("the call has not supplied this parameter yet")
-                .with_help("a default stands for what the call left out; it may name a constant, a global, or a call, but not another parameter"),
+                .with_help("a default stands for what the call left out. it may name a constant, a global, or a call, but not another parameter"),
             );
             return;
         }
@@ -888,7 +933,9 @@ impl<'a> Resolver<'a> {
         )
         .with_span(span)
         .with_label("not found in this scope");
-        if let Some(meant) = similar_name(name, self.reachable_names()) {
+        if let Some(saying) = retired_word(name) {
+            diagnostic = diagnostic.with_help(saying);
+        } else if let Some(meant) = similar_name(name, self.reachable_names()) {
             diagnostic = diagnostic.with_help(format!(
                 "a name that looks like `{name}` is in scope: `{meant}`"
             ));
@@ -994,7 +1041,7 @@ impl<'a> Resolver<'a> {
                 .with_span(args[params].span())
                 .with_label(format!("unexpected argument #{}", params + 1))
                 .with_help(format!(
-                    "`{written}` takes only {}; leave the rest out",
+                    "`{written}` takes only {}, so leave the rest out",
                     dux_diag::counted(params, "argument")
                 ));
         }
@@ -1056,5 +1103,16 @@ fn callee_name(callee: &Expr) -> String {
     match callee {
         Expr::Ident { name, .. } => name.clone(),
         _ => "this expression".to_string(),
+    }
+}
+
+/// The words allocation used to answer with. Neither is reserved — a program
+/// that declares `new` or `del` for its own work is heard as itself — so this
+/// answers only the program that called the word and bound nothing.
+fn retired_word(name: &str) -> Option<&'static str> {
+    match name {
+        "new" => Some("there is no `new`: one cell is built by `make(T)`"),
+        "del" => Some("there is no `del`: any owner is given back by `free(x)`"),
+        _ => None,
     }
 }

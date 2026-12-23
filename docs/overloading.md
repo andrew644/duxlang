@@ -114,7 +114,7 @@ R4. **Diagnostics beat convenience.** When no candidate matches, the error
     ship.
 
 R5. **C interop is untouched.** `extern "C"` declarations and
-    `#[c_include]` imports are never overloaded — C has nothing to overload
+    `c_import` namespaces are never overloaded — C has nothing to overload
     — and no overload may be exported to C by its bare name. A mangled dux
     symbol must never collide with a plausible C symbol (see §6.3).
 
@@ -178,6 +178,12 @@ to types that implement the right trait.
 | `< <= > >=` | `Ord` (already in) | `Ord.less` | `sort`/`search` already ask for `Ord`; `impl Ord` hands `<` to the same method |
 | `& \| ^ << >> ~` | `BitAnd<Rhs, Out>` `BitOr` `BitXor` `Shl` `Shr`, `Not` | `fn bit_and(self, rhs: Rhs) -> Out`, `fn not(self) -> Self` | ruling 3; the lattice answers whole numbers first and untouched (`&` on a float stays refused) |
 | unary `-` | `Neg` | `fn neg(self) -> Self` | out type fixed to `Self`: there is no sensible `-Vec3 -> f32` |
+
+`bool` belongs to the lattice for one pair of operators: `==` and `!=` between
+two `bool` values are checked and lowered by the compiler, and `Eq` is never
+looked for. That is what lets the prelude's `impl Eq for bool` say
+`return self == other` — the compiler's own comparison answers first, so the
+`impl` does not call itself. `<` and `&` on a `bool` stay refused.
 
 Rewriting: `a + b` where the lattice refuses lowers to `Add.add(a, b)` and
 is checked as a trait call; everything a trait call does (bound

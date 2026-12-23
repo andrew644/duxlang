@@ -31,11 +31,11 @@ fn main() {
 
     if Some(book) := fs.read("nul.bin") {
         println($"nul_len={} first={} mid={} last={}", book.len(), book[0], book[1], book[2])
-        del(book)
+        free(book)
     }
     if Some(bytes) := fs.read_bytes("nul.bin") {
         println($"bytes={}", bytes.len())
-        del(bytes)
+        free(bytes)
     }
 
     scratch := "/tmp/dux_fs_lines_append.txt"

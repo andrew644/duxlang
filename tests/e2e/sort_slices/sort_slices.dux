@@ -44,27 +44,27 @@ fn show_pairs(label: string, xs: []Pair) {
 }
 
 fn main() {
-    nothing := make(i64, 0)
+    nothing := makes(i64, 0)
     sort.sort_ascending(nothing)
     show("empty", nothing)
     println($"sorted={}", sort.is_sorted_ascending(nothing))
-    del(nothing)
+    free(nothing)
 
-    one: [i64; 1] = [42]
+    one: [i64, 1] = [42]
     sort.sort_ascending(&one)
     show("one", &one)
 
-    swap: [i64; 2] = [2, 1]
+    swap: [i64, 2] = [2, 1]
     sort.sort_ascending(&swap)
     show("swap", &swap)
 
-    seven: [i64; 7] = [5, 3, 9, 1, 7, 2, 8]
+    seven: [i64, 7] = [5, 3, 9, 1, 7, 2, 8]
     println($"was_sorted={}", sort.is_sorted_ascending(&seven))
     keep := sort.sorted_ascending(&seven)
     println($"untouched={}", seven[0] == 5 && seven.len() == 7)
     show("copy", keep)
     println($"copy_sorted={}", sort.is_sorted_ascending(keep))
-    del(keep)
+    free(keep)
 
     sort.sort_ascending(&seven)
     show("seven", &seven)
@@ -75,7 +75,7 @@ fn main() {
     sort.sort(&seven, &heavier)
     show("desc_in_place", &seven)
     println($"desc_sorted={}", sort.is_sorted(&seven, &heavier))
-    del(back)
+    free(back)
 
     words := strings.split("pear, apple, dux, apple", ", ")
     println($"words_were_sorted={}", sort.is_sorted(words.slice(), &strings.less))
@@ -88,7 +88,7 @@ fn main() {
     println($"words_sorted={}", sort.is_sorted(words.slice(), &strings.less))
     words.destroy()
 
-    pairs := make(Pair, 6)
+    pairs := makes(Pair, 6)
     pairs[0] = Pair { group: 2, order: 1 }
     pairs[1] = Pair { group: 1, order: 2 }
     pairs[2] = Pair { group: 2, order: 3 }
@@ -99,5 +99,5 @@ fn main() {
     sort.sort(pairs, &by_group)
     show_pairs("by_group", pairs)
     println($"pairs_sorted={}", sort.is_sorted(pairs, &by_group))
-    del(pairs)
+    free(pairs)
 }

@@ -129,7 +129,7 @@ fn contains(text: string, needle: string) -> bool {
 }
 
 // Text `count` times over, built in one block: the buffer's storage is the
-// answer and the caller's `del` hands it back. The earlier shape — `out = out
+// answer and the caller's `free` hands it back. The earlier shape — `out = out
 // + text` in a loop — allocated `count` strings and kept the last.
 fn repeat(text: string, count: usize) -> string {
     book := Buffer.new()
@@ -235,7 +235,7 @@ fn separates(b: u8, blanks: bool, cutset: string) -> bool {
 // One growable span of bytes: the answer to "`a + b` allocates and the
 // temporary is nobody's to free". One block that doubles, one `text()` view
 // at the end, one `destroy` — or no `destroy` when the buffer's storage is
-// handed out as the answer and a `del` is the caller's to make.
+// handed out as the answer and a `free` is the caller's to write.
 struct Buffer {
     items: List<u8>,
 }
@@ -315,7 +315,7 @@ impl Buffer {
             self.push_byte('-' as u8)
             magnitude = 0 - (value as u64)
         }
-        room := make(u8, 20)
+        room := makes(u8, 20)
         used: usize = 20
         for magnitude > 0 {
             used -= 1
@@ -323,7 +323,7 @@ impl Buffer {
             magnitude /= 10
         }
         self.push(room[used..20] as string)
-        del(room)
+        free(room)
     }
 
     fn clear(self: *Buffer) {

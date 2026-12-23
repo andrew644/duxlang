@@ -7,7 +7,7 @@ package main
 fn main() {
     p := 0 as rawptr
     free(p)
-    q := new(i64)
+    q := make(i64)
     free(q)
     defer free(p)
     println("silent")

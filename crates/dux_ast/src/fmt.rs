@@ -117,6 +117,13 @@ impl Lines {
             .any(|ch| !ch.is_whitespace())
     }
 
+    /// The exact text written at a span, when it falls inside the source.
+    fn source_at(&self, span: Span) -> Option<&str> {
+        let start = span.start as usize;
+        let end = start.checked_add(span.len as usize)?;
+        self.text.get(start..end)
+    }
+
     fn line_of(&self, offset: u32) -> usize {
         self.starts
             .partition_point(|start| *start <= offset as usize)
@@ -451,6 +458,18 @@ fn interpolation(printer: &Printer<'_>, parts: &[InterpolationPart], marks: u32)
     format!("${written}\"{body}\"{written}")
 }
 
+fn setup_text(entry: &CSetup) -> String {
+    match entry {
+        CSetup::Include { header, .. } => format!("include: \"{header}\""),
+        CSetup::Link { library, .. } => format!("link: \"{library}\""),
+        CSetup::Flag { flag, .. } => format!("flag: \"{flag}\""),
+        CSetup::PkgConfig { package, .. } => format!("pkg_config: \"{package}\""),
+        CSetup::Define { name, value, .. } => {
+            format!("define: \"{name}\" = \"{value}\"")
+        }
+    }
+}
+
 fn type_arguments(printer: &Printer<'_>, args: &[Type]) -> String {
     if args.is_empty() {
         return String::new();
@@ -507,11 +526,16 @@ impl Printer<'_> {
                         (
                             field.span,
                             format!(
-                                "{}{}{}: {},\n",
+                                "{}{}{}: {}{},\n",
                                 leaf(field.span, level + 1),
                                 pad(level + 1),
                                 field.name.name,
-                                self.ty(&field.ty)
+                                self.ty(&field.ty),
+                                match &field.default {
+                                    Some(value) =>
+                                        format!(" {}", self.assignment(value, level + 1)),
+                                    None => String::new(),
+                                }
                             ),
                         )
                     })
@@ -559,7 +583,7 @@ impl Printer<'_> {
                         (
                             variant.span,
                             format!(
-                                "{}{}{}{body}\n",
+                                "{}{}{}{body},\n",
                                 leaf(variant.span, level + 1),
                                 pad(level + 1),
                                 variant.name.name
@@ -654,10 +678,32 @@ impl Printer<'_> {
                 )
             }
             Decl::Namespace(decl) => {
-                let attributes = self.attributes_inline(&decl.attributes);
                 let marker = self.private(decl.private);
+                if !decl.setup.is_empty() {
+                    let rows = decl
+                        .setup
+                        .iter()
+                        .map(|entry| {
+                            (
+                                entry.span(),
+                                format!(
+                                    "{}{}{},\n",
+                                    leaf(entry.span(), level + 1),
+                                    pad(level + 1),
+                                    setup_text(entry)
+                                ),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let body = self.rows(&rows, level + 1);
+                    return format!(
+                        "{marker}c_import {} {{\n{body}{}{p}}}",
+                        decl.name.name,
+                        closing(decl.span.end(), level + 1)
+                    );
+                }
                 if decl.decls.is_empty() {
-                    return format!("{attributes}{marker}namespace {};", decl.name.name);
+                    return format!("{marker}namespace {};", decl.name.name);
                 }
                 let body = decl
                     .decls
@@ -670,7 +716,7 @@ impl Printer<'_> {
 ",
                     );
                 format!(
-                    "{attributes}{marker}namespace {} {{\n{body}\n{}{p}}}",
+                    "{marker}namespace {} {{\n{body}\n{}{p}}}",
                     decl.name.name,
                     closing(decl.span.end(), level + 1)
                 )
@@ -758,6 +804,11 @@ impl Printer<'_> {
     fn ty_annotation(&self, ty: Option<&Type>) -> String {
         ty.map(|ty| format!(": {}", self.ty(ty)))
             .unwrap_or_default()
+    }
+
+    /// ` = <value>`, the way a field's default is written after its type.
+    fn assignment(&self, value: &Expr, level: usize) -> String {
+        format!("= {}", self.expr(value, level))
     }
 
     fn type_params(&self, params: &[TypeParam]) -> String {
@@ -848,7 +899,7 @@ impl Printer<'_> {
             Type::Pointer { pointee, .. } => format!("*{}", self.ty(pointee)),
             Type::Slice { element, .. } => format!("[]{}", self.ty(element)),
             Type::Array { element, len, .. } => {
-                format!("[{}; {}]", self.ty(element), self.expr(len, 0))
+                format!("[{}, {}]", self.ty(element), self.expr(len, 0))
             }
             Type::Tuple { elements, .. } => format!(
                 "({})",
@@ -1221,10 +1272,19 @@ impl Printer<'_> {
         out
     }
 
+    /// A number as it was written, so `0xFF`, `1_000`, and `1e9` keep their
+    /// shape; a number not read from the source falls back to its value.
+    fn number(&self, span: Span, written: impl FnOnce() -> String) -> String {
+        match self.lines.source_at(span) {
+            Some(text) if text.starts_with(|c: char| c.is_ascii_digit()) && !text.contains(char::is_whitespace) => text.to_string(),
+            _ => written(),
+        }
+    }
+
     fn expr(&self, expr: &Expr, level: usize) -> String {
         match expr {
-            Expr::Int { value, .. } => value.to_string(),
-            Expr::Float { value, .. } => float_literal(*value),
+            Expr::Int { value, span, .. } => self.number(*span, || value.to_string()),
+            Expr::Float { value, span, .. } => self.number(*span, || float_literal(*value)),
             Expr::Str { text, kind, .. } => match kind {
                 StrKind::Utf8 => quote(text),
                 StrKind::Raw(marks) => raw_literal("r", *marks, text),
@@ -1290,7 +1350,7 @@ impl Printer<'_> {
                     .join(", ")
             ),
             Expr::RepeatedArray { value, len, .. } => {
-                format!("[{}; {}]", self.expr(value, level), self.expr(len, level))
+                format!("[{} # {}]", self.expr(value, level), self.expr(len, level))
             }
             Expr::Path {
                 qualifier,

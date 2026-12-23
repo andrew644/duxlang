@@ -16,7 +16,7 @@ fn main() {
     print($#"said {shouted}
 and again {2 + 2}"#)
     println("")
-    del(shouted)
+    free(shouted)
     keep := r#"    the
     indentation
     is the text"#

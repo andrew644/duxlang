@@ -1,4 +1,4 @@
-//! The C reader. `#[c_include("h")] mod ns;` reaches machine code through
+//! The C reader. `c_import ns { include: "h", }` reaches machine code through
 //! here: a synthetic translation unit goes to libclang, the cursors come
 //! back normalised into `CDecl`, and `spell` turns those into the Dux
 //! declarations a namespace is made of.

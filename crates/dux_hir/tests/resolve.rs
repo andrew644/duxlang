@@ -153,6 +153,35 @@ fn a_misspelled_name_is_answered_with_the_name_it_reached_for() {
 }
 
 #[test]
+fn a_word_allocation_used_to_answer_with_says_the_word_that_replaced_it() {
+    let diagnostics = diagnose(
+        "fn main() {
+    cell := new(i32)
+    del(cell)
+}
+",
+    );
+    for (word, saying) in [
+        ("new", "there is no `new`: one cell is built by `make(T)`"),
+        (
+            "del",
+            "there is no `del`: any owner is given back by `free(x)`",
+        ),
+    ] {
+        let retired = diagnostics
+            .iter()
+            .find(|d| d.code == "E0110" && d.message.contains(word))
+            .unwrap_or_else(|| panic!("`{word}` is reported: {diagnostics:?}"));
+        assert_eq!(retired.help.as_deref(), Some(saying), "{retired:?}");
+    }
+    assert_eq!(
+        codes("fn del(x: i32) {}\n\nfn new(x: i32) -> i32 {\n    return x\n}\n\nfn main() {\n    del(new(1))\n}\n"),
+        Vec::<&'static str>::new(),
+        "a program that binds either word for its own work is heard as itself"
+    );
+}
+
+#[test]
 fn a_call_that_supplies_the_wrong_number_of_arguments_is_e0112() {
     let declares_add = "fn add(a: i32, b: i32) -> i32 {
     return a + b
@@ -198,7 +227,7 @@ fn extern_and_builtin_calls_escape_the_arity_check() {
     assert_eq!(
         codes(
             "extern \"C\" {
-    fn printf(fmt: *c_char) -> i32;
+    fn printf(fmt: *c_char) -> i32
 }
 
 fn main() {
@@ -211,8 +240,8 @@ fn main() {
     assert_eq!(
         codes(
             "fn main() {
-    new(i32)
-    make(i32, 4)
+    make(i32)
+    makes(i32, 4)
     println($\"{}\", 1)
 }
 "
@@ -481,7 +510,7 @@ fn main() {
         codes(
             "extern \"C\" {
     #[c_link(name = \"ctime\")]
-    fn time(t: *i64) -> i64;
+    fn time(t: *i64) -> i64
 }
 
 fn main() {
@@ -638,7 +667,7 @@ fn gathered(entry: &std::path::Path) -> (Program, Imports) {
         program
             .decls
             .push(dux_ast::Decl::Namespace(dux_ast::NamespaceDecl {
-                attributes: Vec::new(),
+                setup: Vec::new(),
                 private: false,
                 name: dux_ast::Ident { name: own, span },
                 decls: decls.clone(),
@@ -719,11 +748,11 @@ fn an_impls_parameters_reach_its_method_bodies() {
 
 impl Buf<T> {
     fn one() -> Buf<T> {
-        return Buf<T> { data: new(T) }
+        return Buf<T> { data: make(T) }
     }
 
     fn many(n: usize) -> []T {
-        return make(T, n)
+        return makes(T, n)
     }
 }
 
@@ -746,7 +775,7 @@ fn a_name_that_is_not_an_impls_parameter_is_still_unknown_in_its_methods() {
 
 impl Buf<T> {
     fn one() -> Buf<T> {
-        return Buf<T> { data: new(Z) }
+        return Buf<T> { data: make(Z) }
     }
 }
 

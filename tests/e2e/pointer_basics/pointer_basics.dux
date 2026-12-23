@@ -17,7 +17,7 @@ fn main() {
     bump(&n)
     println($"n={} through the pointer={}", n, *p)
 
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     base := &dims[0]
     third := base + 2
     println($"base={} third={}", *base, *third)

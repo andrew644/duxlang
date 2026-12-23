@@ -1,6 +1,6 @@
 use dux_ast::{
-    AttributeArgument, Block, Decl, Expr, FnDecl, Ident, Import, Imports, MatchArm, MatchBody,
-    NamespaceDecl, Pattern, Program, Stmt, Type,
+    AttributeArgument, Block, CSetup, Decl, Expr, FnDecl, Ident, Import, Imports, MatchArm,
+    MatchBody, NamespaceDecl, Pattern, Program, Stmt, Type,
 };
 use dux_codegen::{CompiledModule, OptLevel, Options};
 use dux_diag::{code, render, similar_name, Diagnostic, Severity};
@@ -26,12 +26,12 @@ pub struct Analyzed {
     pub diagnostics: Vec<Diagnostic>,
     /// The C translation units the program asked for, ready to compile.
     pub c_units: Vec<CUnit>,
-    /// What each `#[c_include]` namespace became: the names that crossed
+    /// What each `c_import` namespace became: the names that crossed
     /// and the names that did not, with the reason each one did not.
     pub c_namespaces: Vec<CNamespace>,
 }
 
-/// One `#[c_include]` namespace, as the reader saw it. This is what
+/// One `c_import` namespace, as the reader saw it. This is what
 /// `dux cimports` reads out.
 #[derive(Debug)]
 pub struct CNamespace {
@@ -41,7 +41,7 @@ pub struct CNamespace {
     pub skipped: Vec<dux_cinterop::Skipped>,
 }
 
-/// One `#[c_include]` namespace's translation unit: the source (include
+/// One `c_import` namespace's translation unit: the source (include
 /// plus the wrappers that give `static inline` definitions a name), and
 /// everything the compiler needs to make bitcode of it.
 #[derive(Clone, Debug)]
@@ -205,19 +205,15 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
         &mut reaches,
     );
     program.decls.append(&mut imported);
-    // A `#[c_include("...")] namespace ns;` keeps its promise the slow way:
-    // the header is read here, once, and the namespace fills with the Dux
-    // declarations the mapping table writes. From this point the importer's
-    // output travels the same road as any other module body, because it is.
+    // A `c_import { .. }` keeps its promise the slow way: the header is
+    // read here, once, and the namespace fills with the Dux declarations
+    // the mapping table writes. From this point the importer's output
+    // travels the same road as any other module body, because it is.
     // Such a namespace is a header spoken in Dux, not a package: its word is
     // set aside, so the rule about package words does not speak over it.
     for decl in &program.decls {
         if let Decl::Namespace(namespace) = decl {
-            if namespace
-                .attributes
-                .iter()
-                .any(|attribute| attribute.name.starts_with("c_"))
-            {
+            if !namespace.setup.is_empty() {
                 reaches.aside(&namespace.name.name);
             }
         }
@@ -612,7 +608,7 @@ fn reserved_package(name: &str, span: Span) -> Diagnostic {
     )
     .with_span(span)
     .with_label("this file wrote that package name")
-    .with_help("only the standard library writes names under `std`; write yours under another")
+    .with_help("only the standard library writes names under `std`. write yours under another")
 }
 
 /// One file of a package, read and parsed.
@@ -949,7 +945,7 @@ fn load_packages(
         }
         delivered.insert(own.clone(), (import.package.clone(), import.span));
         namespaces.push(Decl::Namespace(NamespaceDecl {
-            attributes: Vec::new(),
+            setup: Vec::new(),
             private: false,
             name: Ident {
                 name: own,
@@ -998,7 +994,7 @@ fn missing_package(build: &Build, import: &Import) -> Diagnostic {
             .collect::<Vec<_>>()
             .join(", ");
         diagnostic = diagnostic.with_help(format!(
-            "a package's whole name is what an import writes: {said}"
+            "write the whole package name in the import. this build has {said}"
         ));
     } else {
         let said = names
@@ -1106,7 +1102,7 @@ fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArt
         if triple != &host && request.opt_level == dux_codegen::OptLevel::None {
             return Err(Failure::bare(vec![Diagnostic::error(
                 code::UNSUPPORTED_IN_BUILD,
-                format!("the debug runtime — guard pages, poison, `mmap` — belongs to `{host}`, not to `{triple}`"),
+                format!("the debug runtime (guard pages, poison, `mmap`) belongs to `{host}`, not to `{triple}`"),
             )
             .with_note("cross builds go `--release`: the release runtime asks the target only for `malloc` and `printf`")]));
         }
@@ -1677,7 +1673,7 @@ fn link(
         .stderr(std::process::Stdio::inherit());
     // A library is named by the declaration that needs it, never by a link
     // line the user writes: `#[link(name = "m")]` says where a symbol lives,
-    // and a `#[c_pkgconfig]` package answers with the linker's own tokens —
+    // and a `pkg_config` entry answers with the linker's own tokens —
     // `-lz`, `-L/usr/local/lib`, all of it — which pass through as said.
     for argument in libraries {
         command.arg(argument);
@@ -1688,7 +1684,7 @@ fn link(
             format!("cannot run the linker `{linker}`: {e}"),
         )
         .with_note(
-            "set DUX_LINKER to pick another linker; clang is the one this compiler asks for",
+            "set DUX_LINKER to pick another linker. clang is the one this compiler asks for",
         )])
     })?;
     if !status.success() {
@@ -1710,7 +1706,7 @@ fn link(
     Ok(())
 }
 
-/// The libraries a `#[c_pkgconfig("name")]` asks pkg-config for. The flags
+/// The libraries a `pkg_config: "name"` entry asks pkg-config for. The flags
 /// are the tool's answer, not ours to invent; a missing pkg-config or a
 /// missing package is the diagnostic, not a silent shrug.
 fn pkg_config(package: &str, mode: &str) -> Result<Vec<String>, Diagnostic> {
@@ -1740,7 +1736,7 @@ fn pkg_config(package: &str, mode: &str) -> Result<Vec<String>, Diagnostic> {
         .collect())
 }
 
-/// Every `#[c_include]` namespace in the program, filled with the Dux the
+/// Every `c_import` namespace in the program, filled with the Dux the
 /// C mapping table writes for its header.
 #[allow(clippy::too_many_arguments)]
 fn fill_c_modules(
@@ -1791,13 +1787,19 @@ fn fill_module(
     units: &mut Vec<CUnit>,
     doors: &mut Vec<(Vec<String>, Vec<String>, dux_source::Span, String)>,
 ) {
-    let headers: Vec<String> = module
-        .attributes
-        .iter()
-        .filter(|attribute| attribute.name == "c_include")
-        .filter_map(|attribute| attribute.string_argument())
-        .map(|header| header.to_string())
-        .collect();
+    let mut headers: Vec<String> = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
+    let mut packages: Vec<String> = Vec::new();
+    let mut defines: Vec<(String, String)> = Vec::new();
+    for entry in &module.setup {
+        match entry {
+            CSetup::Include { header, .. } => headers.push(header.clone()),
+            CSetup::Flag { flag, .. } => flags.push(flag.clone()),
+            CSetup::PkgConfig { package, .. } => packages.push(package.clone()),
+            CSetup::Define { name, value, .. } => defines.push((name.clone(), value.clone())),
+            CSetup::Link { .. } => {}
+        }
+    }
     if headers.is_empty() {
         for decl in &mut module.decls {
             if let Decl::Namespace(inner) = decl {
@@ -1817,21 +1819,7 @@ fn fill_module(
         }
         return;
     }
-    let mut flags: Vec<String> = module
-        .attributes
-        .iter()
-        .filter(|attribute| attribute.name == "c_flag")
-        .filter_map(|attribute| attribute.string_argument())
-        .map(|flag| flag.to_string())
-        .collect();
     let mut include_paths = vec![home.to_string_lossy().into_owned()];
-    let mut packages: Vec<String> = module
-        .attributes
-        .iter()
-        .filter(|attribute| attribute.name == "c_pkgconfig")
-        .filter_map(|attribute| attribute.string_argument())
-        .map(|package| package.to_string())
-        .collect();
     // A `[cdeps]` in the manifest is the program saying what it assumes
     // about C once, for every header the program imports.
     if let Some((_, manifest)) = find_manifest(entry) {
@@ -1855,7 +1843,13 @@ fn fill_module(
             Err(diagnostic) => diagnostics.push(diagnostic),
         }
     }
-    // Two `#[c_include]` namespaces that read the same headers spell two
+    for (name, value) in &defines {
+        let flag = format!("-D{name}={value}");
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    // Two `c_import`s that read the same headers spell two
     // distinct vocabularies — the same `Vector3` twice, and no conversion
     // between them. The workable convention is one module holding the door
     // and every other module walking through it; say so where the second
@@ -1875,8 +1869,8 @@ fn fill_module(
             .with_span(module.name.span)
             .with_related(*first_span, "the first import of these headers is here")
             .with_help(
-                "two namespaces of one header spell two distinct types; let one package \
-                 hold the `#[c_include]` and the other `import` that module",
+                "two namespaces of one header spell two distinct types, so let one package \
+                 hold the `c_import` and the other `import` that module",
             ),
         );
     } else {
@@ -1929,7 +1923,7 @@ fn fill_module(
     diagnostics.extend(parsed.diagnostics);
     module.decls = parsed.program.decls;
     units.push(CUnit {
-        source: dux_cinterop::c_source(namespace, &headers, &declarations),
+        source: dux_cinterop::c_source(namespace, &headers, &defines, &declarations),
         headers,
         flags,
         include_paths,
@@ -1965,22 +1959,18 @@ fn libraries(program: &Program, entry: &Path) -> Vec<String> {
         let Decl::Namespace(module) = entry.decl else {
             continue;
         };
-        for attribute in &module.attributes {
-            if attribute.name == "c_link" {
-                if let Some(library) = attribute.string_argument() {
-                    let flag = format!("-l{library}");
-                    if !named.contains(&flag) {
-                        named.push(flag);
-                    }
+        for entry in &module.setup {
+            if let CSetup::Link { library, .. } = entry {
+                let flag = format!("-l{library}");
+                if !named.contains(&flag) {
+                    named.push(flag);
                 }
             }
-            if attribute.name == "c_pkgconfig" {
-                if let Some(package) = attribute.string_argument() {
-                    if let Ok(tokens) = pkg_config(package, "libs") {
-                        for token in tokens {
-                            if !named.contains(&token) {
-                                named.push(token);
-                            }
+            if let CSetup::PkgConfig { package, .. } = entry {
+                if let Ok(tokens) = pkg_config(package, "libs") {
+                    for token in tokens {
+                        if !named.contains(&token) {
+                            named.push(token);
                         }
                     }
                 }

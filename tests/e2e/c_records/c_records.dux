@@ -1,7 +1,8 @@
 package main
 
-#[c_include("crec.h")]
-namespace rec;
+c_import rec {
+    include: "crec.h",
+}
 
 fn main() {
     p := rec.make_point(3, 4)

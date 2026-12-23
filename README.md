@@ -22,7 +22,7 @@ import std.algo
 import std.sort
 
 fn main() {
-    numbers: [i64; 5] = [5, 1, 4, 2, 3]
+    numbers: [i64, 5] = [5, 1, 4, 2, 3]
 
     squared := List<i64>.new()
     defer squared.destroy()

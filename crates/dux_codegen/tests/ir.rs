@@ -21,7 +21,7 @@ fn gathered(pieces: &[(&str, &str)]) -> (Program, SourceMap) {
             continue;
         }
         program.decls.push(Decl::Namespace(NamespaceDecl {
-            attributes: Vec::new(),
+            setup: Vec::new(),
             private: false,
             name: Ident {
                 name: name.to_string(),
@@ -404,7 +404,7 @@ fn a_function_pointer_is_called_through_its_address() {
 
 #[test]
 fn the_context_frees_through_its_own_slot() {
-    let ir = build("package main\nfn main() { p := new(i32)\n free(p) }")
+    let ir = build("package main\nfn main() { p := make(i32)\n free(p) }")
         .expect("builds")
         .ir_text();
     assert!(
@@ -431,7 +431,7 @@ fn fixed_arrays_live_in_slots_and_iterate_with_a_counter() {
     assert!(ir.contains("ult"), "the counter walks the length:\n{ir}");
 
     let ir = build(
-        "package main\nfn sum() -> i64 { z := [0; 4]; s: i64 = 0; for i in 0..4 { s += i }; return s }\nfn main() { sum() }",
+        "package main\nfn sum() -> i64 { z := [0 # 4]; s: i64 = 0; for i in 0..4 { s += i }; return s }\nfn main() { sum() }",
     )
     .expect("builds")
     .ir_text();
@@ -473,6 +473,32 @@ fn a_literal_that_does_not_fit_its_annotation_is_an_error() {
         "{errors:?}"
     );
     assert!(errors[0].message.contains("does not fit"));
+}
+
+#[test]
+fn two_bools_compare_in_the_lattice() {
+    let ir = build(
+        "package main
+fn agree(a: bool, b: bool) -> bool {
+    return a == b
+}
+fn main() {
+    if agree(true, false) {
+        print(\"x\")
+    }
+}",
+    )
+    .expect("builds")
+    .ir_text();
+    let body = ir
+        .split("\ndefine")
+        .find(|unit| unit.starts_with(" i1 @agree("))
+        .unwrap_or_else(|| panic!("`agree` is not in the module:\n{ir}"));
+    assert!(body.contains("icmp eq i1"), "{body}");
+    assert!(
+        !body.contains("call"),
+        "a comparison between two bools answers itself and calls nothing:\n{body}"
+    );
 }
 
 #[test]
@@ -578,7 +604,7 @@ fn missing_return_on_one_path_is_reported() {
 
 #[test]
 fn bounds_checks_wrap_indexing_and_can_stand_aside() {
-    let source = "package main\nfn at(xs: []i64, i: i64) -> i64 {\n    return xs[i]\n}\nfn main() {\n    xs: [i64; 3] = [1, 2, 3]\n    println($\"{at(xs[0..3], 1)}\")\n}";
+    let source = "package main\nfn at(xs: []i64, i: i64) -> i64 {\n    return xs[i]\n}\nfn main() {\n    xs: [i64, 3] = [1, 2, 3]\n    println($\"{at(xs[0..3], 1)}\")\n}";
     let checked = build(source).expect("the checked build compiles");
     assert!(
         checked.ir_text().contains("index out of bounds"),
@@ -796,7 +822,7 @@ fn pointer_arithmetic_steps_by_whole_targets() {
     let ir = build(
         "package main
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     base := &dims[0]
     third := base + 2
     println($\"{}\", *third)
@@ -898,7 +924,7 @@ fn rawptr_needs_a_cast_before_it_is_read_or_stepped() {
     let errors = build(
         "package main
 fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     base := &dims[0]
     bits: rawptr = base as rawptr
     println($\"{}\", *bits)
@@ -911,7 +937,7 @@ fn main() {
     let errors = build(
         "package main
 fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     base := &dims[0]
     bits: rawptr = base as rawptr
     later := bits + 1
@@ -953,7 +979,7 @@ fn main() {
 fn a_fixed_array_comes_back_from_a_call_whole() {
     let ir = build(
         "package main
-fn pair() -> [i32; 2] {
+fn pair() -> [i32, 2] {
     return [3, 4]
 }
 fn main() {
@@ -1113,7 +1139,7 @@ fn a_slice_is_an_address_and_a_count() {
     let ir = build(
         "package main
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     window: []i32 = &dims
     println($\"{}\", window.len())
 }",
@@ -1139,11 +1165,11 @@ fn a_view_of_bytes_and_text_are_one_view_said_twice() {
     let ir = build(
         "package main
 fn main() {
-    room := make(u8, 4)
+    room := makes(u8, 4)
     text := room as string
     back := text as []u8
     if back.len() > 2 { println(\"long\") }
-    del(room)
+    free(room)
 }",
     )
     .expect("builds")
@@ -1167,7 +1193,7 @@ fn show(xs: []i32) -> i32 {
     return xs[1]
 }
 fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     println($\"{}\", show(dims))
 }",
     )
@@ -1188,7 +1214,7 @@ fn subslicing_moves_the_head_and_shortens_the_count() {
     let ir = build(
         "package main
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     middle := &dims[1..3]
     println($\"{} {}\", middle.len(), middle[0])
 }",
@@ -1219,7 +1245,7 @@ fn total(xs: []i32) -> i32 {
     return sum
 }
 fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     println($\"{}\", total(dims))
 }",
     )
@@ -1237,7 +1263,7 @@ fn a_view_cannot_be_indexed_by_anything_but_an_integer() {
     let errors = build(
         "package main
 fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     window: []i32 = &dims
     println($\"{}\", window[\"one\"])
 }",
@@ -1251,7 +1277,7 @@ fn an_allocating_function_carries_the_context_and_main_creates_one() {
     let ir = build(
         "package main
 fn spare() -> *i32 {
-    return new(i32)
+    return make(i32)
 }
 fn main() {
     p := spare()
@@ -1292,7 +1318,7 @@ fn quiet(x: i32) -> i32 {
     return x * 2
 }
 fn loud() -> *i32 {
-    return new(i32)
+    return make(i32)
 }
 fn main() {
     println($\"{}\", quiet(2))
@@ -1315,7 +1341,7 @@ fn main() {
 #[test]
 fn a_release_build_drops_the_debug_bookkeeping() {
     let ir = build_with(
-        "package main\nfn main() {\n    p := new(i32)\n    free(p)\n}\n",
+        "package main\nfn main() {\n    p := make(i32)\n    free(p)\n}\n",
         Options {
             opt_level: OptLevel::Balanced,
             debug_allocator: false,
@@ -1340,7 +1366,7 @@ fn a_release_build_drops_the_debug_bookkeeping() {
 
 #[test]
 fn the_debug_allocator_arms_a_guard_page_and_tabulates_every_block() {
-    let ir = build("package main\nfn main() {\n    p := new(i32)\n    free(p)\n}\n")
+    let ir = build("package main\nfn main() {\n    p := make(i32)\n    free(p)\n}\n")
         .expect("builds")
         .ir_text();
     assert!(
@@ -1370,9 +1396,9 @@ fn make_zeroes_the_block_it_hands_back() {
     let ir = build(
         "package main
 fn main() {
-    xs := make(i32, 4)
+    xs := makes(i32, 4)
     println($\"{}\", xs.len())
-    del(xs)
+    free(xs)
 }",
     )
     .expect("builds")
@@ -1391,7 +1417,7 @@ fn main() {
     outer := context
     {
         context = outer
-        p := new(i32)
+        p := make(i32)
         free(p)
     }
     println($\"{}\", 1)
@@ -1493,7 +1519,7 @@ fn main() {
     b := \"cd\"
     whole := a + b
     println(whole)
-    del(whole)
+    free(whole)
 }",
     )
     .expect("builds")
@@ -1600,7 +1626,7 @@ fn label(name: string) -> string {
 fn main() {
     text := label(\"dux\")
     println(text)
-    del(text)
+    free(text)
 }",
     )
     .expect("builds")
@@ -1940,7 +1966,7 @@ fn main() {
 fn a_const_parameter_answers_a_length_the_body_asks_for() {
     let ir = build(
         "fn tally<const N: usize>() -> i32 {
-    grid := [7; N]
+    grid := [7 # N]
     total: i32 = 0
     for v in grid {
         total += v
@@ -1967,7 +1993,7 @@ fn main() {
 fn a_const_answers_a_length_a_global_is_declared_over() {
     let ir = build(
         "const WIDTH: usize = 4
-global ROW: [i32; WIDTH] = [1, 2, 3, 4]
+global ROW: [i32, WIDTH] = [1, 2, 3, 4]
 fn main() {
     println($\"{}\", ROW[1])
 }",
@@ -2155,7 +2181,7 @@ fn main_hands_its_context_down_to_an_allocating_package_function() {
     let ir = built_from(&[
         (
             "bld",
-            "fn build(n: usize) -> []u8 {\n    return make(u8, n)\n}\n",
+            "fn build(n: usize) -> []u8 {\n    return makes(u8, n)\n}\n",
         ),
         (
             "",
@@ -2173,7 +2199,7 @@ fn main_hands_its_context_down_to_an_allocating_package_function() {
 #[test]
 fn an_align_promise_joins_the_body_as_zero_width_alignment() {
     let ir = build(
-        "#[repr(C)]\n#[align(16)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block; 2]\n    println($\"{}\", room[1].tag)\n}",
+        "#[repr(C)]\n#[align(16)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block, 2]\n    println($\"{}\", room[1].tag)\n}",
     )
     .expect("builds")
     .ir_text();
@@ -2186,7 +2212,7 @@ fn an_align_promise_joins_the_body_as_zero_width_alignment() {
 #[test]
 fn an_align_that_is_not_a_power_of_two_is_refused() {
     let failure = build(
-        "#[align(12)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block; 2]\n    println($\"{}\", room[1].tag)\n}",
+        "#[align(12)]\nstruct Block {\n    tag: i32,\n}\nfn main() {\n    room: [Block, 2]\n    println($\"{}\", room[1].tag)\n}",
     )
     .expect_err("a promise the machine cannot keep is no promise");
     assert!(

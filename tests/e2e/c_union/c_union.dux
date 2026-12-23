@@ -5,8 +5,9 @@ package main
 // through the `as_` accessors, and carried back across the boundary by
 // value. The layout questions are answered by C reading its own bytes.
 
-#[c_include("cunion.h")]
-namespace cu;
+c_import cu {
+    include: "cunion.h",
+}
 
 fn main() {
     println($"sizes={} {}", cu.cvalue_size(), cu.cclear_size())

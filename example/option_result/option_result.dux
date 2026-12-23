@@ -82,15 +82,15 @@ fn board(which: i32) -> Option<Placed> {
 fn main() {
     match load_slot("42", "slot1") {
         Ok(n)  => println($"slot = {n}"),
-        Err(e) => { println($"error: {e}"); del(e) },
+        Err(e) => { println($"error: {e}"); free(e) },
     }
     match load_slot("one hundred", "slot2") {
         Ok(n)  => println($"slot = {n}"),
-        Err(e) => { println($"error: {e}"); del(e) },
+        Err(e) => { println($"error: {e}"); free(e) },
     }
     match load_slot("123", "slot3") {
         Ok(n)  => println($"slot = {n}"),
-        Err(e) => { println($"error: {e}"); del(e) },
+        Err(e) => { println($"error: {e}"); free(e) },
     }
 
     match quick_slot("42") {

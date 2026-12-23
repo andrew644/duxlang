@@ -10,6 +10,9 @@ pub mod code {
     pub const UNSUPPORTED_IN_BUILD: &str = "E0007";
     pub const EXPECTED_SEMICOLON: &str = "E0008";
     pub const UNTERMINATED_COMMENT: &str = "E0009";
+    /// A program nested so deeply that reading it would run the parser out of
+    /// stack. Reported once, where the nesting passes its limit.
+    pub const NESTED_TOO_DEEPLY: &str = "E0010";
     pub const NO_MAIN: &str = "E0100";
     pub const BAD_MAIN_SIGNATURE: &str = "E0101";
     pub const UNDECLARED: &str = "E0110";
@@ -59,7 +62,7 @@ pub mod code {
     pub const LINK_FAILED: &str = "E0900";
     pub const SOURCE_IO: &str = "E0901";
     pub const CODEGEN_FAILED: &str = "E0902";
-    /// Two `#[c_include]` namespaces that read the same headers, which spell
+    /// Two `c_import`s that read the same headers, which spell
     /// two distinct types for one C vocabulary.
     pub const DUPLICATE_C_IMPORT: &str = "W0002";
 }

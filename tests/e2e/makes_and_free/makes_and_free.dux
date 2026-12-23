@@ -1,9 +1,9 @@
 package main
 
-// `make` builds a slice over context-allocated memory; `del` releases it.
+// `makes` builds a slice over context-allocated memory; `free` releases it.
 
 fn scaled(count: i64, factor: i32) -> []i32 {
-    xs := make(i32, count)
+    xs := makes(i32, count)
     for i in 0..count {
         xs[i] = (i as i32) * factor
     }
@@ -19,11 +19,11 @@ fn main() {
     }
     print("\n")
     println($"count={} sum={}", ys.len(), total)
-    del(ys)
+    free(ys)
 
     defer release()
-    text := make(byte, 3)
-    defer del(text)
+    text := makes(byte, 3)
+    defer free(text)
     text[0] = 104
     text[1] = 105
     text[2] = 0

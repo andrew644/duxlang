@@ -641,8 +641,8 @@ pub enum Expr {
         otherwise: Box<Expr>,
         span: Span,
     },
-    /// A type written where a value goes, and only `new` and `make` read
-    /// it: `make(Option<rawptr>, 4)` names a type, and the parser says so.
+    /// A type written where a value goes, and only `make` and `makes` read
+    /// it: `makes(Option<rawptr>, 4)` names a type, and the parser says so.
     TypeLit {
         ty: Type,
         span: Span,
@@ -903,6 +903,9 @@ pub struct TypeParam {
 pub struct Field {
     pub name: Ident,
     pub ty: Type,
+    /// What the field stands for when a record value leaves it out. A field
+    /// written without one must be written at every value of the record.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 
@@ -1055,7 +1058,10 @@ pub struct TraitDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NamespaceDecl {
-    pub attributes: Vec<Attribute>,
+    /// What the `c_import` block promised: headers, libraries, flags, defines.
+    /// Empty for the namespaces a program gathers from its packages, which
+    /// are assembled by the driver and never written.
+    pub setup: Vec<CSetup>,
     pub private: bool,
     pub name: Ident,
     /// A `mod ns;` says the namespace exists and nothing else. The body of an
@@ -1063,6 +1069,29 @@ pub struct NamespaceDecl {
     /// name the import wrote.
     pub decls: Vec<Decl>,
     pub span: Span,
+}
+
+/// One line of a `c_import` block. The block is the whole C setup: nothing
+/// outside the braces reaches the header or the link.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CSetup {
+    Include { header: String, span: Span },
+    Link { library: String, span: Span },
+    Flag { flag: String, span: Span },
+    PkgConfig { package: String, span: Span },
+    Define { name: String, value: String, span: Span },
+}
+
+impl CSetup {
+    pub fn span(&self) -> Span {
+        match self {
+            CSetup::Include { span, .. }
+            | CSetup::Link { span, .. }
+            | CSetup::Flag { span, .. }
+            | CSetup::PkgConfig { span, .. }
+            | CSetup::Define { span, .. } => *span,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1128,10 +1157,12 @@ impl Decl {
             Decl::Enum(decl) => &decl.attributes,
             Decl::Const(decl) => &decl.attributes,
             Decl::Global(decl) => &decl.attributes,
-            Decl::Namespace(decl) => &decl.attributes,
             Decl::Trait(decl) => &decl.attributes,
             Decl::Extern(decl) => &decl.attributes,
-            Decl::TypeAlias(_) | Decl::Impl(_) | Decl::Error { .. } => &[],
+            Decl::Namespace(_)
+            | Decl::TypeAlias(_)
+            | Decl::Impl(_)
+            | Decl::Error { .. } => &[],
         }
     }
 }

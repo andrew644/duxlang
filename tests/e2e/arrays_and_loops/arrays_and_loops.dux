@@ -1,8 +1,8 @@
 package main
 
 fn main() {
-    dims: [i32; 3] = [10, 20, 30]
-    scratch: [i32; 4]
+    dims: [i32, 3] = [10, 20, 30]
+    scratch: [i32, 4]
     flags := [true, false]
     total := 0
     for i, v in dims {

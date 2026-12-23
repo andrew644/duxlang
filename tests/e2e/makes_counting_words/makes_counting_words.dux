@@ -1,0 +1,8 @@
+//@expect-error E0201
+//@stderr `makes` counts elements, and `string` is not a number
+package main
+
+fn main() {
+    xs := makes(i32, "four")
+    println("never")
+}

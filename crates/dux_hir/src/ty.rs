@@ -26,7 +26,7 @@ use dux_source::Span;
 /// even where the widths agree, so an LLP64 or a 32-bit `time_t` build is a
 /// type error rather than quietly wrong bytes. The widths are the host C
 /// ABI's — LP64 here — because a hand-written declaration says what the C
-/// says, and C on this machine means LP64. A future `#[c_include]` reads
+/// says, and C on this machine means LP64. A future `c_import` reads
 /// widths from clang instead of assuming them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CInt {
@@ -641,7 +641,7 @@ impl Coverage {
                     .join(", ")
             ))
             .with_help(format!(
-                "ensure every value is handled: add {}",
+                "make sure that every value is handled: add {}",
                 missing
                     .iter()
                     .map(|variant| format!("`{variant} => panic(\"not yet\")`"))
@@ -752,11 +752,11 @@ fn primitive(name: &str) -> Option<Ty> {
 fn builtin_result(name: &str) -> Option<Ty> {
     match name {
         "print" | "println" => Some(Ty::Unit),
-        // Checked where the argument is a type: `new(i32)` is not a call with
+        // Checked where the argument is a type: `make(i32)` is not a call with
         // a value argument, so the shape is picked apart before this.
-        "new" => Some(Ty::Ptr),
-        "make" => Some(Ty::Opaque),
-        "free" | "del" => Some(Ty::Unit),
+        "make" => Some(Ty::Ptr),
+        "makes" => Some(Ty::Opaque),
+        "free" => Some(Ty::Unit),
         // `hash` reads a value's bits, which is what a generic key needs
         // before any type an `impl` can name exists. What counts as hashable
         // is the lowering's question, per concrete type.
@@ -935,6 +935,9 @@ pub(crate) struct Checker<'a> {
     functions: HashMap<String, Signature>,
     methods: HashMap<(String, String), Signature>,
     structs: HashMap<String, Vec<(String, Type)>>,
+    /// The fields written with a default, by record: a record value may leave
+    /// such a field out, and the default stands for it.
+    record_defaults: HashMap<String, Vec<String>>,
     /// Every generic `struct`, by name: its fields name parameters, so they
     /// are kept as source types and read again per instantiation.
     generic_structs: HashMap<String, GenericRecord>,
@@ -1013,6 +1016,7 @@ impl<'a> Checker<'a> {
             functions: HashMap::new(),
             methods: HashMap::new(),
             structs: HashMap::new(),
+            record_defaults: HashMap::new(),
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
             generic_methods: HashMap::new(),
@@ -1063,6 +1067,15 @@ impl<'a> Checker<'a> {
                         .collect();
                     let name = named(&decl.name.name);
                     if decl.type_params.is_empty() {
+                        let defaults: Vec<String> = decl
+                            .fields
+                            .iter()
+                            .filter(|field| field.default.is_some())
+                            .map(|field| field.name.name.clone())
+                            .collect();
+                        if !defaults.is_empty() {
+                            self.record_defaults.insert(name.clone(), defaults);
+                        }
                         self.structs.insert(name, fields);
                     } else {
                         self.generic_structs.insert(
@@ -2127,7 +2140,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`??` stands in for an `Option` that holds nothing; a `{}` owes its failure a word",
+                            "`??` stands in for an `Option` that holds nothing, but a `{}` owes its failure a word",
                             name
                         ),
                     )
@@ -2646,7 +2659,7 @@ impl<'a> Checker<'a> {
                     format!("{context}: this results in nothing"),
                 )
                 .with_label("expected `bool`, found `()`")
-                .with_help("a condition answers `true` or `false`; write the test that was meant"),
+                .with_help("a condition answers `true` or `false`, so write the test that was meant"),
             );
             return;
         }
@@ -2685,8 +2698,8 @@ impl<'a> Checker<'a> {
                     ),
                 )
                 .with_help(format!(
-                    "a trait names the operations it gives; call what `{named}`'s bound names — \
-                     `{named}.method({})` — or write the operator into a trait of your own",
+                    "a trait names the operations it gives, so call what `{named}`'s bound names, \
+                     `{named}.method({})` for example, or write the operator into a trait of your own",
                     named
                 )),
             );
@@ -2751,6 +2764,9 @@ impl<'a> Checker<'a> {
             }
             self.mismatch(span, &left, &right);
             return Ty::Opaque;
+        }
+        if left == Ty::Bool && right == Ty::Bool && matches!(op, BinaryOp::Eq | BinaryOp::NotEq) {
+            return Ty::Bool;
         }
         if op.is_bitwise() {
             return self.bitwise_types(op, left, right, span);
@@ -4336,13 +4352,13 @@ impl<'a> Checker<'a> {
                 let _ = self.infer(value);
                 self.resolve_type(target)
             }
-            // A type names nothing to read: only `new` and `make` take one,
+            // A type names nothing to read: only `make` and `makes` take one,
             // and they answer with the memory they reserved.
             Expr::TypeLit { ty, span } => {
                 let _ = self.resolve_type(ty);
                 self.error(
                     code::TYPE_MISMATCH,
-                    "a type is only welcome after `new` or `make`",
+                    "a type is only welcome after `make` or `makes`",
                     *span,
                 );
                 Ty::Opaque
@@ -4730,6 +4746,9 @@ impl<'a> Checker<'a> {
     /// A record value writes every field the record declares. A field left
     /// out is not a default waiting to be filled: the value would carry
     /// nothing where the program means to read something.
+    /// A record value writes every field the record declares, unless the
+    /// field was written with a default — then leaving it out is how the
+    /// default is asked for. A field with neither is the one that cannot be.
     fn fields_written(
         &mut self,
         owner: &str,
@@ -4737,9 +4756,13 @@ impl<'a> Checker<'a> {
         declared: &[(String, Type)],
         span: Span,
     ) {
+        let defaults = self.record_defaults.get(owner);
         let left: Vec<String> = declared
             .iter()
             .filter(|(known, _)| !fields.iter().any(|(written, _)| &written.name == known))
+            .filter(|(known, _)| {
+                !defaults.is_some_and(|has| has.iter().any(|field| field == known))
+            })
             .map(|(known, _)| known.clone())
             .collect();
         if left.is_empty() {
@@ -4747,6 +4770,10 @@ impl<'a> Checker<'a> {
         }
         let every = declared
             .iter()
+            .filter(|(known, _)| {
+                !fields.iter().any(|(written, _)| &written.name == known)
+                    && !defaults.is_some_and(|has| has.iter().any(|field| field == known))
+            })
             .map(|(known, _)| format!("{known}: .."))
             .collect::<Vec<_>>()
             .join(", ");
@@ -4835,20 +4862,20 @@ impl<'a> Checker<'a> {
         diagnostic
     }
 
-    /// `new(T)` and `make(T, n)` name a type, not a value: the first argument
-    /// must be a type, `new` takes nothing else and `make` one length, and
-    /// what `make` counts must be counted in numbers.
+    /// `make(T)` and `makes(T, n)` name a type, not a value: the first
+    /// argument must be a type, `make` takes nothing else and `makes` one
+    /// length, and what `makes` counts must be counted in numbers.
     fn allocation_call(&mut self, name: &str, args: &[Expr], span: Span) -> Ty {
-        let wants = if name == "new" { 1 } else { 2 };
+        let wants = if name == "make" { 1 } else { 2 };
         if args.len() != wants {
             self.report(
                 span,
                 Diagnostic::error(
                     code::WRONG_ARITY,
-                    if name == "new" {
-                        "`new` wants exactly one type: what to allocate".to_string()
+                    if name == "make" {
+                        "`make` wants exactly one type: what to allocate".to_string()
                     } else {
-                        "`make` wants a type and a length: what to allocate and how many"
+                        "`makes` wants a type and a length: what to allocate and how many"
                             .to_string()
                     },
                 ),
@@ -4889,7 +4916,7 @@ impl<'a> Checker<'a> {
                 return Ty::Opaque;
             }
         };
-        if name == "make" {
+        if name == "makes" {
             if args.len() != 2 {
                 for argument in args.iter().skip(1) {
                     let _ = self.infer(argument);
@@ -4915,7 +4942,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`make` counts elements, and `{}` is not a number",
+                            "`makes` counts elements, and `{}` is not a number",
                             length.name()
                         ),
                     ),
@@ -4926,9 +4953,10 @@ impl<'a> Checker<'a> {
         Ty::Targeted(Box::new(element))
     }
 
-    /// `free` gives back what `new` took and `del` what `make` took; a
-    /// program that hands either something else — or more than one thing —
-    /// hears about it before anything runs.
+    /// `free` gives back one owner — the pointer `make` answered with, the
+    /// run `makes` answered with, or the bytes a text operation built; a
+    /// program that hands it something else, or more than one thing, hears
+    /// about it before anything runs.
     fn release_call(&mut self, name: &str, args: &[Expr], span: Span) -> Ty {
         if args.len() != 1 {
             self.report(
@@ -4950,22 +4978,17 @@ impl<'a> Checker<'a> {
         // A type the checker could not work out — across a module boundary,
         // most likely — is no licence to complain: the release is refused
         // where the types are known and kept quiet where they are not.
-        let fits = match name {
-            "free" => matches!(held, Ty::Ptr | Ty::Targeted(_) | Ty::Opaque),
-            _ => matches!(held, Ty::Slice(_) | Ty::Ptr | Ty::Str | Ty::Opaque),
-        };
+        let fits = matches!(
+            held,
+            Ty::Ptr | Ty::Targeted(_) | Ty::Slice(_) | Ty::Str | Ty::Opaque
+        );
         if !fits {
             self.report(
                 args[0].span(),
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
                     format!(
-                        "`{name}` gives back {}, and `{}` holds none",
-                        if name == "free" {
-                            "what `new` allocated"
-                        } else {
-                            "what `make` or a string operation allocated"
-                        },
+                        "`free` gives back what `make`, `makes` or a text operation allocated, and `{}` holds none",
                         held.name()
                     ),
                 ),
@@ -4984,12 +5007,12 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let Some(name) = &name {
-            // `new(T)` and `make(T, n)` name a type, not a value, so their
+            // `make(T)` and `makes(T, n)` name a type, not a value, so their
             // result is known without checking the first argument.
-            if matches!(name.as_str(), "new" | "make") && !self.functions.contains_key(name) {
+            if matches!(name.as_str(), "make" | "makes") && !self.functions.contains_key(name) {
                 return self.allocation_call(name, args, span);
             }
-            if matches!(name.as_str(), "free" | "del") && !self.functions.contains_key(name) {
+            if name == "free" && !self.functions.contains_key(name) {
                 return self.release_call(name, args, span);
             }
             let named = self.at_home(name, |spelling| {
@@ -6073,7 +6096,7 @@ impl<'a> Checker<'a> {
                 )
                 .with_label("the call cannot say which `impl` it means")
                 .with_note(
-                    "two `impl`s answer one trait for one type through different arguments; \
+                    "two `impl`s answer one trait for one type through different arguments, so \
                      the call cannot say which one it means",
                 ),
             );
@@ -6154,7 +6177,7 @@ impl<'a> Checker<'a> {
                     )
                     .with_label("the call cannot say which `impl` it means")
                     .with_note(
-                        "one type may answer one trait through several arguments; \
+                        "one type may answer one trait through several arguments, so \
                          a dot-call cannot say which one it means",
                     ),
                 );
@@ -6734,7 +6757,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`for .. in` walks a value whose `next()` answers `Option<T>`; this one answers `{}`",
+                            "`for .. in` walks a value whose `next()` answers `Option<T>`, but this one answers `{}`",
                             other.name()
                         ),
                     )
@@ -6974,7 +6997,7 @@ impl<'a> Checker<'a> {
                         target.span(),
                         Diagnostic::error(
                             code::ASSIGN_TO_CONST,
-                            format!("`{root}` is a `const`; its fields cannot be assigned"),
+                            format!("`{root}` is a `const`, so you cannot assign to its fields"),
                         ),
                     );
                     return;
@@ -7229,6 +7252,18 @@ impl<'a> Checker<'a> {
                     );
                 }
                 _ => {}
+            }
+        }
+        for entry in self.program.scoped().iter() {
+            self.home = entry.home.clone();
+            if let Decl::Struct(record) = entry.decl {
+                for field in &record.fields {
+                    let Some(value) = &field.default else {
+                        continue;
+                    };
+                    let to = self.resolve_type(&field.ty);
+                    self.expect(value, &to);
+                }
             }
         }
         for entry in self.program.scoped().iter() {

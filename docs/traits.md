@@ -394,7 +394,7 @@ and `tests/e2e/hashmap_without_key/hashmap_without_key.dux` pin that refusal. `s
 merge bodies, because handing the comparison from `Ord` to the shared merge
 still means taking the address of an instantiated generic, which does not parse.
 No container answers `Show`, deliberately: a body that showed what a `Some`
-holds allocates a string the caller can neither name nor free, and `del` of text
+holds allocates a string the caller can neither name nor free, and `free` of text
 that never came from the allocator stops the program today. So a trait whose
 methods hand back text must allocate on every path or on none. `List` is left
 alone for that reason and because what two filled lists mean as the same list is
@@ -552,7 +552,7 @@ against owner answers §10/1–3 being yes.** Concretely:
 ## Appendix A — measured probes, 2026-12-09, `duxc` at HEAD
 
 ```
-$ duxc build eqrec.dux          # struct ==, and [i32;3] == alike
+$ duxc build eqrec.dux          # struct ==, and [i32,3] == alike
 eqrec.dux:6:8: error[E0007]: this operator on `Point` values is not supported
   by this compiler build yet
   = this is a milestone limitation, not a language decision

@@ -23,7 +23,7 @@ fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 // A `const` parameter is a compile-time value, which is how a generic gets to
 // name an array size.
 fn tally<const N: usize>(step: i32) -> i32 {
-    grid := [step; N]
+    grid := [step # N]
     total: i32 = 0
     for v in grid {
         total += v
@@ -33,8 +33,8 @@ fn tally<const N: usize>(step: i32) -> i32 {
 
 // A `const` parameter answers an array size, and the array answers back from
 // the call whole.
-fn zeros<const N: usize>() -> [i32; N] {
-    return [0; N]
+fn zeros<const N: usize>() -> [i32, N] {
+    return [0 # N]
 }
 
 fn total(xs: []i32) -> i32 {

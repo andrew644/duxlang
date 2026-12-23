@@ -262,7 +262,7 @@ fn declaration(program: &Program, focus: &Focus) -> Option<Answer> {
 /// What a gathered group of declarations is called: a C namespace answers to
 /// headers, and anything else is a package the driver gathered.
 fn worded(group: &NamespaceDecl) -> &'static str {
-    match group.attributes.is_empty() {
+    match group.setup.is_empty() {
         true => "package",
         false => "namespace",
     }
@@ -543,7 +543,7 @@ pub fn type_text(ty: &Type) -> String {
         ),
         Type::Pointer { pointee, .. } => format!("*{}", type_text(pointee)),
         Type::Slice { element, .. } => format!("[]{}", type_text(element)),
-        Type::Array { element, .. } => format!("[{}; _]", type_text(element)),
+        Type::Array { element, .. } => format!("[{}, _]", type_text(element)),
         Type::Tuple { elements, .. } => format!(
             "({})",
             elements

@@ -4,8 +4,9 @@ package main
 // alias of the enum's integer, so a Dux function can name the C type and
 // compare against its values.
 
-#[c_include("c_enum.h")]
-namespace ce;
+c_import ce {
+    include: "c_enum.h",
+}
 
 fn main() {
     s: ce.cstatus = ce.c_flip(-1)

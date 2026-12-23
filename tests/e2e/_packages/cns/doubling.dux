@@ -1,4 +1,5 @@
 package cns.doubling
 
-#[c_include("cnum.h")]
-namespace num;
+c_import num {
+    include: "cnum.h",
+}

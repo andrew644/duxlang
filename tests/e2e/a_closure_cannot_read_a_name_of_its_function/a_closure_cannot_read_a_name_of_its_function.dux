@@ -5,7 +5,7 @@ package main
 import std.algo
 
 fn main() {
-    numbers: [i64; 3] = [1, 2, 3]
+    numbers: [i64, 3] = [1, 2, 3]
     total: i64 = 0
     algo.for_each(&numbers, fn (n: i64) {
         total += n

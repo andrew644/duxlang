@@ -200,16 +200,16 @@ fn declarations_keep_their_shapes() {
         "const KI: usize = 1024\n",
         "global hits: i32 = 0\n",
         "type Pair = (i32, i32)\n",
-        "#[c_include(\"legacy.h\")] namespace legacy;\n",
+        "c_import legacy {\n    include: \"legacy.h\",\n}\n",
         "#[c_include(\"stb_image.h\")]\n",
         "extern \"C\" {\n",
         "    #[c_link(name = \"stb_image\", lib = \"st\")]\n",
         "    fn load(path: *c_char, w: *i32, h: *i32) -> *rawptr\n",
         "}\n",
         "enum Shape {\n",
-        "    Empty\n",
-        "    Pixel { x: i32, y: i32 }\n",
-        "    Line(i32, i32)\n",
+        "    Empty,\n",
+        "    Pixel { x: i32, y: i32 },\n",
+        "    Line(i32, i32),\n",
         "}\n",
         "struct Counter { value: i64 }\n",
         "impl Counter {\n",
@@ -250,7 +250,9 @@ fn declarations_keep_their_shapes() {
             "\n",
             "type Pair = (i32, i32)\n",
             "\n",
-            "#[c_include(\"legacy.h\")] namespace legacy;\n",
+            "c_import legacy {\n",
+            "    include: \"legacy.h\",\n",
+            "}\n",
             "\n",
             "#[c_include(\"stb_image.h\")]\n",
             "extern \"C\" {\n",
@@ -259,9 +261,9 @@ fn declarations_keep_their_shapes() {
             "}\n",
             "\n",
             "enum Shape {\n",
-            "    Empty\n",
-            "    Pixel { x: i32, y: i32 }\n",
-            "    Line(i32, i32)\n",
+            "    Empty,\n",
+            "    Pixel { x: i32, y: i32 },\n",
+            "    Line(i32, i32),\n",
             "}\n",
             "\n",
             "struct Counter {\n",
@@ -401,6 +403,29 @@ fn a_blank_line_divides_the_rows_a_declaration_writes_one_to_a_line() {
         "}\n",
     );
     let formatted = format_text("rows.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(formatted, source);
+}
+
+#[test]
+fn a_number_keeps_the_shape_it_was_written_in() {
+    let source = concat!(
+        "const MASK: u8 = 0xFF\n",
+        "\n",
+        "const BITS: u8 = 0b1010_0001\n",
+        "\n",
+        "const COUNT: i32 = 1_000_000\n",
+        "\n",
+        "const PI: f64 = 3.14\n",
+        "\n",
+        "const FAR: f64 = 1e10\n",
+        "\n",
+        "fn pick() -> i32 {\n",
+        "    return 0xDEAD_BEEF\n",
+        "}\n",
+    );
+    let formatted = format_text("shapes.dux", source)
         .expect("the snippet parses")
         .text;
     assert_eq!(formatted, source);

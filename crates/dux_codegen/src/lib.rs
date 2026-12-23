@@ -78,7 +78,7 @@ pub struct Options {
     /// string, naming the source line the index was written on.
     pub bounds_checks: bool,
     /// Compiled C translation units, as LLVM bitcode, linked into the module
-    /// before lowering begins. The `#[c_include]` road delivers definitions
+    /// before lowering begins. The `c_import` road delivers definitions
     /// this way: what clang compiled is part of the program, not something
     /// the linker has to go find.
     pub bitcode: Vec<std::path::PathBuf>,

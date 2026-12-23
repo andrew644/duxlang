@@ -1,0 +1,34 @@
+//@stderr_empty
+// A sum type of two variants — one empty, one a pointer — hides its tag in
+// the pointer, so the whole value is one address. `Some(&global)` answered by
+// an `if` or a `match` must cross into the joining block as that address,
+// not as the record the tagless spellings wear.
+package main
+
+global hold: u32 = 7
+global other: u32 = 9
+
+fn chosen(picked: bool) -> Option<*u32> {
+    return if picked { Some(&hold) } else { None }
+}
+
+fn named(thing: Option<bool>) -> Option<*u32> {
+    return match thing {
+        Some(_) => Some(&other),
+        None => None,
+    }
+}
+
+fn told(choice: Option<*u32>) {
+    match choice {
+        Some(p) => println($"holds {p[0]}"),
+        None => println("holds nothing"),
+    }
+}
+
+fn main() {
+    told(chosen(true))
+    told(chosen(false))
+    told(named(Some(true)))
+    told(named(None))
+}

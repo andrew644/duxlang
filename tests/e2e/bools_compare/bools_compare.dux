@@ -1,0 +1,31 @@
+//@stderr_empty
+package main
+
+fn agree(left: bool, right: bool) -> bool {
+    return left == right
+}
+
+// `==` between two `bool` values is answered where numbers are: the value is
+// one bit and the question is whether the bits agree. The prelude's `Eq`
+// answers the same question for the library, and it says `self == other`
+// rather than spelling the truth table out.
+fn main() {
+    yes := true
+    no := false
+
+    println($"{} {} {} {}", yes == yes, yes == no, no == no, yes != no)
+    println($"{} {}", agree(yes, no), agree(yes, yes))
+
+    println($"{} {}", yes.same(no), yes.same(!no))
+
+    // The library's roads into the same answer: an `Option` compares what it
+    // holds by `Eq`, and a table finds its key the same way.
+    held: Option<bool> = Some(no)
+    println($"{} {}", held.same(Some(no)), held.same(Some(yes)))
+
+    flags := HashMap<bool, i32>.new()
+    flags.insert(yes, 1)
+    flags.insert(no, 2)
+    println($"{} {} {}", flags.len(), flags.get_or(yes, 0), flags.get_or(no, 0))
+    flags.destroy()
+}

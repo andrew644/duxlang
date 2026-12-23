@@ -11,6 +11,6 @@ fn main() {
     here := fs.exists("pipeline.txt")
     if Some(text) := fs.read("pipeline.txt") {
         println($"here={} len={}", here, text.len())
-        del(text)
+        free(text)
     }
 }

@@ -17,8 +17,8 @@ struct Bare {
 }
 
 fn main() {
-    room: [Uniform; 2]
-    plain: [Bare; 2]
+    room: [Uniform, 2]
+    plain: [Bare, 2]
     promised := (&room[1] as rawptr as usize) - (&room[0] as rawptr as usize)
     unasked := (&plain[1] as rawptr as usize) - (&plain[0] as rawptr as usize)
     println($"a promise is sixteen wide, and an ask is four")

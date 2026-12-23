@@ -30,6 +30,18 @@ fn indent(level: usize) -> String {
     "  ".repeat(level)
 }
 
+fn dump_setup(entry: &CSetup) -> String {
+    match entry {
+        CSetup::Include { header, .. } => format!("include: \"{header}\""),
+        CSetup::Link { library, .. } => format!("link: \"{library}\""),
+        CSetup::Flag { flag, .. } => format!("flag: \"{flag}\""),
+        CSetup::PkgConfig { package, .. } => format!("pkg_config: \"{package}\""),
+        CSetup::Define { name, value, .. } => {
+            format!("define: \"{name}\" = \"{value}\"")
+        }
+    }
+}
+
 fn dump_attributes(attributes: &[Attribute]) -> String {
     attributes
         .iter()
@@ -71,12 +83,18 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 decl.name.name
             );
             for field in &decl.fields {
-                out.push_str(&format!(
-                    "{}{}: {}\n",
+                let written = format!(
+                    "{}{}: {}",
                     indent(level + 1),
                     field.name.name,
                     dump_type(&field.ty)
-                ));
+                );
+                match &field.default {
+                    Some(value) => {
+                        out.push_str(&format!("{written} = {}\n", dump_expr(value)))
+                    }
+                    None => out.push_str(&format!("{written}\n")),
+                }
             }
             out.push_str(&format!("{pad}}}\n"));
             out
@@ -190,15 +208,22 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
             out
         }
         Decl::Namespace(decl) => {
-            let head = format!(
-                "{}{}",
-                dump_attributes(&decl.attributes),
-                dump_private(decl.private)
-            );
-            if decl.decls.is_empty() {
-                return format!("{pad}{head}namespace {};\n", decl.name.name);
+            let marker = dump_private(decl.private);
+            if !decl.setup.is_empty() {
+                let mut out = format!("{pad}{marker}c_import {} {{\n", decl.name.name);
+                for entry in &decl.setup {
+                    out.push_str(&format!("{pad}  {},\n", dump_setup(entry)));
+                }
+                for inner in &decl.decls {
+                    out.push_str(&dump_decl(inner, level + 1));
+                }
+                out.push_str(&format!("{pad}}}\n"));
+                return out;
             }
-            let mut out = format!("{pad}{head}namespace {} {{\n", decl.name.name);
+            if decl.decls.is_empty() {
+                return format!("{pad}{marker}namespace {};\n", decl.name.name);
+            }
+            let mut out = format!("{pad}{marker}namespace {} {{\n", decl.name.name);
             for inner in &decl.decls {
                 out.push_str(&dump_decl(inner, level + 1));
             }
@@ -357,7 +382,7 @@ fn dump_type(ty: &Type) -> String {
         }
         Type::Pointer { pointee, .. } => format!("*{}", dump_type(pointee)),
         Type::Slice { element, .. } => format!("[{}]", dump_type(element)),
-        Type::Array { element, len, .. } => format!("[{}; {}]", dump_type(element), dump_expr(len)),
+        Type::Array { element, len, .. } => format!("[{}, {}]", dump_type(element), dump_expr(len)),
         Type::Tuple { elements, .. } => format!(
             "({})",
             elements
@@ -678,7 +703,7 @@ fn dump_expr(expr: &Expr) -> String {
                 .join(", ")
         ),
         Expr::RepeatedArray { value, len, .. } => {
-            format!("[{}; {}]", dump_expr(value), dump_expr(len))
+            format!("[{} # {}]", dump_expr(value), dump_expr(len))
         }
         Expr::Path {
             qualifier,

@@ -1,6 +1,6 @@
 use dux_ast::{
-    AssignOp, Attribute, AttributeArgument, BinaryOp, Block, ConstDecl, Decl, EnumDecl, Expr,
-    ExternBlock, Field, FieldPattern, FnDecl, ForKind, GlobalDecl, Ident, ImplDecl, Import,
+    AssignOp, Attribute, AttributeArgument, BinaryOp, Block, CSetup, ConstDecl, Decl, EnumDecl,
+    Expr, ExternBlock, Field, FieldPattern, FnDecl, ForKind, GlobalDecl, Ident, ImplDecl, Import,
     InterpolationPart, MatchArm, MatchBody, NamespaceDecl, Param, Pattern, Program, Stmt, StrKind,
     StructDecl, TraitDecl, Type, TypeAliasDecl, TypeParam, UnaryOp, Variant, VariantBody,
 };
@@ -9,10 +9,16 @@ use dux_lexer::{escape_of, Keyword, Literal, Punct, Token, TokenKind};
 use dux_source::{SourceMap, Span};
 
 pub use dux_diag::code::{
-    EXPECTED_SEMICOLON as CODE_EXPECTED_SEMICOLON, NO_MAIN as CODE_NO_MAIN,
-    UNEXPECTED_EOF as CODE_UNEXPECTED_EOF, UNEXPECTED_TOKEN as CODE_UNEXPECTED_TOKEN,
-    UNSUPPORTED_IN_BUILD as CODE_UNSUPPORTED_YET,
+    EXPECTED_SEMICOLON as CODE_EXPECTED_SEMICOLON, NESTED_TOO_DEEPLY as CODE_NESTED_TOO_DEEPLY,
+    NO_MAIN as CODE_NO_MAIN, UNEXPECTED_EOF as CODE_UNEXPECTED_EOF,
+    UNEXPECTED_TOKEN as CODE_UNEXPECTED_TOKEN, UNSUPPORTED_IN_BUILD as CODE_UNSUPPORTED_YET,
 };
+
+/// How deep a program may nest — an expression, a type, or a block — before
+/// the parser stops. Real programs nest a handful of levels; this bound sits
+/// far above any of them and far below the depth that would run the recursive
+/// reader out of stack.
+const MAX_NESTING: usize = 128;
 
 pub struct Parsed {
     pub program: Program,
@@ -40,6 +46,12 @@ struct Parser<'a> {
     /// The chains a `.?` has opened and not yet closed, each with what stands
     /// before the dot and where the `.?` was written.
     chains: Vec<(Expr, Span)>,
+    /// How deep inside an expression the reader stands. Guarded against a
+    /// source nested so deeply that following it would overflow the stack.
+    depth: usize,
+    /// The one word said when an expression passes `MAX_EXPR_DEPTH`; kept apart
+    /// so the unwinding does not bury it under a wall of noise.
+    depth_error: Option<Diagnostic>,
     sources: &'a SourceMap,
     /// Owned because a `>>` that closes two type-argument lists is split into
     /// two `>`s in the stream, where a borrowed slice could only be read.
@@ -65,6 +77,8 @@ pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
         in_params: 0,
         in_address: 0,
         chains: Vec::new(),
+        depth: 0,
+        depth_error: None,
         sources,
         tokens: tokens.to_vec(),
         cursor: 0,
@@ -72,9 +86,13 @@ pub fn parse(sources: &SourceMap, tokens: &[Token]) -> Parsed {
         diagnostics: Vec::new(),
     };
     let program = parser.program();
+    let diagnostics = match parser.depth_error.take() {
+        Some(deep) => vec![deep],
+        None => parser.diagnostics,
+    };
     Parsed {
         program,
-        diagnostics: parser.diagnostics,
+        diagnostics,
     }
 }
 
@@ -301,6 +319,7 @@ impl<'a> Parser<'a> {
                         | Keyword::Trait
                         | Keyword::Impl
                         | Keyword::Namespace
+                        | Keyword::CImport
                         | Keyword::Extern
                 )) | Some(TokenKind::Punct(Punct::Hash))
             );
@@ -323,8 +342,25 @@ impl<'a> Parser<'a> {
             TokenKind::Keyword(Keyword::Type) => Decl::TypeAlias(self.type_alias()),
             TokenKind::Keyword(Keyword::Trait) => Decl::Trait(self.trait_decl(attributes)),
             TokenKind::Keyword(Keyword::Impl) => Decl::Impl(self.impl_block()),
+            TokenKind::Keyword(Keyword::CImport) => Decl::Namespace(self.c_import_decl(attributes)),
             TokenKind::Keyword(Keyword::Namespace) => {
-                Decl::Namespace(self.namespace_decl(attributes))
+                let start = self.bump_span();
+                let name = self.expect_ident("the namespace's name");
+                if self.at_punct(Punct::Semicolon) {
+                    self.bump();
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        CODE_UNEXPECTED_TOKEN,
+                        "`namespace` is the word a C import used to answer to",
+                    )
+                    .with_span(start.merge(name.span))
+                    .with_help(
+                        "write `c_import time { include: \"time.h\", }`; the setup that used to \
+                         sit above in attributes lives between the braces now",
+                    ),
+                );
+                Decl::Error { span: start }
             }
             TokenKind::Keyword(Keyword::Extern) => Decl::Extern(self.extern_block(attributes)),
             TokenKind::Keyword(Keyword::Import) => {
@@ -447,9 +483,6 @@ impl<'a> Parser<'a> {
                     false,
                 )
             } else {
-                if self.at_punct(Punct::Semicolon) {
-                    self.bump();
-                }
                 (
                     Block {
                         stmts: Vec::new(),
@@ -684,7 +717,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("struct name");
         let type_params = self.type_params();
-        let (fields, end) = self.field_list();
+        let (fields, end) = self.field_list(true);
         StructDecl {
             attributes,
             private: false,
@@ -695,7 +728,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn field_list(&mut self) -> (Vec<Field>, Span) {
+    /// The braces of a `struct` or a named variant: `name: Type`, each one
+    /// ending with a comma. A `struct` field may be written with a default —
+    /// `size: i32 = 8` — which stands for the field at a record value that
+    /// leaves it out. A variant carries what a value hands it, so it writes
+    /// no defaults.
+    fn field_list(&mut self, may_default: bool) -> (Vec<Field>, Span) {
         let mut fields = Vec::new();
         let open = self.expect_punct(Punct::LBrace, "expected `{` to open the field list");
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
@@ -707,9 +745,28 @@ impl<'a> Parser<'a> {
                 self.error(&token, "fields are typed: `name: Type`");
             }
             let ty = self.ty();
-            let span = name.span.merge(ty.span());
-            fields.push(Field { name, ty, span });
-            if self.at_punct(Punct::Comma) || self.at_punct(Punct::Semicolon) {
+            let mut span = name.span.merge(ty.span());
+            let mut default = None;
+            if self.at_punct(Punct::Assign) {
+                self.bump();
+                let value = self.expr();
+                span = span.merge(value.span());
+                if may_default {
+                    default = Some(value);
+                } else {
+                    self.error_at(
+                        value.span(),
+                        "a variant carries what a value hands it, so its fields write no defaults",
+                    );
+                }
+            }
+            fields.push(Field {
+                name,
+                ty,
+                default,
+                span,
+            });
+            if self.at_punct(Punct::Comma) {
                 self.bump();
             } else if !self.at_punct(Punct::RBrace) {
                 let token = self.peek().clone();
@@ -782,7 +839,7 @@ impl<'a> Parser<'a> {
                 self.expect_punct(Punct::RParen, "expected `)` to close the variant payload");
                 VariantBody::Tuple(payload)
             } else if self.at_punct(Punct::LBrace) {
-                let (fields, _) = self.field_list();
+                let (fields, _) = self.field_list(false);
                 VariantBody::Named(fields)
             } else {
                 VariantBody::Empty
@@ -793,7 +850,11 @@ impl<'a> Parser<'a> {
                 body,
                 span,
             });
-            if self.at_punct(Punct::Comma) || self.at_punct(Punct::Semicolon) {
+            if self.at_punct(Punct::Comma) {
+                self.bump();
+            } else if !self.at_punct(Punct::RBrace) && !self.at_end() {
+                let token = self.peek().clone();
+                self.error(&token, "expected `,` between variants");
                 self.bump();
             }
             if self.cursor == before {
@@ -1140,45 +1201,141 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Whether the word after `mod` is a quoted path, which is an `import`
-    /// wearing another language's word.
-    /// `#[c_include("time.h")] namespace clock;`: the name C's declarations
-    /// are kept under. A namespace is a name and its attributes and nothing
-    /// else -- what fills it is answered by the headers, not by the file.
-    fn namespace_decl(&mut self, attributes: Vec<Attribute>) -> NamespaceDecl {
+    /// `c_import time { include: "time.h", }`: the name C's declarations
+    /// are kept under, and the whole setup the header and the link need.
+    /// What fills the namespace is answered by the headers, not by the file.
+    fn c_import_decl(&mut self, attributes: Vec<Attribute>) -> NamespaceDecl {
         let start = self.peek().span;
         self.bump();
-        let name = self.expect_ident("the namespace's name");
-        let end = self.expect_punct(
-            Punct::Semicolon,
-            "expected `;` after the namespace name: `namespace clock;`",
-        );
-        if !attributes
-            .iter()
-            .any(|attribute| matches!(attribute.name.as_str(), "c_include" | "c_link" | "c_define"))
-        {
+        if !attributes.is_empty() {
             let token = self.peek().clone();
             self.diagnostics.push(
                 Diagnostic::error(
                     CODE_UNEXPECTED_TOKEN,
-                    "a namespace is the name C's declarations answer to",
+                    "a c_import keeps its C setup inside its block",
+                )
+                .with_span(token.span)
+                .with_help("write `include: \"time.h\",` between the braces"),
+            );
+        }
+        let name = self.expect_ident("the namespace's name");
+        self.expect_punct(
+            Punct::LBrace,
+            "expected `{` after the namespace name: `c_import time { .. }`",
+        );
+        let mut setup = Vec::new();
+        while !self.at_punct(Punct::RBrace) && !self.at_end() {
+            let before = self.cursor;
+            let entry = self.c_setup_entry();
+            if self.at_punct(Punct::Comma) {
+                self.bump();
+            } else if !self.at_punct(Punct::RBrace) && !self.at_end() {
+                let token = self.peek().clone();
+                self.error(&token, "expected `,` after a c_import entry");
+            }
+            setup.extend(entry);
+            if self.cursor == before {
+                self.bump();
+            }
+        }
+        let end = self.expect_punct(Punct::RBrace, "expected `}` to close the c_import block");
+        if !setup
+            .iter()
+            .any(|entry| matches!(entry, CSetup::Include { .. }))
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    CODE_UNEXPECTED_TOKEN,
+                    "a c_import is the name C's declarations answer to",
                 )
                 .with_span(start.merge(name.span))
-                .with_label("this namespace promises no header")
+                .with_label("this c_import promises no header")
                 .with_help(
-                    "write `#[c_include(\"time.h\")]` above it, or make a package: \
+                    "write `include: \"time.h\",` in the block, or make a package: \
                      `package clock` at the top of a file",
                 ),
             );
-            let _ = token;
         }
         NamespaceDecl {
-            attributes,
+            setup,
             private: false,
             name,
             decls: Vec::new(),
             span: start.merge(end),
         }
+    }
+
+    /// One line of a `c_import` block: `include: "time.h",` or
+    /// `define: "GL_VERSION_4_6" = "1",`. `None` means the line is not one
+    /// the block knows, which has already been said.
+    fn c_setup_entry(&mut self) -> Option<CSetup> {
+        let key = self.expect_ident("one of `include`, `link`, `flag`, `pkg_config` or `define`");
+        self.expect_punct(Punct::Colon, "expected `:` after the setup name");
+        match key.name.as_str() {
+            "define" => {
+                let (name, mut span) = self.expect_text(&key, "a macro's name");
+                self.expect_punct(
+                    Punct::Assign,
+                    "expected `=` after the macro's name: `define: \"NAME\" = \"1\"`",
+                );
+                let (value, value_span) = self.expect_text(&key, "the macro's value");
+                span = span.merge(value_span);
+                Some(CSetup::Define { name, value, span })
+            }
+            "include" | "link" | "flag" | "pkg_config" => {
+                let what = match key.name.as_str() {
+                    "include" => "a header: `include: \"time.h\"`",
+                    "link" => "a library: `link: \"m\"`",
+                    "flag" => "a compiler flag: `flag: \"-DFOO=1\"`",
+                    _ => "a package: `pkg_config: \"sdl2\"`",
+                };
+                let (text, span) = self.expect_text(&key, what);
+                Some(match key.name.as_str() {
+                    "include" => CSetup::Include { header: text, span },
+                    "link" => CSetup::Link {
+                        library: text,
+                        span,
+                    },
+                    "flag" => CSetup::Flag { flag: text, span },
+                    _ => CSetup::PkgConfig {
+                        package: text,
+                        span,
+                    },
+                })
+            }
+            _ => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        CODE_UNEXPECTED_TOKEN,
+                        format!("a c_import block has no `{}`", key.name),
+                    )
+                    .with_span(key.span)
+                    .with_help(
+                        "a c_import block knows `include`, `link`, `flag`, `pkg_config` and \
+                         `define`",
+                    ),
+                );
+                if self.at_punct(Punct::Comma) {
+                    return None;
+                }
+                let _ = self.expect_text(&key, "a string");
+                None
+            }
+        }
+    }
+
+    /// A quoted string inside a `c_import` block, with the span it was
+    /// written at — the setup entries are the only things there, and every
+    /// one of them is text.
+    fn expect_text(&mut self, key: &Ident, what: &str) -> (String, Span) {
+        let token = self.peek().clone();
+        if let Some(Literal::Text(text)) = &token.literal {
+            let text = text.clone();
+            self.bump();
+            return (text, key.span.merge(token.span));
+        }
+        self.error(&token, format!("`{}:` wants {what}", key.name));
+        (String::new(), token.span)
     }
 
     fn extern_block(&mut self, attributes: Vec<Attribute>) -> ExternBlock {
@@ -1208,6 +1365,16 @@ impl<'a> Parser<'a> {
                 self.error(
                     &token,
                     "an extern block contains only function declarations",
+                );
+                self.bump();
+            }
+            if self.at_punct(Punct::Comma) {
+                self.bump();
+            } else if self.at_punct(Punct::Semicolon) {
+                let token = self.peek().clone();
+                self.error(
+                    &token,
+                    "a function in an `extern` block ends at its signature",
                 );
                 self.bump();
             }
@@ -1309,6 +1476,29 @@ impl<'a> Parser<'a> {
     }
 
     fn ty(&mut self) -> Type {
+        let start = self.peek().span;
+        if self.depth_error.is_some() {
+            return Type::Error { span: start };
+        }
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            self.depth_error = Some(self.nested_too_deeply(start));
+            self.depth -= 1;
+            return Type::Error { span: start };
+        }
+        let ty = self.ty_inner();
+        self.depth -= 1;
+        ty
+    }
+
+    /// The one word said when a program nests past `MAX_NESTING`.
+    fn nested_too_deeply(&self, span: Span) -> Diagnostic {
+        Diagnostic::error(CODE_NESTED_TOO_DEEPLY, "this is nested too deeply to read")
+            .with_span(span)
+            .with_help("a program this tangled is a mistake; write it in pieces")
+    }
+
+    fn ty_inner(&mut self) -> Type {
         let token = self.peek().clone();
         // `Self` is a type wherever a type may be written, and it names the
         // type the enclosing `trait` or `impl` is about.
@@ -1399,7 +1589,7 @@ impl<'a> Parser<'a> {
                 };
             }
             let element = self.ty();
-            self.expect_punct(Punct::Semicolon, "fixed arrays are written `[Type; N]`");
+            self.expect_punct(Punct::Comma, "fixed arrays are written `[Type, N]`");
             let len = self.expr();
             self.expect_punct(Punct::RBracket, "expected `]` to close the array type");
             return Type::Array {
@@ -1465,6 +1655,30 @@ impl<'a> Parser<'a> {
 
     fn block(&mut self) -> Block {
         let start = self.peek().span;
+        if self.depth_error.is_some() {
+            return Block {
+                stmts: Vec::new(),
+                span: start,
+            };
+        }
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            if self.depth_error.is_none() {
+                self.depth_error = Some(self.nested_too_deeply(start));
+            }
+            self.depth -= 1;
+            return Block {
+                stmts: Vec::new(),
+                span: start,
+            };
+        }
+        let block = self.block_inner();
+        self.depth -= 1;
+        block
+    }
+
+    fn block_inner(&mut self) -> Block {
+        let start = self.peek().span;
         let open = self.expect_punct(Punct::LBrace, "expected `{` to open a block");
         let mut stmts = Vec::new();
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
@@ -1516,10 +1730,7 @@ impl<'a> Parser<'a> {
                 } else {
                     Diagnostic::error(
                         CODE_EXPECTED_SEMICOLON,
-                        format!(
-                            "this statement must be ended before {}",
-                            token.kind.describe()
-                        ),
+                        format!("this statement must end before {}", token.kind.describe()),
                     )
                     .with_span(token.span)
                     .with_note("statements end at a newline or a `;`")
@@ -2023,9 +2234,9 @@ impl<'a> Parser<'a> {
                     .with_span(start)
                     .with_label("this hole never closes")
                     .with_help(if reads_escapes {
-                        "a hole holds one expression between `{` and `}`; a `\"` written inside a hole ends the text, so a hole that holds one is written `$#\"…\"#`, and a brace written for itself is doubled: `{{`"
+                        "a hole holds one expression between `{` and `}`. a `\"` written inside a hole ends the text, so a hole that holds one is written `$#\"…\"#`. a brace written for itself is doubled: `{{`"
                     } else {
-                        "a hole holds one expression between `{` and `}`; a brace written for itself is doubled: `{{`"
+                        "a hole holds one expression between `{` and `}`. a brace written for itself is doubled: `{{`"
                     }),
                 );
                 plain.push_str(&inner[index..]);
@@ -2195,6 +2406,27 @@ impl<'a> Parser<'a> {
 
     fn expr(&mut self) -> Expr {
         let start = self.peek().span;
+        if self.depth_error.is_some() {
+            return Expr::Error { span: start };
+        }
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            if self.depth_error.is_none() {
+                self.depth_error = Some(
+                    Diagnostic::error(CODE_NESTED_TOO_DEEPLY, "this is nested too deeply to read")
+                        .with_span(start)
+                        .with_help("a program this tangled is a mistake; write it in pieces"),
+                );
+            }
+            self.depth -= 1;
+            return Expr::Error { span: start };
+        }
+        let result = self.nested_expr(start);
+        self.depth -= 1;
+        result
+    }
+
+    fn nested_expr(&mut self, start: Span) -> Expr {
         let lhs = self.coalesce();
         if self.at_punct(Punct::DotDot) || self.at_punct(Punct::DotDotEq) {
             let inclusive = self.at_punct(Punct::DotDotEq);
@@ -2450,6 +2682,11 @@ impl<'a> Parser<'a> {
 
     fn postfix_steps(&mut self, mut expr: Expr) -> Expr {
         loop {
+            // A too-deep expression has already been said; stop wrapping what
+            // came back in a postfix tail and let the enclosing reader move on.
+            if self.depth_error.is_some() {
+                return expr;
+            }
             let token = self.peek().clone();
             // A newline ends a statement (DESIGN 3.4), and a postfix tail
             // never walks back across one: the `(` opening the next
@@ -2462,16 +2699,16 @@ impl<'a> Parser<'a> {
                 TokenKind::Punct(Punct::LParen) => {
                     self.bump();
                     let mut args = Vec::new();
-                    // `new(T)` and `make(T, n)` name a type in the first
+                    // `make(T)` and `makes(T, n)` name a type in the first
                     // argument: when the call is to the prelude's word — no
                     // member path in front of it — and the argument wears
                     // type clothing (`Option<rawptr>`, `vk.Handle`) past a
                     // plain name, read it as a type. A program that declares
-                    // its own `make`, or writes `new(x)` of a binding, keeps
+                    // its own `makes`, or writes `make(x)` of a binding, keeps
                     // the expression reading.
                     if matches!(
                         &expr,
-                        Expr::Ident { name, .. } if name == "new" || name == "make"
+                        Expr::Ident { name, .. } if name == "make" || name == "makes"
                     ) && self.peek().kind == TokenKind::Ident
                     {
                         let mark = self.cursor;
@@ -2755,7 +2992,7 @@ impl<'a> Parser<'a> {
                         };
                     }
                     let first = parser.expr();
-                    if parser.at_punct(Punct::Semicolon) {
+                    if parser.at_punct(Punct::Hash) {
                         parser.bump();
                         let len = parser.expr();
                         let end = parser
@@ -3180,7 +3417,7 @@ impl<'a> Parser<'a> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             CODE_UNEXPECTED_TOKEN,
-                            format!("`{spelled}::` is where a variant of it would be written"),
+                            format!("`{spelled}::` is where you write a variant of it"),
                         )
                         .with_span(token.span.merge(here.span)),
                     );
@@ -3433,6 +3670,8 @@ impl<'a> Parser<'a> {
             in_params: 0,
             in_address: 0,
             chains: Vec::new(),
+            depth: 0,
+            depth_error: None,
             sources,
             tokens,
             cursor: 0,
@@ -3440,7 +3679,10 @@ impl<'a> Parser<'a> {
             diagnostics: Vec::new(),
         };
         let expr = parser.expr();
-        let mut diagnostics = std::mem::take(&mut parser.diagnostics);
+        let mut diagnostics = match parser.depth_error.take() {
+            Some(deep) => vec![deep],
+            None => std::mem::take(&mut parser.diagnostics),
+        };
         if !parser.at_end() {
             let token = parser.peek().clone();
             diagnostics.push(
@@ -3503,7 +3745,7 @@ impl<'a> Parser<'a> {
             Diagnostic::error(CODE_UNSUPPORTED_YET, message)
                 .with_span(token.span)
                 .with_note(
-                    "the language allows this; this version of the compiler does not compile it yet",
+                    "the language allows this. this version of the compiler does not compile it yet",
                 ),
         );
     }
@@ -3691,7 +3933,7 @@ fn borrowed_word(text: &str) -> Option<&'static str> {
             Some("a value is answered arm by arm with `match`: `match value { other => ... }`")
         }
         "mod" | "module" => Some(
-            "a C namespace is written `#[c_include(\"time.h\")] namespace time;`, and a \
+            "a C namespace is written `c_import time { include: \"time.h\", }`, and a \
              Dux package is the name at the top of a file",
         ),
         "pub" | "public" | "export" => Some(
@@ -3755,6 +3997,28 @@ mod tests {
 
     fn codes(text: &str) -> Vec<&'static str> {
         parse_text(text).1.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn a_program_nested_past_the_limit_is_said_once_rather_than_crash() {
+        let deep = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+        let source = format!("fn main() {{ x := {deep} }}");
+        assert_eq!(codes(&source), [CODE_NESTED_TOO_DEEPLY]);
+
+        let nested = format!("{}i32{}", "Option<".repeat(100_000), ">".repeat(100_000));
+        let source = format!("fn f(x: {nested}) {{}}");
+        assert_eq!(codes(&source), [CODE_NESTED_TOO_DEEPLY]);
+
+        let blocks = format!("{}{}", "{".repeat(100_000), "}".repeat(100_000));
+        let source = format!("fn main() {{ {blocks} }}");
+        assert_eq!(codes(&source), [CODE_NESTED_TOO_DEEPLY]);
+    }
+
+    #[test]
+    fn a_program_nested_as_deep_as_real_programs_goes_is_read() {
+        let deep = format!("{}1{}", "(".repeat(64), ")".repeat(64));
+        let source = format!("fn main() {{ x := {deep} }}");
+        assert!(codes(&source).is_empty(), "{}", codes(&source).join(" "));
     }
 
     #[test]
@@ -3842,7 +4106,7 @@ mod tests {
     #[test]
     fn const_and_global_carry_their_type_and_value() {
         let (program, diagnostics) =
-            parse_text("const KI: usize = 1024\nglobal hits: i32 = 0\nglobal scratch: [i32; 8]\n");
+            parse_text("const KI: usize = 1024\nglobal hits: i32 = 0\nglobal scratch: [i32, 8]\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let Decl::Const(ki) = &program.decls[0] else {
             panic!("expected a const, found {:?}", program.decls[0]);
@@ -3865,7 +4129,7 @@ mod tests {
     #[test]
     fn a_declaration_is_open_until_it_says_private() {
         let (program, diagnostics) = parse_text(
-            "private fn hidden() -> i32 {\n    return 1\n}\nprivate struct Hold {\n    v: i32,\n}\nprivate enum Side {\n    A,\n}\nprivate const K: i32 = 2\nprivate global g: i32 = 0\nprivate type Word = i32\n#[c_include(\"legacy.h\")] private namespace inner;\nprivate extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] private fn attributed() -> i32 {\n    return 2\n}\nprivate #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn open() {\n}\n",
+            "private fn hidden() -> i32 {\n    return 1\n}\nprivate struct Hold {\n    v: i32,\n}\nprivate enum Side {\n    A,\n}\nprivate const K: i32 = 2\nprivate global g: i32 = 0\nprivate type Word = i32\nprivate c_import inner {\n    include: \"legacy.h\",\n}\nprivate extern \"C\" {\n    fn puts(s: *c_char) -> i32\n}\n#[c_name(\"named\")] private fn attributed() -> i32 {\n    return 2\n}\nprivate #[c_name(\"also\")] fn both() -> i32 {\n    return 3\n}\nfn open() {\n}\n",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let kept = program
@@ -4055,7 +4319,7 @@ struct Block {
     #[test]
     fn generic_and_const_parameters_are_kept_apart() {
         let (program, diagnostics) = parse_text(
-            "fn max<T>(a: T, b: T) -> T { return a }\nfn zeros<const N: usize>() -> [f32; N] { return [0.0; N] }\nstruct Pair<A, B> { first: A, second: B }\n",
+            "fn max<T>(a: T, b: T) -> T { return a }\nfn zeros<const N: usize>() -> [f32, N] { return [0.0 # N] }\nstruct Pair<A, B> { first: A, second: B }\n",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let max = program.find_function("max").unwrap();
@@ -4727,7 +4991,7 @@ struct Block {
     #[test]
     fn generic_and_compound_types_round_trip() {
         let (program, diagnostics) =
-            parse_text("fn f(v: *Vec3, s: []u8, a: [i32; 4], m: HashMap<string, i32>) { }");
+            parse_text("fn f(v: *Vec3, s: []u8, a: [i32, 4], m: HashMap<string, i32>) { }");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let f = program.find_function("f").unwrap();
         assert!(matches!(f.params[0].ty, Type::Pointer { .. }));
@@ -4740,24 +5004,44 @@ struct Block {
     }
 
     #[test]
-    fn a_namespace_is_a_name_and_its_attributes_and_nothing_else() {
-        let (program, diagnostics) =
-            parse_text("#[c_include(\"time.h\")]\n#[c_link(\"c\")]\nnamespace clock;\n");
+    fn a_c_import_is_a_name_and_a_block_of_setup_and_nothing_else() {
+        let (program, diagnostics) = parse_text(
+            "c_import clock {\n    include: \"time.h\",\n    link: \"c\",\n    define: \"WALL\" = \"1\",\n}\n",
+        );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let Decl::Namespace(decl) = &program.decls[0] else {
-            panic!("a namespace")
+            panic!("a c_import")
         };
         assert_eq!(decl.name.name, "clock");
         assert!(
             decl.decls.is_empty(),
             "the headers answer what a namespace holds, not the file"
         );
-        assert_eq!(decl.attributes.len(), 2, "{:?}", decl.attributes);
+        assert_eq!(
+            decl.setup,
+            vec![
+                CSetup::Include {
+                    header: "time.h".to_string(),
+                    span: decl.setup[0].span()
+                },
+                CSetup::Link {
+                    library: "c".to_string(),
+                    span: decl.setup[1].span()
+                },
+                CSetup::Define {
+                    name: "WALL".to_string(),
+                    value: "1".to_string(),
+                    span: decl.setup[2].span()
+                },
+            ],
+            "{:?}",
+            decl.setup
+        );
     }
 
     #[test]
-    fn a_namespace_that_promises_no_header_is_refused() {
-        let (_, diagnostics) = parse_text("namespace clock;\n");
+    fn a_c_import_that_promises_no_header_is_refused() {
+        let (_, diagnostics) = parse_text("c_import clock {\n    link: \"c\",\n}\n");
         assert!(
             diagnostics.iter().any(|d| {
                 d.label
@@ -4769,13 +5053,60 @@ struct Block {
     }
 
     #[test]
-    fn the_word_mod_says_how_a_namespace_is_written_now() {
+    fn a_c_import_block_only_knows_its_own_keys() {
+        let (_, diagnostics) =
+            parse_text("c_import clock {\n    include: \"time.h\",\n    zip: \"zap\",\n}\n");
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.label
+                    .as_deref()
+                    .is_none_or(|label| !label.contains("promises no header"))
+                    && d.message.contains("`zip`")
+                    && d.help
+                        .as_ref()
+                        .is_some_and(|help| help.contains("`pkg_config`"))
+            }),
+            "an unknown key names itself and the keys that are known: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn a_c_import_with_attributes_is_told_where_the_setup_lives() {
+        let (_, diagnostics) =
+            parse_text("#[c_link(\"c\")]\nc_import clock {\n    include: \"time.h\",\n}\n");
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.message.contains("inside its block")
+                    && d.help
+                        .as_ref()
+                        .is_some_and(|help| help.contains("include:"))
+            }),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn the_word_namespace_says_how_a_c_import_is_written_now() {
+        let (_, diagnostics) = parse_text("#[c_include(\"time.h\")]\nnamespace clock;\n");
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.message.contains("`namespace`")
+                    && d.help
+                        .as_ref()
+                        .is_some_and(|help| help.contains("c_import time {"))
+            }),
+            "the advice should say what to write instead: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn the_word_mod_says_how_a_c_import_is_written_now() {
         let (_, diagnostics) = parse_text("mod clock;\n");
         assert!(
             diagnostics.iter().any(|d| d
                 .help
                 .as_ref()
-                .is_some_and(|help| help.contains("namespace time;"))),
+                .is_some_and(|help| help.contains("c_import time {"))),
             "the advice should say what to write instead: {diagnostics:?}"
         );
     }
@@ -5176,13 +5507,21 @@ struct Block {
     #[test]
     fn an_extern_block_declares_and_never_defines() {
         let (program, diagnostics) =
-            parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32;\n    fn plain() -> i32\n}");
+            parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32,\n    fn plain() -> i32\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let dux_ast::Decl::Extern(block) = &program.decls[0] else {
             panic!("an extern block");
         };
         assert_eq!(block.functions.len(), 2);
         assert!(block.functions.iter().all(|f| !f.has_body));
+
+        let (_, diagnostics) = parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32;\n}");
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .starts_with("a function in an `extern` block ends at its signature")),
+            "a `;` is not how an extern function ends: {diagnostics:?}"
+        );
 
         let (_, diagnostics) =
             parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");

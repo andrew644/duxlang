@@ -19,7 +19,7 @@ global hero: Hero = Hero { hp: 10, shield: 1 }
 
 global mode: Mode = Mode::Walk
 
-global band: [i32; 3] = [1, 2, 3]
+global band: [i32, 3] = [1, 2, 3]
 
 global town: Town = Town { hero: Hero { hp: 1, shield: 0 }, walls: 4 }
 

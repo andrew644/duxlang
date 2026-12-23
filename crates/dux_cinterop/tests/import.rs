@@ -158,7 +158,7 @@ fn the_mapping_table_crosses_what_it_promises() {
         "a union arrives as storage of the exact C shape:\n{text}"
     );
     assert!(
-        text.contains("__dux_bytes: [c_ulong_long; 1],"),
+        text.contains("__dux_bytes: [c_ulong_long, 1],"),
         "the storage is the union's own 8 bytes at alignment 8:\n{text}"
     );
     assert!(
@@ -258,10 +258,20 @@ fn static_inline_reaches_the_module_through_a_wrapper() {
         text.contains("#[c_name(\"__duxw_mini_dux_twice\")] fn dux_twice(x: c_int) -> c_int"),
         "the declaration binds to the doorway, not the private name:\n{text}"
     );
-    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);
+    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &[], &decls);
     assert!(
         source.contains("int __duxw_mini_dux_twice(int __p0) { return (dux_twice)(__p0); }"),
         "the wrapper is what clang compiles:\n{source}"
+    );
+    let with_defines = dux_cinterop::c_source(
+        "mini",
+        &["mini.h".to_string()],
+        &[("MINI_ON".to_string(), "1".to_string())],
+        &decls,
+    );
+    assert!(
+        with_defines.starts_with("#define MINI_ON 1\n#include \"mini.h\"\n"),
+        "a define lands above the include, where a header can read it:\n{with_defines}"
     );
     assert!(
         !source.contains("__duxw_mini_dux_add"),
@@ -278,15 +288,15 @@ fn a_union_member_of_a_record_crosses_with_it() {
         "the member union is spelled before anyone holds it:\n{text}"
     );
     assert!(
-        text.contains("__dux_bytes: [c_uint; 4],"),
+        text.contains("__dux_bytes: [c_uint, 4],"),
         "a 16-byte union of 4-byte alignment is four `c_uint`s:\n{text}"
     );
     assert!(
-        text.contains("fn as_rgba(self: *pixel) -> *[c_uint; 4]"),
+        text.contains("fn as_rgba(self: *pixel) -> *[c_uint, 4]"),
         "an array member is reached through a pointer to the array:\n{text}"
     );
     assert!(
-        text.contains("fn as_channels(self: *pixel) -> *[c_float; 4]"),
+        text.contains("fn as_channels(self: *pixel) -> *[c_float, 4]"),
         "{text}"
     );
     assert!(
@@ -301,7 +311,7 @@ fn a_union_member_of_a_record_crosses_with_it() {
         text.contains("#[c_name(\"__duxw_mini_pixel_red\")] fn pixel_red(p: pixel) -> c_uint"),
         "a union by value travels through a wrapper, like any record:\n{text}"
     );
-    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &decls);
+    let source = dux_cinterop::c_source("mini", &["mini.h".to_string()], &[], &decls);
     assert!(
         source.contains("union pixel *__p0"),
         "the doorway opens the union with C's own spelling:\n{source}"

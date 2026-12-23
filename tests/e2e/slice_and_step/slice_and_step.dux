@@ -5,7 +5,7 @@ package main
 // by method as well as by `+`.
 
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     window: []i32 = &dims
 
     first := window.data()

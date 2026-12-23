@@ -68,7 +68,7 @@ pub(crate) fn argument_names(written: &str, named: &[&str], args: &[Expr]) -> Ve
             .with_span(name.span)
             .with_label(format!("`{asked}` stands for parameter #{}{behind}", at + 1))
             .with_help(format!(
-                "`{written}` wrote its parameters {listed}; write the arguments in that order, or leave the names off"
+                "`{written}` wrote its parameters {listed}, so write the arguments in that order, or leave the names off"
             ))
         } else if named.is_empty() {
             Diagnostic::error(
@@ -86,7 +86,7 @@ pub(crate) fn argument_names(written: &str, named: &[&str], args: &[Expr]) -> Ve
             .with_span(name.span)
             .with_label("no parameter of this call is named this")
             .with_help(format!(
-                "the parameters are {listed}; leave the name off, or write the one this argument stands for"
+                "the parameters are {listed}, so leave the name off, or write the one this argument stands for"
             ))
         };
         said.push(diagnostic);

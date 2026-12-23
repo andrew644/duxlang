@@ -1,0 +1,23 @@
+//@stderr_empty
+package main
+
+// One word gives back every owner: the cell `make` answered with, the run
+// `makes` answered with, and the text a joining built.
+
+fn main() {
+    cell := make(i32)
+    *cell = 7
+    run := makes(i32, 3)
+    run[0] = 1
+    run[1] = 2
+    run[2] = 3
+    joined := "dux" + "!"
+    println($"cell={} run={} joined={}", *cell, run[0] + run[1] + run[2], joined)
+    free(cell)
+    free(run)
+    free(joined)
+    marks := makes(byte, 4)
+    defer free(marks)
+    marks[0] = 100
+    println($"deferred holds {}", marks[0])
+}

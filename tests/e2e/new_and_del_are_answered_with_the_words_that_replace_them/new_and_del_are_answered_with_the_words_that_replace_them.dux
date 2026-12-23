@@ -1,0 +1,10 @@
+//@expect-error E0110
+//@stderr there is no `new`: one cell is built by `make(T)`
+//@stderr there is no `del`: any owner is given back by `free(x)`
+package main
+
+fn main() {
+    cell := new(i32)
+    del(cell)
+    println("never")
+}

@@ -42,8 +42,8 @@ impl Ord for Vec2 {
 }
 
 enum Suit {
-    Club
-    Heart
+    Club,
+    Heart,
 }
 
 fn rank(a: Suit) -> i32 {

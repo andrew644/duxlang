@@ -964,7 +964,7 @@ fn bare(header: &str) -> Diagnostic {
         code::SOURCE_IO,
         format!("`{header}` could not be read by the C importer"),
     )
-    .with_note("check the header name and the include paths")
+    .with_note("make sure that the header name and the include paths are correct")
 }
 
 fn dedup(decls: Vec<CDecl>) -> Vec<CDecl> {

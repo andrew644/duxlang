@@ -1,8 +1,0 @@
-//@expect-error E0201
-//@stderr `make` counts elements, and `string` is not a number
-package main
-
-fn main() {
-    xs := make(i32, "four")
-    println("never")
-}

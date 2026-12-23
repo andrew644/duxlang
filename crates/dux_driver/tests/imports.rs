@@ -126,6 +126,32 @@ fn an_import_that_named_no_package_is_said_where_it_was_written() {
 }
 
 #[test]
+fn an_import_that_wrote_half_a_name_is_told_the_whole_one() {
+    let scratch = Scratch::new(&[
+        (
+            "main.dux",
+            "package main\nimport helpers\nfn main() { println(\"hi\") }\n",
+        ),
+        (
+            "tools/helpers.dux",
+            "package tools.helpers\nfn note(x: i32) -> i32 {\n    return x\n}\n",
+        ),
+    ]);
+    let analyzed = analyze(&scratch.entry("main.dux")).expect("reads");
+    let reported = errors(&analyzed.diagnostics);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    let help = analyzed.diagnostics[0]
+        .help
+        .clone()
+        .expect("a way to fix it");
+    assert!(
+        help.contains("write the whole package name in the import")
+            && help.contains("tools.helpers"),
+        "the help gives the whole name: {help}"
+    );
+}
+
+#[test]
 fn a_package_the_standard_library_does_not_ship_yet_is_a_milestone_gap() {
     let scratch = Scratch::new(&[(
         "main.dux",

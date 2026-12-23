@@ -459,7 +459,7 @@ impl DuxType {
             DuxType::Str => "string".to_string(),
             DuxType::Ptr => "rawptr".to_string(),
             DuxType::Pointer(target) => format!("*{}", target.name()),
-            DuxType::Array(info) => format!("[{}; {}]", info.elem.name(), info.len),
+            DuxType::Array(info) => format!("[{}, {}]", info.elem.name(), info.len),
             DuxType::Slice(element) => format!("[]{}", element.name()),
             DuxType::Tuple(info) => info.spelled.clone(),
             DuxType::Struct(info) => info.name.to_string(),
@@ -476,7 +476,7 @@ impl DuxType {
     fn key(self) -> String {
         match self {
             DuxType::Pointer(target) => format!("*{}", target.key()),
-            DuxType::Array(info) => format!("[{}; {}]", info.elem.key(), info.len),
+            DuxType::Array(info) => format!("[{}, {}]", info.elem.key(), info.len),
             DuxType::Slice(element) => format!("[]{}", element.key()),
             DuxType::Tuple(info) => format!(
                 "({})",
@@ -705,7 +705,7 @@ impl ConstValue {
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
                             format!(
-                                "this array literal has {} values; the annotation wants {}",
+                                "this array literal has {} values, but the annotation wants {}",
                                 values.len(),
                                 info.len
                             ),
@@ -931,7 +931,7 @@ enum Deferred {
         hidden_context: bool,
         span: Span,
     },
-    /// `defer free(p)` and `defer del(s)`: the memory is handed back at the
+    /// `defer free(p)` and `defer free(xs)`: the memory is handed back at the
     /// end of the function, through the context of the `defer`.
     Release {
         slot: (DuxType, PointerValue<'static>),
@@ -1639,7 +1639,7 @@ impl Emitter {
                 .with_span(span)
                 .with_label("the package keeps this name to itself")
                 .with_help(format!(
-                    "`{name}` is declared `private` in `{door}`; drop the `private` to let \
+                    "`{name}` is declared `private` in `{door}`, so drop the `private` to let \
                  another package reach it"
                 )),
         );
@@ -2988,7 +2988,7 @@ impl Emitter {
         hash
     }
 
-    /// `new`, `make`, `free` and `del` reach the allocator through the hidden
+    /// `make`, `makes` and `free` reach the allocator through the hidden
     /// context. Their first argument names a type, which is not a value the
     /// lowering can otherwise evaluate.
     /// Bytes from the current context's allocator. The count is in bytes; the
@@ -3016,24 +3016,26 @@ impl Emitter {
         }
         let location = self.location(args.first().map_or(span, Expr::span));
         match name {
-            "new" => {
+            "make" => {
                 let element = self.type_argument(args.first(), name)?;
                 let llvm = element.llvm(self.context);
                 let size = self.size_of(llvm)?;
                 let align = self.alignment_of(llvm);
                 let pointer =
                     self.call_alloc(args.first()?.span(), size, align as u64, location)?;
+                let zero = self.context.i8_type().const_zero();
+                let _ = self.builder.build_memset(pointer, align, zero, size);
                 Some(Typed {
                     core: Core::Ptr(pointer),
                     ty: self.pointer_to(element),
                 })
             }
-            "make" => {
+            "makes" => {
                 if args.len() != 2 {
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::WRONG_ARITY,
-                            "`make` takes a type and a length".to_string(),
+                            "`makes` takes a type and a length".to_string(),
                         )
                         .with_span(span),
                     );
@@ -3042,7 +3044,7 @@ impl Emitter {
                 let element = self.type_argument(args.first(), name)?;
                 let count = self.expr(module, &args[1], Some(DuxType::I64))?;
                 let Some(count) = count.int_value() else {
-                    self.unsupported(args[1].span(), "a non-integer length for `make`");
+                    self.unsupported(args[1].span(), "a non-integer length for `makes`");
                     return None;
                 };
                 let llvm = element.llvm(self.context);
@@ -3056,17 +3058,15 @@ impl Emitter {
             }
             "free" => {
                 let value = self.expr(module, args.first()?, None)?;
-                let Some(pointer) = value.pointer_value() else {
-                    self.unsupported(args[0].span(), "`free` of something that is not a pointer");
-                    return None;
-                };
-                self.call_free(span, pointer);
-                Some(Typed::void())
-            }
-            "del" => {
-                let value = self.expr(module, args.first()?, None)?;
+                if let Some(pointer) = value.pointer_value() {
+                    self.call_free(span, pointer);
+                    return Some(Typed::void());
+                }
                 let Some((pointer, _)) = self.slice_parts(value) else {
-                    self.unsupported(args[0].span(), "`del` of something that is not a slice");
+                    self.unsupported(
+                        args[0].span(),
+                        "`free` of something that is neither a pointer nor a view",
+                    );
                     return None;
                 };
                 self.call_free(span, pointer);
@@ -3076,7 +3076,7 @@ impl Emitter {
         }
     }
 
-    /// The type named as a builtin's first argument, as in `new(Vec3)`.
+    /// The type named as a builtin's first argument, as in `make(Vec3)`.
     fn type_argument(&mut self, argument: Option<&Expr>, name: &str) -> Option<DuxType> {
         if let Some(Expr::TypeLit { ty, span }) = argument {
             return match self.type_of(ty) {
@@ -5151,7 +5151,7 @@ impl Emitter {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::ASSIGN_TO_CONST,
-                                format!("`{name}` is a `const`; it cannot be assigned"),
+                                format!("`{name}` is a `const`, so you cannot assign to it"),
                             )
                             .with_span(*target_span),
                         );
@@ -5175,7 +5175,7 @@ impl Emitter {
                             message,
                         )
                         .with_span(*target_span)
-                        .with_note("the checker reports undeclared names; this path only fires when codegen is driven directly"),
+                        .with_note("the checker reports undeclared names. this path only fires when codegen is driven directly"),
                     );
                     return;
                 }
@@ -5190,7 +5190,7 @@ impl Emitter {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::ASSIGN_TO_CONST,
-                                format!("`{root}` is a `const`; its fields cannot be assigned"),
+                                format!("`{root}` is a `const`, so you cannot assign to its fields"),
                             )
                             .with_span(target.span()),
                         );
@@ -5519,7 +5519,7 @@ impl Emitter {
             self.defer_write(module, name, args, span);
             return;
         }
-        if name == "free" || name == "del" {
+        if name == "free" {
             let Some(value) =
                 self.expr(module, args.first().unwrap_or(&Expr::Error { span }), None)
             else {
@@ -6535,7 +6535,7 @@ impl Emitter {
                 "an empty array literal with no annotation to give it a type".to_string(),
                 |info| {
                     format!(
-                        "an empty array literal for a `[{}; {}]`",
+                        "an empty array literal for a `[{}, {}]`",
                         info.elem.name(),
                         info.len
                     )
@@ -6550,7 +6550,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "this array literal has {} values; the annotation wants {}",
+                            "this array literal has {} values, but the annotation wants {}",
                             elements.len(),
                             info.len
                         ),
@@ -6634,7 +6634,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "this repeated array has {} values; the annotation wants {}",
+                            "this repeated array has {} values, but the annotation wants {}",
                             count, info.len
                         ),
                     )
@@ -6713,7 +6713,7 @@ impl Emitter {
                         "cannot write through a `string`: its bytes are immutable".to_string(),
                     )
                     .with_span(base_span)
-                    .with_help("strings are immutable; make a `[]u8` if the bytes are yours"),
+                    .with_help("strings are immutable, so if the bytes are yours, make a `[]u8`"),
                 );
                 return None;
             }
@@ -7795,27 +7795,61 @@ impl Emitter {
             return None;
         };
         let info = self.struct_of(ty)?;
-        self.record_value(module, ty, info, fields, span)
+        let written = fields.len();
+        let filled = self.with_field_defaults(info.name, fields);
+        self.record_value(module, ty, info, &filled, written, span)
+    }
+
+    /// The fields a record value left out, answered by the defaults the
+    /// record wrote for them. A default is made where the value stands, and
+    /// every value makes its own — the way a call makes each default it
+    /// leaves out of its argument list.
+    fn with_field_defaults(
+        &self,
+        name: &str,
+        fields: &[(dux_ast::Ident, Expr)],
+    ) -> Vec<(dux_ast::Ident, Expr)> {
+        let Some(decl) = self.struct_decls.iter().find(|decl| decl.name.name == name) else {
+            return fields.to_vec();
+        };
+        let mut filled = fields.to_vec();
+        for field in &decl.fields {
+            let Some(default) = &field.default else {
+                continue;
+            };
+            if fields.iter().any(|(written, _)| written.name == field.name.name) {
+                continue;
+            }
+            filled.push((field.name.clone(), default.clone()));
+        }
+        filled
     }
 
     /// Fill a record's fields in, in the order written. The value lives in a
     /// slot of its own, which is what makes assignment a copy of the whole.
+    /// Fields at or after `made_from` are the record's own defaults, standing
+    /// for what the value left out: their names were read where the record
+    /// was written, so a local of the same name here is not what they mean.
     fn record_value(
         &mut self,
         module: &Module<'static>,
         ty: DuxType,
         info: &'static StructInfo,
         fields: &[(dux_ast::Ident, Expr)],
+        made_from: usize,
         span: Span,
     ) -> Option<Typed> {
         let _ = span;
         let slot = self.alloca(ty, "record");
         let _ = self.builder.build_store(slot, info.llvm.const_zero());
-        for (field, value) in fields {
+        for (at, (field, value)) in fields.iter().enumerate() {
             let Some((index, field_ty)) = self.field_of(info, &field.name, field.span) else {
                 continue;
             };
-            let written = self.expr(module, value, Some(field_ty))?;
+            self.making_a_default = at >= made_from;
+            let written = self.expr(module, value, Some(field_ty));
+            self.making_a_default = false;
+            let written = written?;
             if written.ty == DuxType::Error {
                 return Some(Typed::error());
             }
@@ -8105,7 +8139,7 @@ impl Emitter {
                         Diagnostic::error(
                             code::TYPE_MISMATCH,
                             format!(
-                                "`?` hands back a `{}`; this function carries a `{}`",
+                                "`?` hands back a `{}`, but this function carries a `{}`",
                                 bad.fields[0].1.name(),
                                 outer_bad.fields[0].1.name()
                             ),
@@ -8125,7 +8159,7 @@ impl Emitter {
                 Diagnostic::error(
                     code::TYPE_MISMATCH,
                     format!(
-                        "`{}`::{failure} carries {} value(s); `{}`::{failure} takes {}",
+                        "`{}`::{failure} carries {} value(s), but `{}`::{failure} takes {}",
                         info.name,
                         bad.fields.len(),
                         outer.name,
@@ -8142,7 +8176,7 @@ impl Emitter {
                     Diagnostic::error(
                         code::TYPE_MISMATCH,
                         format!(
-                            "`?` hands back a `{}`; this function carries a `{}`",
+                            "`?` hands back a `{}`, but this function carries a `{}`",
                             mine.name(),
                             wants.name()
                         ),
@@ -9400,6 +9434,12 @@ impl Emitter {
         if left.ty == DuxType::Str || right.ty == DuxType::Str {
             return self.text_binary(module, op, left, right, span);
         }
+        if left.ty == DuxType::Bool
+            && right.ty == DuxType::Bool
+            && matches!(op, BinaryOp::Eq | BinaryOp::NotEq)
+        {
+            return self.binary_typed(module, op, left, right, span);
+        }
         if !left.ty.is_numeric() || !right.ty.is_numeric() {
             let bad = if !left.ty.is_numeric() {
                 left.ty
@@ -10288,7 +10328,7 @@ impl Emitter {
             Diagnostic::error(
                 code::LOSSY_CONVERSION,
                 format!(
-                    "a `{}` does not fit a `{}` for free; write `as {}` for the explicit conversion",
+                    "a `{}` does not fit a `{}` for free, so write `as {}` for the explicit conversion",
                     value.ty.key(),
                     to.key(),
                     to.key()
@@ -10681,7 +10721,7 @@ impl Emitter {
                                 )
                                 .with_span(span)
                                 .with_note(
-                                    "a trait says what many types can do; write `Type.method(..)` \\n                                     to say which",
+                                    "a trait says what many types can do, so write `Type.method(..)` to say which",
                                 ),
                             );
                             return Some(Typed::error());
@@ -10871,7 +10911,7 @@ impl Emitter {
         }
         // The allocation builtins belong to the prelude, so a program that
         // declares its own `make` wins.
-        if matches!(name, "new" | "make" | "free" | "del") && !self.functions.contains_key(name) {
+        if matches!(name, "make" | "makes" | "free") && !self.functions.contains_key(name) {
             return self.memory_builtin(module, name, args, span);
         }
         if name == "hash" && !self.functions.contains_key(name) {
@@ -12134,7 +12174,7 @@ impl Emitter {
             )
             .with_span(span)
             .with_note(
-                "the language allows this; this version of the compiler does not compile it yet",
+                "the language allows this. this version of the compiler does not compile it yet",
             ),
         );
     }
@@ -12781,7 +12821,7 @@ fn expression_name(expr: &Expr) -> &'static str {
 /// `allocation_analysis` walks them.
 #[derive(Default)]
 struct Scan {
-    /// A call to `new`, `make`, `free` or `del`, or a `+` that joins text.
+    /// A call to `make`, `makes` or `free`, or a `+` that joins text.
     allocates: bool,
     /// A read or rebinding of `context`.
     reads_context: bool,
@@ -12946,7 +12986,7 @@ impl Scan {
                 }
                 match callee.as_ref() {
                     Expr::Ident { name, .. }
-                        if matches!(name.as_str(), "new" | "make" | "free" | "del") =>
+                        if matches!(name.as_str(), "make" | "makes" | "free") =>
                     {
                         self.allocates = true;
                     }
@@ -13400,7 +13440,7 @@ impl Emitter {
         }
         let ty = self.record_instance_of(&record.name.name, &given)?;
         let info = self.struct_of(ty)?;
-        self.record_value(module, ty, info, fields, span)
+        self.record_value(module, ty, info, fields, fields.len(), span)
     }
 
     /// A call of a generic function. What it emits is the one instantiation

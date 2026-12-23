@@ -22,7 +22,7 @@ fn label(n: i64) -> string {
 }
 
 fn main() {
-    numbers: [i64; 5] = [5, 1, 4, 2, 3]
+    numbers: [i64, 5] = [5, 1, 4, 2, 3]
 
     // A closure in the argument its parameter asks for a `fn` in. The slot
     // says what `n` holds and what the `fn` answers, so neither is written.

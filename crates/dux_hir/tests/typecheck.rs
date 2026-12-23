@@ -613,7 +613,7 @@ fn indexing_an_array_yields_its_element_type() {
     assert_eq!(
         codes(
             "fn main() {
-    dims: [i32; 3] = [1, 2, 3]
+    dims: [i32, 3] = [1, 2, 3]
     n := dims[0]
     wide: i64 = n
     s := \"text\"
@@ -631,7 +631,7 @@ fn opaque_types_silence_every_rule_they_touch() {
     assert_eq!(
         codes(
             "extern \"C\" {
-    fn c_string() -> *c_char;
+    fn c_string() -> *c_char
 }
 
 fn main() {
@@ -964,7 +964,7 @@ fn an_array_is_a_slice_that_knows_its_own_length() {
 }
 
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     window: []i32 = &dims
     middle := &dims[1..3]
     println($\"{} {} {} {} {}\", take(dims), window.len(), middle.len(), window[0], middle[1])
@@ -976,7 +976,7 @@ fn main() {
     assert_eq!(
         codes(
             "fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     window: []i64 = &dims
     println($\"{}\", window.len())
 }
@@ -988,7 +988,7 @@ fn main() {
     assert_eq!(
         codes(
             "fn main() {
-    dims: [i32; 2] = [1, 2]
+    dims: [i32, 2] = [1, 2]
     window: []i32 = &dims
     wide: i64 = window[\"one\"]
     println($\"{}\", wide)
@@ -1008,7 +1008,7 @@ fn a_slice_elements_type_flows_through_indexing_and_loops() {
 }
 
 fn main() {
-    points: [Vec3; 2] = [Vec3 { x: 1.0 }, Vec3 { x: 2.0 }]
+    points: [Vec3, 2] = [Vec3 { x: 1.0 }, Vec3 { x: 2.0 }]
     view: []Vec3 = &points
     for p in view {
         p.x = 3.0
@@ -1027,7 +1027,7 @@ fn main() {
 }
 
 fn main() {
-    points: [Vec3; 2] = [Vec3 { x: 1.0 }, Vec3 { x: 2.0 }]
+    points: [Vec3, 2] = [Vec3 { x: 1.0 }, Vec3 { x: 2.0 }]
     view: []Vec3 = &points
     for i, p in view {
         println($\"{} {}\", i, p.x)
@@ -1040,19 +1040,19 @@ fn main() {
 }
 
 #[test]
-fn new_and_make_carry_their_element_type() {
+fn make_and_makes_carry_their_element_type() {
     assert_eq!(
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     *p = 7
-    xs := make(i32, 4)
+    xs := makes(i32, 4)
     xs[0] = 1
     total: i32 = *p + xs[0]
     println($\"{}\", total)
     free(p)
-    del(xs)
+    free(xs)
 }"
         ),
         Vec::<&str>::new()
@@ -1065,7 +1065,7 @@ fn a_heap_pointer_is_a_pointer_with_a_target() {
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     println($\"{}\", *p)
     q := p as rawptr
     println($\"{}\", 1)
@@ -1077,7 +1077,7 @@ fn main() {
     let found = codes(
         "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     *p = \"text\"
 }",
     );
@@ -1181,7 +1181,7 @@ fn main() {
         print($\"{r}\")
     }
     println($\"{count} {second}\")
-    del(runes)
+    free(runes)
 }"
         ),
         Vec::<&str>::new()
@@ -1259,7 +1259,7 @@ fn a_method_called_on_the_type_reads_the_generic_body_at_that_instantiation() {
 
 impl Bag<T> {
     fn empty() -> Bag<T> {
-        return Bag<T> { items: make(T, 4), count: 0 }
+        return Bag<T> { items: makes(T, 4), count: 0 }
     }
 
     fn put(self: *Bag<T>, value: T) {
@@ -1308,7 +1308,7 @@ fn a_method_called_on_the_type_checks_its_arguments_through_the_instantiation() 
 
 impl Bag<T> {
     fn empty() -> Bag<T> {
-        return Bag<T> { items: make(T, 4), count: 0 }
+        return Bag<T> { items: makes(T, 4), count: 0 }
     }
 
     fn put(self: *Bag<T>, value: T) {
@@ -1613,16 +1613,38 @@ fn main() {
 }
 
 #[test]
-fn free_releases_only_what_new_made() {
+fn free_gives_back_one_owner_of_any_shape() {
     assert_eq!(
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     free(p)
 }"
         ),
         Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes(
+            "package main
+fn main() {
+    xs := makes(i32, 4)
+    free(xs)
+}"
+        ),
+        Vec::<&str>::new(),
+        "the run `makes` answered with is an owner too"
+    );
+    assert_eq!(
+        codes(
+            "package main
+fn main() {
+    text := \"dux\" + \"!\"
+    free(text)
+}"
+        ),
+        Vec::<&str>::new(),
+        "the text a joining built is an owner too"
     );
     assert_eq!(
         codes(
@@ -1639,7 +1661,7 @@ fn main() {
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     free(p, p)
 }"
         ),
@@ -1649,67 +1671,42 @@ fn main() {
 }
 
 #[test]
-fn del_gives_back_only_what_was_made() {
-    assert_eq!(
-        codes(
-            "package main
-fn main() {
-    xs := make(i32, 4)
-    del(xs)
-}"
-        ),
-        Vec::<&str>::new()
-    );
-    assert_eq!(
-        codes(
-            "package main
-fn main() {
-    n: i64 = 5
-    del(n)
-}"
-        ),
-        vec![dux_diag::code::TYPE_MISMATCH],
-        "`del` takes a heap view, not a number"
-    );
-}
-
-#[test]
 fn allocation_wants_a_type_and_a_count() {
     assert_eq!(
         codes(
             "package main
 fn main() {
-    p := new(5)
+    p := make(5)
 }"
         ),
         vec![dux_diag::code::TYPE_MISMATCH],
-        "`new` allocates a type, and 5 is a value"
+        "`make` allocates a type, and 5 is a value"
     );
     assert_eq!(
         codes(
             "package main
 fn main() {
-    p := new(i32, 2)
+    p := make(i32, 2)
 }"
         ),
         vec![dux_diag::code::WRONG_ARITY],
-        "`new` makes exactly one cell"
+        "`make` makes exactly one cell"
     );
     assert_eq!(
         codes(
             "package main
 fn main() {
-    xs := make(i32)
+    xs := makes(i32)
 }"
         ),
         vec![dux_diag::code::WRONG_ARITY],
-        "`make` counts what it allocates"
+        "`makes` counts what it allocates"
     );
     assert_eq!(
         codes(
             "package main
 fn main() {
-    xs := make(i32, \"four\")
+    xs := makes(i32, \"four\")
 }"
         ),
         vec![dux_diag::code::TYPE_MISMATCH],
@@ -1723,7 +1720,7 @@ fn a_pointer_written_through_needs_its_target() {
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     *p = 7
     free(p)
 }"
@@ -1734,7 +1731,7 @@ fn main() {
         codes(
             "package main
 fn main() {
-    p := new(i32)
+    p := make(i32)
     *p = \"text\"
     free(p)
 }"
@@ -1815,6 +1812,40 @@ fn main() {
         diagnostics[0].message, "there is no `|` on `f64` values",
         "the message names the operator and the type that has no bits"
     );
+}
+
+#[test]
+fn two_bools_answer_to_be_the_same() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    left := true
+    right := false
+    same := left == right
+    apart := left != right
+    println(\"{same} {apart}\")
+}",
+    );
+    assert!(
+        diagnostics.is_empty(),
+        "`==` and `!=` between two bools are answered: {:?} were said",
+        diagnostics
+    );
+}
+
+#[test]
+fn two_bools_are_ordered_by_nothing() {
+    let diagnostics = diagnose(
+        "package main
+fn main() {
+    left := true
+    right := false
+    first := left < right
+    println(\"{first}\")
+}",
+    );
+    assert_eq!(codes_of(&diagnostics), vec!["E0201"]);
+    assert_eq!(diagnostics[0].message, "there is no `<` on `bool` values");
 }
 
 #[test]

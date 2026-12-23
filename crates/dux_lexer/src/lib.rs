@@ -58,6 +58,9 @@ pub enum Keyword {
     Dyn,
     Union,
     Namespace,
+    /// `c_import` opens the block that reads a C header and names the
+    /// namespace its declarations answer to.
+    CImport,
     Extern,
     If,
     Else,
@@ -97,6 +100,7 @@ impl Keyword {
             "dyn" => Keyword::Dyn,
             "union" => Keyword::Union,
             "namespace" => Keyword::Namespace,
+            "c_import" => Keyword::CImport,
             "extern" => Keyword::Extern,
             "if" => Keyword::If,
             "else" => Keyword::Else,
@@ -134,6 +138,7 @@ impl Keyword {
             Keyword::Dyn => "dyn",
             Keyword::Union => "union",
             Keyword::Namespace => "namespace",
+            Keyword::CImport => "c_import",
             Keyword::Extern => "extern",
             Keyword::If => "if",
             Keyword::Else => "else",

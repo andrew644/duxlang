@@ -12,7 +12,7 @@ fn picked(room: []u32, look: Option<rawptr>) -> Option<*u32> {
 }
 
 fn main() {
-    room := make(u32, 1)
+    room := makes(u32, 1)
     room[0] = 7
     gone := picked(room, None)
     empty := match gone {
@@ -27,5 +27,5 @@ fn main() {
     }
     assert(seen == 7)
     println("{}", seen)
-    del(room)
+    free(room)
 }

@@ -12,7 +12,7 @@ fn main() {
     ratio := 0.75           // inferred  (float literals default to f64)
     mask: u64 = 0xff00      // explicit
     total: i64 = 0          // explicit
-    scratch: [i32; 4]       // no initialiser => zero-initialised
+    scratch: [i32, 4]       // no initialiser => zero-initialised
 
     count += 1
     hits += 1
@@ -28,7 +28,7 @@ fn main() {
     page: usize = KI + 1        // untyped constant adopts the target type
 
     // One value in, one value out. Multiple results travel as a tuple.
-    dims: [i32; 3] = [10, 20, 30]  // fixed array is a value type, `[T; N]`
+    dims: [i32, 3] = [10, 20, 30]  // fixed array is a value type, `[T, N]`
     pair: (i32, bool) = (1, true)  // tuple, so `-> (i32, bool)` is still one return
 
     scratch[0] = mask as i32

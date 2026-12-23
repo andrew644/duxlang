@@ -7,7 +7,6 @@
 - Duxlang should produce static binaries where possible. This will require reducing the reliance on C libs for the stdlib. Look into using musl for static binaries.
 - Windows support.
 - Investigate doing something like rust derive. Does this make the compiler much slower?
-- impl Eq for bool -> why not use self == other
 - iterators need some work
 - remove extra typing.
 
