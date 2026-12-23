@@ -10,28 +10,28 @@ struct Pair {
     b: i32,
 }
 
-fn total(xs: [i32; 3]) -> i32 {
+fn total(xs: [i32, 3]) -> i32 {
     return xs[0] + xs[1] + xs[2]
 }
 
-fn bump(xs: [i32; 3]) -> i32 {
+fn bump(xs: [i32, 3]) -> i32 {
     xs[0] = 99
     return xs[0] + xs[1] + xs[2]
 }
 
-fn ends(pairs: [Pair; 2]) -> i32 {
+fn ends(pairs: [Pair, 2]) -> i32 {
     return pairs[0].a + pairs[1].b
 }
 
-fn corners(grid: [f32; 4]) -> f32 {
+fn corners(grid: [f32, 4]) -> f32 {
     return grid[0] + grid[3]
 }
 
-fn first<T>(xs: [T; 3]) -> T {
+fn first<T>(xs: [T, 3]) -> T {
     return xs[0]
 }
 
-fn report(xs: [i32; 3]) {
+fn report(xs: [i32, 3]) {
     println($"deferred {xs[0]} {xs[1]} {xs[2]}")
 }
 
@@ -41,7 +41,7 @@ fn main() {
     println($"bump={bump(a)} kept={a[0]}")
     ps := [Pair { a: 5, b: 6 }, Pair { a: 7, b: 8 }]
     println($"pairs={ends(ps)}")
-    grid: [f32; 4] = [0.5, 0.0, 0.0, 1.5]
+    grid: [f32, 4] = [0.5, 0.0, 0.0, 1.5]
     println($"corners={corners(grid)}")
     println($"literal={total([10, 20, 30])}")
     println($"generic={first([7, 8, 9])}")

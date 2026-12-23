@@ -174,8 +174,8 @@ fn a_field_that_does_not_fit_its_argument_is_said_at_the_call() {
 
 #[test]
 fn a_const_parameter_answers_an_array_length() {
-    let program = "fn zeros<const N: usize>() -> [f32; N] {
-    return [0.0; N]
+    let program = "fn zeros<const N: usize>() -> [f32, N] {
+    return [0.0 # N]
 }
 
 fn main() {

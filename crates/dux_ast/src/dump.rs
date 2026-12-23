@@ -382,7 +382,7 @@ fn dump_type(ty: &Type) -> String {
         }
         Type::Pointer { pointee, .. } => format!("*{}", dump_type(pointee)),
         Type::Slice { element, .. } => format!("[{}]", dump_type(element)),
-        Type::Array { element, len, .. } => format!("[{}; {}]", dump_type(element), dump_expr(len)),
+        Type::Array { element, len, .. } => format!("[{}, {}]", dump_type(element), dump_expr(len)),
         Type::Tuple { elements, .. } => format!(
             "({})",
             elements
@@ -703,7 +703,7 @@ fn dump_expr(expr: &Expr) -> String {
                 .join(", ")
         ),
         Expr::RepeatedArray { value, len, .. } => {
-            format!("[{}; {}]", dump_expr(value), dump_expr(len))
+            format!("[{} # {}]", dump_expr(value), dump_expr(len))
         }
         Expr::Path {
             qualifier,

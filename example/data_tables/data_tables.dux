@@ -7,12 +7,12 @@ package main
 
 const SPIRV_MAGIC: u32 = 0x07230203
 
-const VERTEX: [u32; 8] = [0x07230203, 0x00010000, 0x00000004, 0x00000005,
+const VERTEX: [u32, 8] = [0x07230203, 0x00010000, 0x00000004, 0x00000005,
                           0x00000003, 0x00020011, 0x00000000, 0x00000001]
 
-const HALVES: [f32; 4] = [0.5; 4]
+const HALVES: [f32, 4] = [0.5 # 4]
 
-global SCRATCH: [u8; 6] = [0; 6]
+global SCRATCH: [u8, 6] = [0 # 6]
 
 fn word(table: []u32, at: u64) -> u32 {
     return table[at]

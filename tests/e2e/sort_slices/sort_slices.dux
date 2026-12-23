@@ -50,15 +50,15 @@ fn main() {
     println($"sorted={}", sort.is_sorted_ascending(nothing))
     free(nothing)
 
-    one: [i64; 1] = [42]
+    one: [i64, 1] = [42]
     sort.sort_ascending(&one)
     show("one", &one)
 
-    swap: [i64; 2] = [2, 1]
+    swap: [i64, 2] = [2, 1]
     sort.sort_ascending(&swap)
     show("swap", &swap)
 
-    seven: [i64; 7] = [5, 3, 9, 1, 7, 2, 8]
+    seven: [i64, 7] = [5, 3, 9, 1, 7, 2, 8]
     println($"was_sorted={}", sort.is_sorted_ascending(&seven))
     keep := sort.sorted_ascending(&seven)
     println($"untouched={}", seven[0] == 5 && seven.len() == 7)

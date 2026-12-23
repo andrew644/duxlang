@@ -58,10 +58,10 @@ fn show(label: string, xs: []i64) {
 }
 
 fn main() {
-    numbers: [i64; 8] = [4, 1, 7, 2, 7, 9, 3, 7]
+    numbers: [i64, 8] = [4, 1, 7, 2, 7, 9, 3, 7]
     nothing := makes(i64, 0)
 
-    three: [i64; 3] = [1, 2, 3]
+    three: [i64, 3] = [1, 2, 3]
     println($"sum={} product={}", algo.sum(&numbers), algo.product(&three))
     println($"empty_sum={} empty_product={}", algo.sum(nothing), algo.product(nothing))
 
@@ -94,7 +94,7 @@ fn main() {
     algo.for_each(&numbers, &shout_total)
     println($"walked={}", total)
 
-    trail: [i64; 5] = [1, 2, 3, 4, 5]
+    trail: [i64, 5] = [1, 2, 3, 4, 5]
     algo.reverse(&trail)
     show("reversed", &trail)
     algo.rotate_left(&trail, 0 as usize)
@@ -106,7 +106,7 @@ fn main() {
     algo.swap(&trail, 0 as usize, 4 as usize)
     show("swapped", &trail)
 
-    one: [i64; 1] = [9]
+    one: [i64, 1] = [9]
     algo.reverse(&one)
     algo.rotate_left(&one, 3 as usize)
     show("one", &one)
@@ -114,20 +114,20 @@ fn main() {
     hole := makes(i64, 4)
     algo.fill(hole, 6)
     show("filled", hole)
-    short: [i64; 3] = [1, 2, 3]
+    short: [i64, 3] = [1, 2, 3]
     println($"copied={}", algo.copy_into(&short, hole[0..2]))
     show("overlapped", hole)
     free(hole)
 
-    lined: [i64; 7] = [1, 1, 2, 2, 2, 3, 4]
+    lined: [i64, 7] = [1, 1, 2, 2, 2, 3, 4]
     kept := algo.dedup(&lined)
     show("deduped", lined[0..kept])
     println($"kept={}", kept)
-    lone: [i64; 1] = [5]
+    lone: [i64, 1] = [5]
     println($"lone={}", algo.dedup(&lone))
     println($"none_dup={}", algo.dedup(nothing))
 
-    cells: [i64; 21] = [0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1]
+    cells: [i64, 21] = [0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1]
     book := List<[]i64>.new()
     algo.rows(&cells, 7 as usize, &book)
     println($"rows={}", book.len())

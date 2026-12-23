@@ -465,9 +465,6 @@ impl<'a> Parser<'a> {
                     false,
                 )
             } else {
-                if self.at_punct(Punct::Semicolon) {
-                    self.bump();
-                }
                 (
                     Block {
                         stmts: Vec::new(),
@@ -751,7 +748,7 @@ impl<'a> Parser<'a> {
                 default,
                 span,
             });
-            if self.at_punct(Punct::Comma) || self.at_punct(Punct::Semicolon) {
+            if self.at_punct(Punct::Comma) {
                 self.bump();
             } else if !self.at_punct(Punct::RBrace) {
                 let token = self.peek().clone();
@@ -835,7 +832,11 @@ impl<'a> Parser<'a> {
                 body,
                 span,
             });
-            if self.at_punct(Punct::Comma) || self.at_punct(Punct::Semicolon) {
+            if self.at_punct(Punct::Comma) {
+                self.bump();
+            } else if !self.at_punct(Punct::RBrace) && !self.at_end() {
+                let token = self.peek().clone();
+                self.error(&token, "expected `,` between variants");
                 self.bump();
             }
             if self.cursor == before {
@@ -1345,6 +1346,16 @@ impl<'a> Parser<'a> {
                 );
                 self.bump();
             }
+            if self.at_punct(Punct::Comma) {
+                self.bump();
+            } else if self.at_punct(Punct::Semicolon) {
+                let token = self.peek().clone();
+                self.error(
+                    &token,
+                    "a function in an `extern` block ends at its signature",
+                );
+                self.bump();
+            }
             if self.cursor == before {
                 self.bump();
             }
@@ -1533,7 +1544,7 @@ impl<'a> Parser<'a> {
                 };
             }
             let element = self.ty();
-            self.expect_punct(Punct::Semicolon, "fixed arrays are written `[Type; N]`");
+            self.expect_punct(Punct::Comma, "fixed arrays are written `[Type, N]`");
             let len = self.expr();
             self.expect_punct(Punct::RBracket, "expected `]` to close the array type");
             return Type::Array {
@@ -2889,7 +2900,7 @@ impl<'a> Parser<'a> {
                         };
                     }
                     let first = parser.expr();
-                    if parser.at_punct(Punct::Semicolon) {
+                    if parser.at_punct(Punct::Hash) {
                         parser.bump();
                         let len = parser.expr();
                         let end = parser
@@ -3976,7 +3987,7 @@ mod tests {
     #[test]
     fn const_and_global_carry_their_type_and_value() {
         let (program, diagnostics) =
-            parse_text("const KI: usize = 1024\nglobal hits: i32 = 0\nglobal scratch: [i32; 8]\n");
+            parse_text("const KI: usize = 1024\nglobal hits: i32 = 0\nglobal scratch: [i32, 8]\n");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let Decl::Const(ki) = &program.decls[0] else {
             panic!("expected a const, found {:?}", program.decls[0]);
@@ -4189,7 +4200,7 @@ struct Block {
     #[test]
     fn generic_and_const_parameters_are_kept_apart() {
         let (program, diagnostics) = parse_text(
-            "fn max<T>(a: T, b: T) -> T { return a }\nfn zeros<const N: usize>() -> [f32; N] { return [0.0; N] }\nstruct Pair<A, B> { first: A, second: B }\n",
+            "fn max<T>(a: T, b: T) -> T { return a }\nfn zeros<const N: usize>() -> [f32, N] { return [0.0 # N] }\nstruct Pair<A, B> { first: A, second: B }\n",
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let max = program.find_function("max").unwrap();
@@ -4861,7 +4872,7 @@ struct Block {
     #[test]
     fn generic_and_compound_types_round_trip() {
         let (program, diagnostics) =
-            parse_text("fn f(v: *Vec3, s: []u8, a: [i32; 4], m: HashMap<string, i32>) { }");
+            parse_text("fn f(v: *Vec3, s: []u8, a: [i32, 4], m: HashMap<string, i32>) { }");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let f = program.find_function("f").unwrap();
         assert!(matches!(f.params[0].ty, Type::Pointer { .. }));
@@ -5377,13 +5388,21 @@ struct Block {
     #[test]
     fn an_extern_block_declares_and_never_defines() {
         let (program, diagnostics) =
-            parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32;\n    fn plain() -> i32\n}");
+            parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32,\n    fn plain() -> i32\n}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let dux_ast::Decl::Extern(block) = &program.decls[0] else {
             panic!("an extern block");
         };
         assert_eq!(block.functions.len(), 2);
         assert!(block.functions.iter().all(|f| !f.has_body));
+
+        let (_, diagnostics) = parse_text("extern \"C\" {\n    fn puts(s: *u8) -> i32;\n}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.starts_with("a function in an `extern` block ends at its signature")),
+            "a `;` is not how an extern function ends: {diagnostics:?}"
+        );
 
         let (_, diagnostics) =
             parse_text("extern \"C\" {\n    fn helper() -> i32 {\n        return 3\n    }\n}");

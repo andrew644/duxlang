@@ -302,7 +302,7 @@ fn a_c_declaration_takes_every_argument_it_names() {
         "package main
 
 extern \"C\" {
-    fn puts(s: *u8 = 0) -> i32;
+    fn puts(s: *u8 = 0) -> i32
 }
 
 fn main() {

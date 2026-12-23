@@ -459,7 +459,7 @@ impl DuxType {
             DuxType::Str => "string".to_string(),
             DuxType::Ptr => "rawptr".to_string(),
             DuxType::Pointer(target) => format!("*{}", target.name()),
-            DuxType::Array(info) => format!("[{}; {}]", info.elem.name(), info.len),
+            DuxType::Array(info) => format!("[{}, {}]", info.elem.name(), info.len),
             DuxType::Slice(element) => format!("[]{}", element.name()),
             DuxType::Tuple(info) => info.spelled.clone(),
             DuxType::Struct(info) => info.name.to_string(),
@@ -476,7 +476,7 @@ impl DuxType {
     fn key(self) -> String {
         match self {
             DuxType::Pointer(target) => format!("*{}", target.key()),
-            DuxType::Array(info) => format!("[{}; {}]", info.elem.key(), info.len),
+            DuxType::Array(info) => format!("[{}, {}]", info.elem.key(), info.len),
             DuxType::Slice(element) => format!("[]{}", element.key()),
             DuxType::Tuple(info) => format!(
                 "({})",
@@ -6535,7 +6535,7 @@ impl Emitter {
                 "an empty array literal with no annotation to give it a type".to_string(),
                 |info| {
                     format!(
-                        "an empty array literal for a `[{}; {}]`",
+                        "an empty array literal for a `[{}, {}]`",
                         info.elem.name(),
                         info.len
                     )

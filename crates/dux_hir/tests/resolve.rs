@@ -227,7 +227,7 @@ fn extern_and_builtin_calls_escape_the_arity_check() {
     assert_eq!(
         codes(
             "extern \"C\" {
-    fn printf(fmt: *c_char) -> i32;
+    fn printf(fmt: *c_char) -> i32
 }
 
 fn main() {
@@ -510,7 +510,7 @@ fn main() {
         codes(
             "extern \"C\" {
     #[c_link(name = \"ctime\")]
-    fn time(t: *i64) -> i64;
+    fn time(t: *i64) -> i64
 }
 
 fn main() {

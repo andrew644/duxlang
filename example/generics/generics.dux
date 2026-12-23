@@ -31,8 +31,8 @@ impl Pair<A, B> {
 
 // `const` parameters are compile-time values, which is how a generic gets to
 // name an array size. There is no comptime interpreter beyond this.
-fn zeros<const N: usize>() -> [f32; N] {
-    return [0.0; N]
+fn zeros<const N: usize>() -> [f32, N] {
+    return [0.0 # N]
 }
 
 fn sum(xs: []i32) -> i32 {
@@ -50,7 +50,7 @@ fn main() {
 
     p := Pair<i32, string> { first: 1, second: "one" }
     e: Either<string, i32> = Either::Right(42)
-    grid := zeros<4>()                        // [f32; 4], N is a const parameter
+    grid := zeros<4>()                        // [f32, 4], N is a const parameter
     println($"pair={p.first} {p.second} grid0={grid[0]} p3={p.beside(3)}")
 
     match e {

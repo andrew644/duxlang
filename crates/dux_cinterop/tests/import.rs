@@ -158,7 +158,7 @@ fn the_mapping_table_crosses_what_it_promises() {
         "a union arrives as storage of the exact C shape:\n{text}"
     );
     assert!(
-        text.contains("__dux_bytes: [c_ulong_long; 1],"),
+        text.contains("__dux_bytes: [c_ulong_long, 1],"),
         "the storage is the union's own 8 bytes at alignment 8:\n{text}"
     );
     assert!(
@@ -288,15 +288,15 @@ fn a_union_member_of_a_record_crosses_with_it() {
         "the member union is spelled before anyone holds it:\n{text}"
     );
     assert!(
-        text.contains("__dux_bytes: [c_uint; 4],"),
+        text.contains("__dux_bytes: [c_uint, 4],"),
         "a 16-byte union of 4-byte alignment is four `c_uint`s:\n{text}"
     );
     assert!(
-        text.contains("fn as_rgba(self: *pixel) -> *[c_uint; 4]"),
+        text.contains("fn as_rgba(self: *pixel) -> *[c_uint, 4]"),
         "an array member is reached through a pointer to the array:\n{text}"
     );
     assert!(
-        text.contains("fn as_channels(self: *pixel) -> *[c_float; 4]"),
+        text.contains("fn as_channels(self: *pixel) -> *[c_float, 4]"),
         "{text}"
     );
     assert!(

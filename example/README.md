@@ -14,7 +14,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | file | demonstrates |
 |---|---|
 | `hello/hello.dux` | minimal program, universe-scope `println` |
-| `types/types.dux` | `const`/`global`, `:=` / `: T =` / `: T`, `[T; N]`, tuples, implicit widening, `as` |
+| `types/types.dux` | `const`/`global`, `:=` / `: T =` / `: T`, `[T, N]`, tuples, implicit widening, `as` |
 | `strings/strings.dux` | `string` slices, `$"{}"` vs `$"{name}"`, `c".."`, `r".."`, text written between `#` marks, bytes/runes, `+` allocating |
 | `structs/structs.dux` | `struct`, named-field literals, `impl` + receivers, auto-`&`, value copy, auto-deref |
 | `sum_types/sum_types.dux` | Rust-shaped `enum`, `match` expression, guards, or-patterns, ranges, `..` |
@@ -27,7 +27,7 @@ file here and tell me it is wrong. `fizzbuzz.dux` is the anchor: `fn`,
 | `c_interop/c_interop.dux` | `c_import ns { include: "head.h", }`, distinct `c_*` types, `T *` → `Option<*T>`, `extern "C"`, varargs |
 | `bitwise/bitwise.dux` | `&` `|` `^` `~` `<<` `>>` and `|=` `&=` `^=` `<<=` `>>=`, a flag set of named `const`s written in the base that shows the bit, `flags & MASK != 0`, an untyped `1 << 40` |
 | `arguments/arguments.dux` | an argument written `base=5` for the parameter `base`, names mixed with plain arguments, a method's receiver never named, a name out of its place refused, a parameter written with a default that the call leaves out |
-| `data_tables/data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v; n]`, `&table` as a slice, a `global` array written in place, an array copy |
+| `data_tables/data_tables.dux` | `const` and `global` arrays: a table of words in read-only storage, `[v # n]`, `&table` as a slice, a `global` array written in place, an array copy |
 | `visibility/visibility.dux` | three packages — the program, `ledger` and `play` — each writing `package` at its top: `import ledger`, `import ledger as book` bound inside another package, and the `private` names the ledger keeps to itself |
 | `closures/closures.dux` | a `fn` written as a value, bound to a name and passed to a `fn` parameter, a comparator written inline for `sort`, a closure reading a `global` and calling file-level functions, and the capture that a bare address cannot carry |
 
@@ -106,7 +106,7 @@ wrong.
    free functions, or Go's `fn (v *Vec3) scale(…)`.
 3. **`&x` / `*p`.** Address-of and dereference read like C/Rust. Odin's `x^`
    postfix deref is the alternative. Also: no `unsafe` keyword anywhere — agree?
-4. **Slices vs arrays.** `[T; N]` fixed arrays (Rust), `[]T` = `{ ptr, len }`
+4. **Slices vs arrays.** `[T, N]` fixed arrays (Rust), `[]T` = `{ ptr, len }`
    value (Odin's `[^]T`), `&arr` and `&arr[1..3]` produce `[]T`. Note this
    differs from Rust, where `[T]` is unsized and `&[T]` is the fat pointer.
 5. **`List<T>` / `HashMap<K, V>` as stdlib types** (with `context`), replacing the

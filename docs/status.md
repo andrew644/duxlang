@@ -18,7 +18,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 | `c_interop.dux` | compiles and runs, every line of it: `stdio.h`, `string.h`, `stdlib.h`, `time.h` and a header-only `stb_image.h` fill their namespaces through libclang, the `time.h` namespace is a second `c_import` with its own `tm` record, the compiled translation unit carries the definitions `static inline` headers promise, `link` and `pkg_config` entries reach the link line, and the hand-written `#[c_name]` extern finds its symbol in a header the program named | the owned-copy `to_cstr` (everything else the headers held back is reported by `duxc cimports`, none silent) |
 | `bitwise.dux` | compiles and runs, in the debug build and the release one: `& \| ^ ~ << >>` and their compound forms, a flag set built from named `const`s, a bit asked about with `flags & MASK != 0`, and an untyped `1 << 40` folded at compile time | — |
 | `traits.dux` | compiles, runs, in the debug build and the release one — the four traits the prelude brings (`Show`, `Eq`, `Ord`, `Key`) answered by hand for a record and a sum type written in the example, a trait of the program's own with a default body, `Self` in a signature, a generic `impl`, bounds asked of a parameter (`T: Ord + Show`), a call that spells the trait out to say which of two it means, and a parameter written `impl Show` | — |
-| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v; n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
+| `data_tables.dux` | compiles and runs, in the debug build and the release one: a `const` array of words read straight out of the binary, a `const` built with `[v # n]`, `&table` handed to a function that takes `[]u32`, a `global` array written element by element, and a copy that leaves the table alone |
 | `closures.dux` | compiles and runs: a `fn` written where a value goes — bound to a name, handed to a `fn` parameter, written inline for `sort` and `algo.map` — most of them written without their types, which the place they land in and the calls that reach them answer, a closure that reads a `global` and calls file-level functions, a closure written inside another, and the closure that reads a local of its own function answered where it was written | — |
 
 ## Deliberate runtime gaps today
@@ -171,7 +171,7 @@ each remaining gap is waiting for. A gap is a milestone, never a verdict.
 - **A fixed array crosses the boundary whole.** A result and a parameter are
   the same story: the callee reads the array out of wherever it was standing
   and keeps a copy of its own in a slot, the caller builds it standing in a
-  slot of its own, so `zeros<4>() -> [f32; N]` answers, `total(xs: [i32; 3])`
+  slot of its own, so `zeros<4>() -> [f32, N]` answers, `total(xs: [i32, 3])`
   copies, and mutating a parameter leaves the caller's array alone. `&xs` is
   still how one goes by address, and a C declaration that would take one by
   value is refused, because C has no such thing.
@@ -323,8 +323,8 @@ debug and the release build.
 ## What changed this session — `const` and `global` arrays (D31)
 
 A fixed array is a value type, and file scope now treats it like one:
-`const WORDS: [u32; 3] = [1, 2, 3]`, `const HALVES: [f32; 4] = [0.5; 4]` and
-`global SCRATCH: [u8; 6] = [0; 6]` all declare, and `&WORDS` is a `[]u32`.
+`const WORDS: [u32, 3] = [1, 2, 3]`, `const HALVES: [f32, 4] = [0.5 # 4]` and
+`global SCRATCH: [u8, 6] = [0 # 6]` all declare, and `&WORDS` is a `[]u32`.
 This was `xudlib`'s `L-5`: its generated SPIR-V table is a `const` array of
 words handed to `vkCreateShaderModule` as a pointer, and until now the only
 way to carry those bytes was a generated C header.

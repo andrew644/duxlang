@@ -19,7 +19,7 @@ impl Counter {
 
 struct Holder {
     deep: Option<Counter>,
-    words: [string; 2],
+    words: [string, 2],
     tag: string,
 }
 

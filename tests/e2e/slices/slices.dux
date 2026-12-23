@@ -16,7 +16,7 @@ fn bump(xs: []i32, by: i32) {
 }
 
 fn main() {
-    dims: [i32; 4] = [10, 20, 30, 40]
+    dims: [i32, 4] = [10, 20, 30, 40]
     window: []i32 = &dims
     println($"len={} first={} last={}", window.len(), window[0], window[window.len() - 1])
     println($"total={}", total(dims))

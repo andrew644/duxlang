@@ -576,7 +576,7 @@ impl Printer<'_> {
                         (
                             variant.span,
                             format!(
-                                "{}{}{}{body}\n",
+                                "{}{}{}{body},\n",
                                 leaf(variant.span, level + 1),
                                 pad(level + 1),
                                 variant.name.name
@@ -892,7 +892,7 @@ impl Printer<'_> {
             Type::Pointer { pointee, .. } => format!("*{}", self.ty(pointee)),
             Type::Slice { element, .. } => format!("[]{}", self.ty(element)),
             Type::Array { element, len, .. } => {
-                format!("[{}; {}]", self.ty(element), self.expr(len, 0))
+                format!("[{}, {}]", self.ty(element), self.expr(len, 0))
             }
             Type::Tuple { elements, .. } => format!(
                 "({})",
@@ -1334,7 +1334,7 @@ impl Printer<'_> {
                     .join(", ")
             ),
             Expr::RepeatedArray { value, len, .. } => {
-                format!("[{}; {}]", self.expr(value, level), self.expr(len, level))
+                format!("[{} # {}]", self.expr(value, level), self.expr(len, level))
             }
             Expr::Path {
                 qualifier,

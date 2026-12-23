@@ -568,7 +568,7 @@ fn union_body(ctx: &Ctx, record: &CStruct) -> Option<String> {
         ));
     }
     Some(format!(
-        "struct {} {{\n    __dux_bytes: [{unit}; {count}],\n}}\n\nimpl {} {{\n{accessors}}}\n",
+        "struct {} {{\n    __dux_bytes: [{unit}, {count}],\n}}\n\nimpl {} {{\n{accessors}}}\n",
         record.name, record.name
     ))
 }
@@ -937,7 +937,7 @@ fn spelling(ctx: &Ctx, ty: &CType) -> Option<String> {
         }
         CType::Array(element, count) => {
             let inner = spelling(ctx, element)?;
-            return Some(format!("[{inner}; {count}]"));
+            return Some(format!("[{inner}, {count}]"));
         }
         CType::FuncPtr {
             params,

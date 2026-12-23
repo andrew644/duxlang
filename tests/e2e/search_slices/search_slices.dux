@@ -82,16 +82,16 @@ fn main() {
     show("empty", nothing)
     free(nothing)
 
-    one: [i64; 1] = [4]
+    one: [i64, 1] = [4]
     show("one", &one)
 
-    many: [i64; 6] = [9, 4, 7, 2, 7, 5]
+    many: [i64, 6] = [9, 4, 7, 2, 7, 5]
     show("many", &many)
 
-    high: [i64; 3] = [8, 9, 10]
+    high: [i64, 3] = [8, 9, 10]
     show("all high", &high)
 
-    below: [i64; 2] = [1, 2]
+    below: [i64, 2] = [1, 2]
     show("all low", &below)
 
     first := search.min(&many).unwrap_or(0)

@@ -29,7 +29,7 @@ fn main() {
     println($"hops={}", hops)
 
     // Slices: `[]T` is a { data, len } view, 16 bytes, no capacity.
-    dims: [i32; 4] = [10, 20, 30, 40]   // fixed arrays are `[T; N]` value types
+    dims: [i32, 4] = [10, 20, 30, 40]   // fixed arrays are `[T, N]` value types
     window: []i32 = &dims               // array -> slice coercion at the boundary
     println($"len={} first={} last={}", window.len(), window[0], window[window.len() - 1])
     print_span(&dims[1..3])                 // subslicing produces another []i32

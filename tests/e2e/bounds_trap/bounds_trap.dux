@@ -9,7 +9,7 @@
 package main
 
 fn main() {
-    xs: [i64; 3] = [10, 20, 30]
+    xs: [i64, 3] = [10, 20, 30]
     i := 3
     println($"{xs[i]}")
     println("unreachable")
