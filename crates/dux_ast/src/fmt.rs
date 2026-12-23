@@ -117,6 +117,13 @@ impl Lines {
             .any(|ch| !ch.is_whitespace())
     }
 
+    /// The exact text written at a span, when it falls inside the source.
+    fn source_at(&self, span: Span) -> Option<&str> {
+        let start = span.start as usize;
+        let end = start.checked_add(span.len as usize)?;
+        self.text.get(start..end)
+    }
+
     fn line_of(&self, offset: u32) -> usize {
         self.starts
             .partition_point(|start| *start <= offset as usize)
@@ -1265,10 +1272,19 @@ impl Printer<'_> {
         out
     }
 
+    /// A number as it was written, so `0xFF`, `1_000`, and `1e9` keep their
+    /// shape; a number not read from the source falls back to its value.
+    fn number(&self, span: Span, written: impl FnOnce() -> String) -> String {
+        match self.lines.source_at(span) {
+            Some(text) if text.starts_with(|c: char| c.is_ascii_digit()) && !text.contains(char::is_whitespace) => text.to_string(),
+            _ => written(),
+        }
+    }
+
     fn expr(&self, expr: &Expr, level: usize) -> String {
         match expr {
-            Expr::Int { value, .. } => value.to_string(),
-            Expr::Float { value, .. } => float_literal(*value),
+            Expr::Int { value, span, .. } => self.number(*span, || value.to_string()),
+            Expr::Float { value, span, .. } => self.number(*span, || float_literal(*value)),
             Expr::Str { text, kind, .. } => match kind {
                 StrKind::Utf8 => quote(text),
                 StrKind::Raw(marks) => raw_literal("r", *marks, text),

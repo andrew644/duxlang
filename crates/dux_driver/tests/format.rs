@@ -409,6 +409,29 @@ fn a_blank_line_divides_the_rows_a_declaration_writes_one_to_a_line() {
 }
 
 #[test]
+fn a_number_keeps_the_shape_it_was_written_in() {
+    let source = concat!(
+        "const MASK: u8 = 0xFF\n",
+        "\n",
+        "const BITS: u8 = 0b1010_0001\n",
+        "\n",
+        "const COUNT: i32 = 1_000_000\n",
+        "\n",
+        "const PI: f64 = 3.14\n",
+        "\n",
+        "const FAR: f64 = 1e10\n",
+        "\n",
+        "fn pick() -> i32 {\n",
+        "    return 0xDEAD_BEEF\n",
+        "}\n",
+    );
+    let formatted = format_text("shapes.dux", source)
+        .expect("the snippet parses")
+        .text;
+    assert_eq!(formatted, source);
+}
+
+#[test]
 fn a_program_divided_by_blank_lines_formats_to_itself() {
     let source = concat!(
         "fn tally(n: i32) -> i32 {\n",
