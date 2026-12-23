@@ -13195,9 +13195,16 @@ fn typed_of(value: BasicValueEnum<'static>, ty: DuxType) -> Typed {
             DuxType::Struct(_) | DuxType::Enum(_) | DuxType::Tuple(_)
         )
     {
-        Typed {
-            core: Core::Aggregate(value.into_struct_value()),
-            ty,
+        if value.is_pointer_value() {
+            Typed {
+                core: Core::Ptr(value.into_pointer_value()),
+                ty,
+            }
+        } else {
+            Typed {
+                core: Core::Aggregate(value.into_struct_value()),
+                ty,
+            }
         }
     } else if ty == DuxType::Bool || ty.is_numeric() {
         Typed::int(value.into_int_value(), ty)
