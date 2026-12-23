@@ -1,0 +1,35 @@
+package main
+
+global ticks: i64 = 0
+
+struct Pair {
+    a: i64,
+    b: i64,
+}
+
+fn bump() {
+    ticks = ticks + 1
+}
+
+fn hold() -> Result<Pair, i64> {
+    h := make(Pair)
+    defer free(h)
+    (*h).a = 11
+    (*h).b = 22
+    return Ok(*h)
+}
+
+fn counted() -> i64 {
+    defer bump()
+    return ticks
+}
+
+fn main() {
+    got := match hold() {
+        Ok(pair) => pair,
+        Err(why) => panic("the pair stayed home"),
+    }
+    println($"a={} b={}", got.a, got.b)
+    println($"at_return={counted()}")
+    println($"after={ticks}")
+}

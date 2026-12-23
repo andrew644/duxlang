@@ -5283,9 +5283,9 @@ impl Emitter {
     }
 
     fn return_stmt(&mut self, module: &Module<'static>, value: Option<&Expr>, span: Span) {
-        self.fire_before(module, 0, false);
         match (value, self.result_ty) {
             (None, Some(ty)) => {
+                self.fire_before(module, 0, false);
                 if self.is_main || ty == DuxType::I32 || ty == DuxType::I64 {
                     let zero = ty.int_type(self.context).const_int(0, false);
                     let _ = self.builder.build_return(Some(&zero));
@@ -5302,6 +5302,7 @@ impl Emitter {
                 }
             }
             (None, None) => {
+                self.fire_before(module, 0, false);
                 let _ = self.builder.build_return(None);
             }
             (Some(expr), Some(ty)) => {
@@ -5309,7 +5310,9 @@ impl Emitter {
                     self.dead = true;
                     return;
                 };
-                match self.coerce_implicit(module, value, ty, span) {
+                let coerced = self.coerce_implicit(module, value, ty, span);
+                self.fire_before(module, 0, false);
+                match coerced {
                     Some(value) => match self.returnable(value, ty) {
                         Some(basic) => {
                             let _ = self.builder.build_return(Some(&basic));
