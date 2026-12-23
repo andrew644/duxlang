@@ -7795,27 +7795,61 @@ impl Emitter {
             return None;
         };
         let info = self.struct_of(ty)?;
-        self.record_value(module, ty, info, fields, span)
+        let written = fields.len();
+        let filled = self.with_field_defaults(info.name, fields);
+        self.record_value(module, ty, info, &filled, written, span)
+    }
+
+    /// The fields a record value left out, answered by the defaults the
+    /// record wrote for them. A default is made where the value stands, and
+    /// every value makes its own — the way a call makes each default it
+    /// leaves out of its argument list.
+    fn with_field_defaults(
+        &self,
+        name: &str,
+        fields: &[(dux_ast::Ident, Expr)],
+    ) -> Vec<(dux_ast::Ident, Expr)> {
+        let Some(decl) = self.struct_decls.iter().find(|decl| decl.name.name == name) else {
+            return fields.to_vec();
+        };
+        let mut filled = fields.to_vec();
+        for field in &decl.fields {
+            let Some(default) = &field.default else {
+                continue;
+            };
+            if fields.iter().any(|(written, _)| written.name == field.name.name) {
+                continue;
+            }
+            filled.push((field.name.clone(), default.clone()));
+        }
+        filled
     }
 
     /// Fill a record's fields in, in the order written. The value lives in a
     /// slot of its own, which is what makes assignment a copy of the whole.
+    /// Fields at or after `made_from` are the record's own defaults, standing
+    /// for what the value left out: their names were read where the record
+    /// was written, so a local of the same name here is not what they mean.
     fn record_value(
         &mut self,
         module: &Module<'static>,
         ty: DuxType,
         info: &'static StructInfo,
         fields: &[(dux_ast::Ident, Expr)],
+        made_from: usize,
         span: Span,
     ) -> Option<Typed> {
         let _ = span;
         let slot = self.alloca(ty, "record");
         let _ = self.builder.build_store(slot, info.llvm.const_zero());
-        for (field, value) in fields {
+        for (at, (field, value)) in fields.iter().enumerate() {
             let Some((index, field_ty)) = self.field_of(info, &field.name, field.span) else {
                 continue;
             };
-            let written = self.expr(module, value, Some(field_ty))?;
+            self.making_a_default = at >= made_from;
+            let written = self.expr(module, value, Some(field_ty));
+            self.making_a_default = false;
+            let written = written?;
             if written.ty == DuxType::Error {
                 return Some(Typed::error());
             }
@@ -13417,7 +13451,7 @@ impl Emitter {
         }
         let ty = self.record_instance_of(&record.name.name, &given)?;
         let info = self.struct_of(ty)?;
-        self.record_value(module, ty, info, fields, span)
+        self.record_value(module, ty, info, fields, fields.len(), span)
     }
 
     /// A call of a generic function. What it emits is the one instantiation

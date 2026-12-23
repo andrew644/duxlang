@@ -178,6 +178,7 @@ Summary of the surface (details and rationale in `example/README.md`):
 | binding | `x := e` inferred · `x: T = e` explicit · `x: T` zero-initialised · `x = e` assigns (no `let`, no `mut`: bindings are mutable) |
 | arguments | `pow(5, 2)` · `pow(base=5, exponent=2)` — a name says which parameter a value stands for, and stands where that parameter was written (D46) |
 | defaults | `fn log(m: string, n: i64 = 1)` · `log("hi")` — the last parameters may be written with what they stand for, and a call leaves them out (D47) |
+| field defaults | `struct Size { width: i32 = 8 }` · `Size {}` — a `struct` field may be written with what it stands for, and a record value leaves it out; a field written without one is owed at every value |
 | generics | `fn f<T>`, `struct P<A, B>`, `enum Either<L, R>`, `fn zeros<const N: usize>()`, call `zeros<4>()` |
 | methods | `impl S { fn m(self) -> R, fn set(self: *S, …) }`, call site auto-`&` for pointer receivers |
 | pointers | `&x` address-of, `*p` load/store, `p.field` auto-deref, `p + 1` arithmetic, `rawptr` untyped |

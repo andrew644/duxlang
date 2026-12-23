@@ -1,0 +1,29 @@
+package main
+
+// A field written with `= value` stands for itself at every record value
+// that leaves it out. A field without one is still owed.
+
+struct Counter {
+    name: string = "counter",
+    value: i64 = 0,
+}
+
+struct Pair {
+    left: i32,
+    right: i32 = 7,
+}
+
+fn show(counter: Counter) {
+    println($"{counter.name}={counter.value}")
+}
+
+fn main() {
+    fresh := Counter {}
+    show(fresh)
+    three := Counter { value: 3 }
+    show(three)
+    named := Counter { name: "named", value: 9 }
+    show(named)
+    p := Pair { left: 1 }
+    println($"pair=({p.left}, {p.right})")
+}

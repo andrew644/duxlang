@@ -903,6 +903,9 @@ pub struct TypeParam {
 pub struct Field {
     pub name: Ident,
     pub ty: Type,
+    /// What the field stands for when a record value leaves it out. A field
+    /// written without one must be written at every value of the record.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 

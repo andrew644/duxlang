@@ -929,6 +929,34 @@ helps, and the resolver's tests that a program binding either word for itself
 is heard as itself. The whole corpus — the stdlib, the examples and the
 fixtures — speaks the three words.
 
+## What changed this session — a record field can carry what it stands for
+
+A record with a usual value for a field made every value write it, and the
+interesting difference between two values was buried under the fields that
+agree. A field can now be written with what it stands for, and a record
+value leaves that field out.
+
+- **`struct Counter { name: string = "counter", value: i64 = 0 }`.**
+  `Counter {}`, `Counter { value: 3 }` and `Counter { name: "named", value: 9 }`
+  are one record written three ways. A field written without a default is
+  still owed: leaving it out is answered where the value stands, by name.
+- **Any field may carry one.** A record value writes its fields by name, so
+  a default does not have to sit at the end of the list the way a parameter's
+  does.
+- **The value is made at the record value, for that value.** Nothing written
+  in a default is shared between two values, and a name inside one is read as
+  the record wrote it: a local of the same name where the value stands does
+  not steer it, the way a caller's local cannot steer a parameter's default.
+- **A default names the outside.** It may name a constant, a global, or a
+  call, but not another field of the same record — the value has not made
+  those yet. A variant's fields write no defaults (a variant carries what a
+  value hands it), and a `struct` written with type parameters takes none,
+  because a default must answer to the field's own type and a type parameter
+  has not been said yet.
+
+`struct_field_defaults.dux` builds a record with every field left out, one
+field left out, and none left out, and pins the words all three print.
+
 ## The editor's road
 
 `duxc lsp` is the language server: JSON-RPC over stdin and stdout,

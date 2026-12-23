@@ -935,6 +935,9 @@ pub(crate) struct Checker<'a> {
     functions: HashMap<String, Signature>,
     methods: HashMap<(String, String), Signature>,
     structs: HashMap<String, Vec<(String, Type)>>,
+    /// The fields written with a default, by record: a record value may leave
+    /// such a field out, and the default stands for it.
+    record_defaults: HashMap<String, Vec<String>>,
     /// Every generic `struct`, by name: its fields name parameters, so they
     /// are kept as source types and read again per instantiation.
     generic_structs: HashMap<String, GenericRecord>,
@@ -1013,6 +1016,7 @@ impl<'a> Checker<'a> {
             functions: HashMap::new(),
             methods: HashMap::new(),
             structs: HashMap::new(),
+            record_defaults: HashMap::new(),
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
             generic_methods: HashMap::new(),
@@ -1063,6 +1067,15 @@ impl<'a> Checker<'a> {
                         .collect();
                     let name = named(&decl.name.name);
                     if decl.type_params.is_empty() {
+                        let defaults: Vec<String> = decl
+                            .fields
+                            .iter()
+                            .filter(|field| field.default.is_some())
+                            .map(|field| field.name.name.clone())
+                            .collect();
+                        if !defaults.is_empty() {
+                            self.record_defaults.insert(name.clone(), defaults);
+                        }
                         self.structs.insert(name, fields);
                     } else {
                         self.generic_structs.insert(
@@ -4730,6 +4743,9 @@ impl<'a> Checker<'a> {
     /// A record value writes every field the record declares. A field left
     /// out is not a default waiting to be filled: the value would carry
     /// nothing where the program means to read something.
+    /// A record value writes every field the record declares, unless the
+    /// field was written with a default — then leaving it out is how the
+    /// default is asked for. A field with neither is the one that cannot be.
     fn fields_written(
         &mut self,
         owner: &str,
@@ -4737,9 +4753,13 @@ impl<'a> Checker<'a> {
         declared: &[(String, Type)],
         span: Span,
     ) {
+        let defaults = self.record_defaults.get(owner);
         let left: Vec<String> = declared
             .iter()
             .filter(|(known, _)| !fields.iter().any(|(written, _)| &written.name == known))
+            .filter(|(known, _)| {
+                !defaults.is_some_and(|has| has.iter().any(|field| field == known))
+            })
             .map(|(known, _)| known.clone())
             .collect();
         if left.is_empty() {
@@ -4747,6 +4767,10 @@ impl<'a> Checker<'a> {
         }
         let every = declared
             .iter()
+            .filter(|(known, _)| {
+                !fields.iter().any(|(written, _)| &written.name == known)
+                    && !defaults.is_some_and(|has| has.iter().any(|field| field == known))
+            })
             .map(|(known, _)| format!("{known}: .."))
             .collect::<Vec<_>>()
             .join(", ");
@@ -7225,6 +7249,18 @@ impl<'a> Checker<'a> {
                     );
                 }
                 _ => {}
+            }
+        }
+        for entry in self.program.scoped().iter() {
+            self.home = entry.home.clone();
+            if let Decl::Struct(record) = entry.decl {
+                for field in &record.fields {
+                    let Some(value) = &field.default else {
+                        continue;
+                    };
+                    let to = self.resolve_type(&field.ty);
+                    self.expect(value, &to);
+                }
             }
         }
         for entry in self.program.scoped().iter() {

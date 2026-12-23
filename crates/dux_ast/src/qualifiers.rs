@@ -66,6 +66,9 @@ impl Settling<'_> {
                         VariantBody::Named(fields) => {
                             for field in fields {
                                 self.ty(&mut field.ty);
+                                if let Some(default) = &mut field.default {
+                                    self.expression(default);
+                                }
                             }
                         }
                     }
@@ -114,6 +117,9 @@ impl Settling<'_> {
     fn record(&mut self, record: &mut StructDecl) {
         for field in &mut record.fields {
             self.ty(&mut field.ty);
+            if let Some(default) = &mut field.default {
+                self.expression(default);
+            }
         }
     }
 

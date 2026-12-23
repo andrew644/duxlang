@@ -702,7 +702,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.expect_ident("struct name");
         let type_params = self.type_params();
-        let (fields, end) = self.field_list();
+        let (fields, end) = self.field_list(true);
         StructDecl {
             attributes,
             private: false,
@@ -713,7 +713,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn field_list(&mut self) -> (Vec<Field>, Span) {
+    /// The braces of a `struct` or a named variant: `name: Type`, each one
+    /// ending with a comma. A `struct` field may be written with a default —
+    /// `size: i32 = 8` — which stands for the field at a record value that
+    /// leaves it out. A variant carries what a value hands it, so it writes
+    /// no defaults.
+    fn field_list(&mut self, may_default: bool) -> (Vec<Field>, Span) {
         let mut fields = Vec::new();
         let open = self.expect_punct(Punct::LBrace, "expected `{` to open the field list");
         while !self.at_punct(Punct::RBrace) && !self.at_end() {
@@ -725,8 +730,27 @@ impl<'a> Parser<'a> {
                 self.error(&token, "fields are typed: `name: Type`");
             }
             let ty = self.ty();
-            let span = name.span.merge(ty.span());
-            fields.push(Field { name, ty, span });
+            let mut span = name.span.merge(ty.span());
+            let mut default = None;
+            if self.at_punct(Punct::Assign) {
+                self.bump();
+                let value = self.expr();
+                span = span.merge(value.span());
+                if may_default {
+                    default = Some(value);
+                } else {
+                    self.error_at(
+                        value.span(),
+                        "a variant carries what a value hands it, so its fields write no defaults",
+                    );
+                }
+            }
+            fields.push(Field {
+                name,
+                ty,
+                default,
+                span,
+            });
             if self.at_punct(Punct::Comma) || self.at_punct(Punct::Semicolon) {
                 self.bump();
             } else if !self.at_punct(Punct::RBrace) {
@@ -800,7 +824,7 @@ impl<'a> Parser<'a> {
                 self.expect_punct(Punct::RParen, "expected `)` to close the variant payload");
                 VariantBody::Tuple(payload)
             } else if self.at_punct(Punct::LBrace) {
-                let (fields, _) = self.field_list();
+                let (fields, _) = self.field_list(false);
                 VariantBody::Named(fields)
             } else {
                 VariantBody::Empty

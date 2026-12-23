@@ -519,11 +519,16 @@ impl Printer<'_> {
                         (
                             field.span,
                             format!(
-                                "{}{}{}: {},\n",
+                                "{}{}{}: {}{},\n",
                                 leaf(field.span, level + 1),
                                 pad(level + 1),
                                 field.name.name,
-                                self.ty(&field.ty)
+                                self.ty(&field.ty),
+                                match &field.default {
+                                    Some(value) =>
+                                        format!(" {}", self.assignment(value, level + 1)),
+                                    None => String::new(),
+                                }
                             ),
                         )
                     })
@@ -792,6 +797,11 @@ impl Printer<'_> {
     fn ty_annotation(&self, ty: Option<&Type>) -> String {
         ty.map(|ty| format!(": {}", self.ty(ty)))
             .unwrap_or_default()
+    }
+
+    /// ` = <value>`, the way a field's default is written after its type.
+    fn assignment(&self, value: &Expr, level: usize) -> String {
+        format!("= {}", self.expr(value, level))
     }
 
     fn type_params(&self, params: &[TypeParam]) -> String {

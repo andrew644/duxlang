@@ -228,6 +228,10 @@ impl<'a> Resolver<'a> {
                         self.expr(value);
                     }
                 }
+                Decl::Struct(record) => {
+                    self.shape_of_field_defaults(record);
+                    self.field_defaults(record);
+                }
                 _ => {}
             }
         }
@@ -463,6 +467,48 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+    }
+
+    /// A default stands where the record was written, and a record value
+    /// leaves the field out: that is open to any field of a plain `struct`.
+    /// A generic `struct` is refused one, the way a generic function is —
+    /// the value a default makes must answer to the field's own type, and a
+    /// type parameter has not been said yet.
+    fn shape_of_field_defaults(&mut self, record: &dux_ast::StructDecl) {
+        let Some(field) = record.fields.iter().find(|field| field.default.is_some()) else {
+            return;
+        };
+        if record.type_params.is_empty() {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                code::DEFAULT_ARGUMENT,
+                format!(
+                    "`{}` is written with type parameters and a default field",
+                    record.name.name
+                ),
+            )
+            .with_span(field.span)
+            .with_label("a default cannot answer to a type parameter that has not been said")
+            .with_help("leave the default out"),
+        );
+    }
+
+    /// The defaults a `struct` writes are read where the record was written:
+    /// they may name a constant, a global, or a call, but not another field —
+    /// the record value has not made them yet.
+    fn field_defaults(&mut self, record: &dux_ast::StructDecl) {
+        if record.fields.iter().all(|field| field.default.is_none()) {
+            return;
+        }
+        self.scopes.push(Vec::new());
+        for field in &record.fields {
+            if let Some(value) = &field.default {
+                self.expr(value);
+            }
+        }
+        self.scopes.pop();
     }
 
     fn function(&mut self, function: &FnDecl) {

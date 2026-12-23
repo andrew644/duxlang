@@ -83,12 +83,18 @@ fn dump_decl(decl: &Decl, level: usize) -> String {
                 decl.name.name
             );
             for field in &decl.fields {
-                out.push_str(&format!(
-                    "{}{}: {}\n",
+                let written = format!(
+                    "{}{}: {}",
                     indent(level + 1),
                     field.name.name,
                     dump_type(&field.ty)
-                ));
+                );
+                match &field.default {
+                    Some(value) => {
+                        out.push_str(&format!("{written} = {}\n", dump_expr(value)))
+                    }
+                    None => out.push_str(&format!("{written}\n")),
+                }
             }
             out.push_str(&format!("{pad}}}\n"));
             out
