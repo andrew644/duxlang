@@ -1,0 +1,4 @@
+count_loop=10
+first=0 last=22
+wide_steps=4
+small_steps=6

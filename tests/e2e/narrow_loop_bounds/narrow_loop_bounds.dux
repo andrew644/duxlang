@@ -1,0 +1,36 @@
+package main
+
+struct Window {
+    count: u32,
+}
+
+fn main() {
+    made := Window { count: 5 }
+    total: i64 = 0
+    for i in 0..made.count {
+        total += i as i64
+    }
+    println($"count_loop={total}")
+
+    parts := Window { count: 3 }
+    room := makes(i64, parts.count)
+    for i in 0..parts.count {
+        room[i as i64] = i as i64 * 11
+    }
+    println($"first={} last={}", room[0], room[2])
+    free(room)
+
+    wide: u64 = 4
+    steps: i64 = 0
+    for i in 0..wide {
+        steps += 1
+    }
+    println($"wide_steps={steps}")
+
+    small: i32 = 6
+    touched: i64 = 0
+    for i in 0..small {
+        touched += 1
+    }
+    println($"small_steps={touched}")
+}

@@ -3043,6 +3043,7 @@ impl Emitter {
                 }
                 let element = self.type_argument(args.first(), name)?;
                 let count = self.expr(module, &args[1], Some(DuxType::I64))?;
+                let count = self.convert(count, DuxType::I64)?;
                 let Some(count) = count.int_value() else {
                     self.unsupported(args[1].span(), "a non-integer length for `makes`");
                     return None;
@@ -6264,13 +6265,16 @@ impl Emitter {
             return;
         };
         let start_value = match start {
-            Some(expr) => self.expr(module, expr, Some(DuxType::I64)),
+            Some(expr) => self
+                .expr(module, expr, Some(DuxType::I64))
+                .and_then(|value| self.convert(value, DuxType::I64)),
             None => Some(Typed::int(
                 self.context.i64_type().const_zero(),
                 DuxType::I64,
             )),
         };
         let end_value = self.expr(module, end_expr, Some(DuxType::I64));
+        let end_value = end_value.and_then(|value| self.convert(value, DuxType::I64));
         let (Some(start_int), Some(end_int)) = (
             start_value.and_then(|v| v.int_value()),
             end_value.and_then(|v| v.int_value()),
