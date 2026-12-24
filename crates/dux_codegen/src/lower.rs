@@ -12409,7 +12409,16 @@ impl Emitter {
                 let fill = self.const_expr(value)?;
                 Some(ConstValue::Array(vec![fill; count as usize]))
             }
-            Expr::Ident { name, .. } => self.consts.get(name).map(|found| found.value.clone()),
+            // A `const` of the module being lowered is keyed by the name it
+            // was written with when that module is `main`, and by its
+            // qualified name otherwise; the fold reads either spelling.
+            Expr::Ident { name, .. } => {
+                let named = self.named_in_home(name);
+                self.consts
+                    .get(name.as_str())
+                    .or_else(|| self.consts.get(named.as_str()))
+                    .map(|found| found.value.clone())
+            }
             // A variant written with its enum is a constant when the variant
             // rides alone: the tag is all the value says.
             Expr::Path {

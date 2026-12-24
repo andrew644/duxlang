@@ -1,0 +1,15 @@
+//@deps _packages
+//@stderr_empty
+package main
+
+// A library package folds its own constants: an array `global` whose length
+// is computed from other `const`s, and a `global` whose value is one, both
+// counted from inside the package and read from outside it.
+
+import store.shelf
+
+fn main() {
+    shelf.fill()
+    println($"{shelf.shelf[0]} {shelf.shelf[4]} {shelf.shelf.len()}")
+    println($"{shelf.reach()} {shelf.span}")
+}

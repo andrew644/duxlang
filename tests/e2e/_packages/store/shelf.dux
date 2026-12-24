@@ -1,0 +1,17 @@
+package store.shelf
+
+const EDGE: usize = 3
+const CELLS: usize = EDGE * EDGE
+
+global shelf: [i32, CELLS] = [0 # CELLS]
+global span: usize = CELLS + EDGE
+
+fn fill() {
+    for at in 0..CELLS {
+        shelf[at] = at as i32
+    }
+}
+
+fn reach() -> usize {
+    return span
+}
