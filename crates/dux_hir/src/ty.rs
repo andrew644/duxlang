@@ -5170,6 +5170,40 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // `math.Mat4.identity()`: the walk off the dots names a module
+            // and then the record that lives in it, and the name after that
+            // is one of the record's statics.
+            if let Expr::Field {
+                base: inner,
+                name: type_name,
+                ..
+            } = base.as_ref()
+            {
+                if let Expr::Ident {
+                    name: module, ..
+                } = inner.as_ref()
+                {
+                    if self.lookup(module).is_none() {
+                        let owner = format!("{module}.{}", type_name.name);
+                        if self.structs.contains_key(&owner)
+                            || self.generic_structs.contains_key(&owner)
+                        {
+                            let key = (owner.clone(), name.name.clone());
+                            if let Some(generic) = self.generic_methods.get(&key).cloned() {
+                                let stood = if generic.params.is_empty() {
+                                    Ty::Struct(owner.clone())
+                                } else {
+                                    Ty::Opaque
+                                };
+                                return self.generic_method(&stood, &key, &generic, args, span);
+                            }
+                            if let Some(signature) = self.methods.get(&key).cloned() {
+                                return self.call_signature(&signature, args, span);
+                            }
+                        }
+                    }
+                }
+            }
             // `math.sqrt(x)`: what walks off the dot is a module, not a value,
             // and a module's members are known by where they live.
             if let Expr::Ident {
