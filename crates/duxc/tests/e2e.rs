@@ -718,8 +718,8 @@ fn a_manifest_grows_the_package_roots_and_vouches_for_its_cdeps() {
     );
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
-        "hello adventure bytes=15\nroom=28 bound=57\n",
-        "the vendored module and the manifest's zlib both answered"
+        "hello adventure bytes=15\nroom_covers=true bound_grows=true\n",
+        "the vendored module and the manifest's zlib both answered, whatever bound that zlib computes"
     );
 }
 

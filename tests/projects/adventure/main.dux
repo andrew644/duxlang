@@ -1,8 +1,11 @@
 package main
 
 // The manifest found `greet` a directory away and vouched for zlib: no
-// per-module `pkg_config` is written below, yet the header is found,
-// the -D it asks for is said, and -lz reaches the link.
+// per-module `pkg_config` is written below, yet the header is found and
+// -lz reaches the link. What the program prints is what a zlib of any
+// flavour must answer: a bound that covers its input, and a bigger input
+// bounded bigger. The byte count itself belongs to whoever wrote the
+// library, so it is compared rather than pinned.
 
 import greet
 
@@ -12,9 +15,10 @@ c_import z {
 
 fn main() {
     word := greet.hello("adventure")
-    room := z.compressBound(word.bytes().len() as c_ulong)
+    bytes := word.bytes().len()
+    room := z.compressBound(bytes as c_ulong)
     bound := z.compressBound(greet.twice(21) as c_ulong)
-    println($"{word} bytes={}", word.bytes().len())
-    println($"room={room} bound={}", bound)
+    println($"{word} bytes={}", bytes)
+    println($"room_covers={} bound_grows={}", room > bytes as c_ulong, bound > room)
     free(word)
 }
