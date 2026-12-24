@@ -1,0 +1,31 @@
+//@stderr_empty
+package main
+
+c_import rec {
+    include: "selfrec.h",
+}
+
+fn main() {
+    head := rec.trail_make(4)
+    seen := 0
+    step := head
+    for step.is_some() {
+        match step {
+            Some(at) => {
+                println($"depth={at.depth}")
+                seen = seen + 1
+                step = at.next
+            }
+            None => {}
+        }
+    }
+    println($"steps={seen}")
+    chest := rec.chest_make(9, 65)
+    cover := rec.lid_make(&chest, 3)
+    println($"size={cover.size}")
+    match cover.inside {
+        Some(held) => println($"inside={held.weight} {held.label}"),
+        None => println("inside nothing"),
+    }
+    rec.trail_free(head)
+}
