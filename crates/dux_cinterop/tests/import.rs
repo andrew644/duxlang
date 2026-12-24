@@ -388,8 +388,12 @@ fn stdio_is_variadic_and_size_t_means_usize() {
         "`size_t` means `usize`; there is nothing left to say:\n{spelled}"
     );
     assert!(
-        !spelled.contains("struct _IO_FILE"),
-        "FILE stays opaque:\n{spelled}"
+        spelled.contains("struct _IO_FILE {}"),
+        "FILE crosses by name, the promise an opaque record makes:\n{spelled}"
+    );
+    assert!(
+        !spelled.contains("_flags"),
+        "FILE's fields stay on the C side:\n{spelled}"
     );
 }
 
@@ -465,5 +469,45 @@ fn a_typedef_over_an_enum_aliases_the_enum_integer() {
     assert!(
         text.contains("fn dux_code(s: status) -> c_int"),
         "a parameter spelled with the typedef keeps the typedef's name:\n{text}"
+    );
+}
+
+fn record<'a>(decls: &'a [CDecl], named: &str) -> &'a dux_cinterop::CStruct {
+    decls
+        .iter()
+        .find_map(|decl| match decl {
+            CDecl::Struct(s) if s.name == named => Some(s),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("`{named}` should be imported"))
+}
+
+#[test]
+fn a_tag_named_before_its_body_keeps_its_body() {
+    let decls = mini();
+    let chain = record(&decls, "chain");
+    assert!(chain.defined, "the typedef's forward name is not the body");
+    let fields: Vec<&str> = chain.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(fields, vec!["next", "siblings", "depth"]);
+
+    let cargo = record(&decls, "cargo");
+    assert!(cargo.defined, "a tag used before it is defined still has a body");
+    assert_eq!(cargo.fields.len(), 2, "clang read the lower-down body");
+}
+
+#[test]
+fn a_self_referential_record_is_written_as_one() {
+    let text = spell("mini", &mini());
+    assert!(
+        text.contains("next: Option<*chain>,") && text.contains("siblings: Option<*Option<*chain>>,"),
+        "a record that points at itself keeps both pointers:\n{text}"
+    );
+    assert!(
+        !text.contains("type chain = chain"),
+        "the tag's own typedef does not shadow the record:\n{text}"
+    );
+    assert!(
+        text.contains("load: Option<*cargo>,"),
+        "a pointer to a record defined lower down is still a pointer:\n{text}"
     );
 }

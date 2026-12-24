@@ -104,3 +104,21 @@ typedef struct unseen *unseen_t;
 
 #define DUX_DEFINE_HANDLE(object) typedef struct object##_T *object;
 DUX_DEFINE_HANDLE(valve)
+
+typedef struct chain chain;
+
+struct chain {
+    chain *next;
+    chain **siblings;
+    int depth;
+};
+
+struct rider {
+    struct cargo *load;
+    int wheels;
+};
+
+struct cargo {
+    int weight;
+    char label;
+};

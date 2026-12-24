@@ -96,6 +96,10 @@ pub struct CField {
 pub struct CStruct {
     pub name: String,
     pub union: bool,
+    /// The cursor carries the body. A header may name the same tag twice —
+    /// `typedef struct node node;` before the body — and only one of the two
+    /// cursors holds the fields.
+    pub defined: bool,
     pub size: Option<u64>,
     pub align: Option<u64>,
     pub fields: Vec<CField>,

@@ -581,7 +581,7 @@ fn spell_struct(ctx: &Ctx, record: &CStruct) -> Option<String> {
     // behind a pointer; Dux needs the name to exist so `*FILE` can mean
     // something, and nobody may ask the body for its size. A record whose
     // fields cannot cross is given the same body for the same reason.
-    if record.size.is_none() || ctx.opaque.contains(&record.name) {
+    if !record.defined || record.size.is_none() || ctx.opaque.contains(&record.name) {
         return Some(format!("struct {} {{}}", record.name));
     }
     let mut body = String::new();

@@ -248,6 +248,7 @@ fn record(cursor: CXCursor, named: &str, union: bool) -> CStruct {
     let ty = unsafe { clang::clang_getCursorType(cursor) };
     let size = unsafe { clang::clang_Type_getSizeOf(ty) };
     let align = unsafe { clang::clang_Type_getAlignOf(ty) };
+    let defined = unsafe { clang::clang_isCursorDefinition(cursor) } != 0;
     let mut fields: Vec<CField> = Vec::new();
     unsafe {
         clang::clang_visitChildren(
@@ -259,6 +260,7 @@ fn record(cursor: CXCursor, named: &str, union: bool) -> CStruct {
     CStruct {
         name: named.to_string(),
         union,
+        defined,
         size: if size < 0 { None } else { Some(size as u64) },
         align: if align < 0 { None } else { Some(align as u64) },
         fields,
@@ -970,12 +972,22 @@ fn bare(header: &str) -> Diagnostic {
 fn dedup(decls: Vec<CDecl>) -> Vec<CDecl> {
     let mut out: Vec<CDecl> = Vec::with_capacity(decls.len());
     for decl in decls {
-        let clash = out.iter().any(|other| {
-            std::mem::discriminant(other) == std::mem::discriminant(&decl)
+        let held = out.iter_mut().find(|other| {
+            std::mem::discriminant(*other) == std::mem::discriminant(&decl)
                 && other.name() == decl.name()
         });
-        if !clash {
+        let Some(held) = held else {
             out.push(decl);
+            continue;
+        };
+        // A tag the header wrote twice arrives twice, and the first visit is
+        // not always the one with the body: `typedef struct node node;` (and
+        // any first use of a tag defined lower down) names the record before
+        // clang has read its fields. The body wins wherever it is found.
+        if let (CDecl::Struct(held), CDecl::Struct(coming)) = (held, &decl) {
+            if coming.defined && !held.defined {
+                *held = coming.clone();
+            }
         }
     }
     out
