@@ -29,6 +29,12 @@ pub struct Imports {
     /// its declarations are the top of the program — and every other package
     /// arrives as a namespace under its own word.
     home: BTreeMap<u32, (String, String)>,
+    /// Packages filed under a word other than the one they answer to. Two
+    /// packages whose names end alike answer to one word, and an import that
+    /// wrote another word for one of them is how they are told apart: that
+    /// word is where the aliased package's names are filed, and every file
+    /// reaches it there, however it wrote the word.
+    filed: BTreeMap<String, String>,
 }
 
 impl Imports {
@@ -89,13 +95,31 @@ impl Imports {
             .is_some_and(|(own, _)| own == word)
     }
 
+    /// The build files `package` under `word` rather than under the word it
+    /// answers to. The driver settles this once per package, when it knows
+    /// every word every import wrote.
+    pub fn filed_as(&mut self, package: &str, word: &str) {
+        self.filed
+            .insert(package.to_string(), word.to_string());
+    }
+
+    /// The word `package`'s names are filed under: the word an import wrote
+    /// when two packages answer to the same one, and otherwise the word the
+    /// package answers to.
+    pub fn filed_word(&self, package: &str) -> String {
+        self.filed
+            .get(package)
+            .cloned()
+            .unwrap_or_else(|| own_word(package).to_string())
+    }
+
     /// What a name written `word` at `at` is filed under, when `word` is one of
     /// this file's package words and not already the right one. An empty answer
     /// means the file's own package, whose names are not filed under a word.
     pub fn settled(&self, at: Span, word: &str) -> Option<String> {
         let found = match self.home.get(&at.file.0) {
             Some((own, filed_under)) if own == word => filed_under.clone(),
-            _ => own_word(self.package_of(at, word)?).to_string(),
+            _ => self.filed_word(self.package_of(at, word)?),
         };
         (found != word).then_some(found)
     }
@@ -169,6 +193,32 @@ mod tests {
             reaches.settled(at(1), "strings"),
             None,
             "a package reaching its own members says its own word, which is where they are"
+        );
+    }
+
+    #[test]
+    fn two_packages_alike_are_told_apart_by_the_word_an_import_wrote() {
+        let mut reaches = Imports::default();
+        reaches.hold("north.overlay");
+        reaches.hold("south.overlay");
+        reaches.filed_as("north.overlay", "face");
+        reaches.write(FileId(0), "face", "north.overlay");
+        reaches.write(FileId(0), "overlay", "south.overlay");
+        assert_eq!(
+            reaches.settled(at(0), "face"),
+            None,
+            "`face` already says where `north.overlay` is filed; nothing to settle"
+        );
+        assert_eq!(
+            reaches.settled(at(0), "overlay"),
+            None,
+            "`overlay` is `south.overlay`, which keeps its own word"
+        );
+        reaches.write(FileId(1), "look", "north.overlay");
+        assert_eq!(
+            reaches.settled(at(1), "look").as_deref(),
+            Some("face"),
+            "a file that wrote a third word still reaches the one word it is filed under"
         );
     }
 

@@ -1,0 +1,12 @@
+//@deps _packages
+//@expect-error E0111
+//@stderr `north.overlay` is reached under `face` and `look`
+package main
+
+import south.overlay
+import north.overlay as face
+import speak
+
+fn main() {
+    println($"{overlay.here()} {face.here()} {speak.mine()}")
+}

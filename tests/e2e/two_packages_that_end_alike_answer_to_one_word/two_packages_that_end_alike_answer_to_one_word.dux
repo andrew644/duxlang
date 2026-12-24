@@ -1,0 +1,11 @@
+//@deps _packages
+//@expect-error E0111
+//@stderr two packages answer to `overlay`
+package main
+
+import north.overlay
+import south.overlay
+
+fn main() {
+    println("no word for both")
+}

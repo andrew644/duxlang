@@ -1,0 +1,10 @@
+//@deps _packages
+//@stderr_empty
+package main
+
+import south.overlay
+import north.overlay as face
+
+fn main() {
+    println($"{overlay.here()} {face.here()}")
+}

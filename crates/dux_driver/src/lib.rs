@@ -9,7 +9,7 @@ pub mod manifest;
 
 use dux_source::{FileId, Span};
 pub use manifest::{find_manifest, parse_manifest, Manifest};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 pub use dux_codegen::BoundsCheck;
@@ -855,8 +855,11 @@ fn same_file(one: &Path, other: &Path) -> bool {
 
 /// The package every import names, and every package those import, each one
 /// arrived as the namespace the import wrote. A package two files import is
-/// read once, which is also what stops a cycle; a package imported twice under
-/// two names arrives twice, because the program asked for two words for it.
+/// read once, which is also what stops a cycle; a package reached under two
+/// words arrives once and both words reach it. Two packages whose names end
+/// alike answer to one word, and an import that wrote another word for one of
+/// them is how they are told apart: that package arrives under the word its
+/// imports wrote, and every file reaches it there.
 fn load_packages(
     build: &Build,
     entry: &str,
@@ -872,10 +875,15 @@ fn load_packages(
         .cloned()
         .map(|import| (import, entry.to_string()))
         .collect();
-    let mut held: HashMap<String, Vec<Decl>> = HashMap::new();
-    let mut bound: HashSet<(String, String)> = HashSet::new();
-    let mut delivered: HashMap<String, (String, Span)> = HashMap::new();
-    let mut namespaces = Vec::new();
+    struct Arrival {
+        bindings: BTreeMap<String, Span>,
+        first: (String, Span),
+        decls: Vec<Decl>,
+        rooms: Vec<FileId>,
+        read: bool,
+    }
+    let mut arrivals: BTreeMap<String, Arrival> = BTreeMap::new();
+    let mut missing: HashSet<String> = HashSet::new();
     while let Some((import, importer)) = queue.pop_front() {
         if import.package == importer {
             diagnostics.push(
@@ -893,66 +901,142 @@ fn load_packages(
         // stands for is one this build holds, which is what tells a package
         // the file never imported from a name that answers nothing.
         reaches.write(import.span.file, &binding, &import.package);
-        if bound.contains(&(import.package.clone(), binding.clone())) {
+        let arrival = arrivals
+            .entry(import.package.clone())
+            .or_insert_with(|| Arrival {
+                bindings: BTreeMap::new(),
+                first: (binding.clone(), import.span),
+                decls: Vec::new(),
+                rooms: Vec::new(),
+                read: false,
+            });
+        arrival.bindings.entry(binding).or_insert(import.span);
+        if arrival.read || missing.contains(&import.package) {
             continue;
         }
-        bound.insert((import.package.clone(), binding.clone()));
-        let decls = match held.get(&import.package) {
-            Some(already) => already.clone(),
-            None => {
-                let Some(mut package) = build.read(&import.package, sources, diagnostics) else {
-                    diagnostics.push(missing_package(build, &import));
-                    continue;
-                };
-                diagnostics.extend(package.pending.drain(..));
-                reaches.hold(&import.package);
-                let mut decls = Vec::new();
-                for file in &mut package.files {
-                    reaches.home_of(
-                        file.file,
-                        &import.package,
-                        dux_ast::own_word(&import.package),
-                    );
-                    diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
-                    *highest = (*highest).max(highest_closure(&file.program));
-                    for nested in file.program.imports.iter().cloned() {
-                        queue.push_back((nested, import.package.clone()));
-                    }
-                    decls.append(&mut file.program.decls);
-                }
-                held.insert(import.package.clone(), decls.clone());
-                decls
-            }
+        let Some(mut package) = build.read(&import.package, sources, diagnostics) else {
+            missing.insert(import.package.clone());
+            diagnostics.push(missing_package(build, &import));
+            continue;
         };
-        // The package arrives under its own word, once however many files
-        // reached it. Two packages whose names end alike would be written
-        // under one word, which is what they were not told.
-        let own = dux_ast::own_word(&import.package).to_string();
-        if let Some((other, first)) = delivered.get(&own) {
-            if *other != import.package {
+        arrival.read = true;
+        diagnostics.extend(package.pending.drain(..));
+        reaches.hold(&import.package);
+        for file in &mut package.files {
+            arrival.rooms.push(file.file);
+            diagnostics.extend(lift_the_closures_from(*highest, &mut file.program));
+            *highest = (*highest).max(highest_closure(&file.program));
+            for nested in file.program.imports.iter().cloned() {
+                queue.push_back((nested, import.package.clone()));
+            }
+            arrival.decls.append(&mut file.program.decls);
+        }
+    }
+    // Every package arrives under its own word, once however many files
+    // reached it and however they wrote the word. Two packages whose names
+    // end alike answer to one word, and the word an import wrote for one of
+    // them is what tells them apart: it arrives under the word its imports
+    // wrote, and every file reaches it there. A package every file reached
+    // under its own word keeps that word, and two such packages have no word
+    // between them — that is what they were not told.
+    let mut answer: BTreeMap<String, String> = BTreeMap::new();
+    let mut ending: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (package, arrived) in arrivals.iter().filter(|(_, arrival)| arrival.read) {
+        let _ = arrived;
+        ending
+            .entry(dux_ast::own_word(package).to_string())
+            .or_default()
+            .push(package.clone());
+    }
+    for (word, group) in ending {
+        if group.len() == 1 {
+            answer.insert(group[0].clone(), word);
+            continue;
+        }
+        let mut claimants: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for package in group {
+            let bindings = &arrivals[&package].bindings;
+            let claim = if bindings.contains_key(&word) {
+                word.clone()
+            } else {
+                if bindings.len() > 1 {
+                    let mut wrote = bindings.iter();
+                    let (one, at_one) = wrote.next().expect("a package reached, reached somewhere");
+                    let (two, at_two) = wrote.next().expect("two words were written");
+                    diagnostics.push(
+                        Diagnostic::error(
+                            code::DUPLICATE_DEFINITION,
+                            format!("`{package}` is reached under `{one}` and `{two}`"),
+                        )
+                        .with_span(*at_two)
+                        .with_label("this file wrote another word for it")
+                        .with_related(*at_one, "the first word was written here")
+                        .with_help(
+                            "a package that shares its word with another must be reached \
+                             under one word in every file",
+                        ),
+                    );
+                }
+                bindings
+                    .keys()
+                    .next()
+                    .cloned()
+                    .unwrap_or_else(|| word.clone())
+            };
+            claimants.entry(claim).or_default().push(package);
+        }
+        for (claim, wanted) in claimants {
+            if wanted.len() == 1 {
+                answer.insert(wanted[0].clone(), claim);
+                continue;
+            }
+            let (first, _) = wanted.split_first().expect("two packages wanted a word");
+            let first_span = arrivals[first]
+                .bindings
+                .get(&claim)
+                .copied()
+                .unwrap_or(arrivals[first].first.1);
+            for package in wanted[1..].iter() {
                 diagnostics.push(
                     Diagnostic::error(
                         code::DUPLICATE_DEFINITION,
-                        format!("two packages answer to `{own}`"),
+                        format!("two packages answer to `{claim}`"),
                     )
-                    .with_span(import.span)
-                    .with_label(format!("`{}` reaches here under `{own}`", import.package))
-                    .with_related(*first, format!("`{other}` was imported here first"))
+                    .with_span(
+                        arrivals[package]
+                            .bindings
+                            .get(&claim)
+                            .copied()
+                            .unwrap_or(arrivals[package].first.1),
+                    )
+                    .with_label(format!("`{package}` reaches here under `{claim}`"))
+                    .with_related(
+                        first_span,
+                        format!("`{first}` was imported here first"),
+                    )
                     .with_help("write one of them under another word with `import .. as name`"),
                 );
             }
-            continue;
         }
-        delivered.insert(own.clone(), (import.package.clone(), import.span));
+    }
+    let mut namespaces = Vec::new();
+    for (package, arrival) in arrivals.iter_mut().filter(|(_, arrival)| arrival.read) {
+        let Some(word) = answer.get(package) else {
+            continue;
+        };
+        reaches.filed_as(package, word);
+        for file in &arrival.rooms {
+            reaches.home_of(*file, package, word);
+        }
         namespaces.push(Decl::Namespace(NamespaceDecl {
             setup: Vec::new(),
             private: false,
             name: Ident {
-                name: own,
-                span: import.span,
+                name: word.clone(),
+                span: arrival.first.1,
             },
-            decls,
-            span: import.span,
+            decls: std::mem::take(&mut arrival.decls),
+            span: arrival.first.1,
         }));
     }
     namespaces

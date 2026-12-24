@@ -1,0 +1,7 @@
+package speak
+
+import north.overlay as look
+
+fn mine() -> string {
+    return look.here()
+}
