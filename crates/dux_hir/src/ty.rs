@@ -935,6 +935,11 @@ pub(crate) struct Checker<'a> {
     functions: HashMap<String, Signature>,
     methods: HashMap<(String, String), Signature>,
     structs: HashMap<String, Vec<(String, Type)>>,
+    /// The package each declared struct lives in. A field's type is written
+    /// where the struct is, so reading it back needs that home: a `[]Field`
+    /// on a foreign record names the foreign package's `Field`, not the
+    /// checker's current one.
+    struct_homes: HashMap<String, String>,
     /// The fields written with a default, by record: a record value may leave
     /// such a field out, and the default stands for it.
     record_defaults: HashMap<String, Vec<String>>,
@@ -1016,6 +1021,7 @@ impl<'a> Checker<'a> {
             functions: HashMap::new(),
             methods: HashMap::new(),
             structs: HashMap::new(),
+            struct_homes: HashMap::new(),
             record_defaults: HashMap::new(),
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
@@ -1066,6 +1072,8 @@ impl<'a> Checker<'a> {
                         .map(|field| (field.name.name.clone(), field.ty.clone()))
                         .collect();
                     let name = named(&decl.name.name);
+                    self.struct_homes
+                        .insert(name.clone(), scoped.home.to_string());
                     if decl.type_params.is_empty() {
                         let defaults: Vec<String> = decl
                             .fields
@@ -1262,6 +1270,18 @@ impl<'a> Checker<'a> {
         self.resolve_type_in(ty, 0, instantiation)
     }
 
+    /// A field's declared type, read under the home of the struct that
+    /// wrote it. Names inside the field mean what they meant where the
+    /// struct was declared.
+    fn resolve_field(&mut self, owner: &str, ty: &Type) -> Ty {
+        let home = self.struct_homes.get(owner).cloned().unwrap_or_default();
+        let saved = std::mem::take(&mut self.home);
+        self.home = home;
+        let resolved = self.resolve_type(ty);
+        self.home = saved;
+        resolved
+    }
+
     /// A source type, with the enclosing enum's parameters replaced by the
     /// arguments of an instantiation. A parameter name is only a type while
     /// that substitution is in hand, which is why it travels as a binding.
@@ -1427,7 +1447,7 @@ impl<'a> Checker<'a> {
                 .map(|(_, ty)| ty.clone());
             match declared {
                 Some(declared) => {
-                    let want = self.resolve_type(&declared);
+                    let want = self.resolve_field(name, &declared);
                     if want == Ty::Opaque {
                         let _ = self.infer(value);
                     } else {
@@ -4550,7 +4570,7 @@ impl<'a> Checker<'a> {
                         Some(fields) => match fields.iter().find(|(known, _)| known == &field.name)
                         {
                             Some((_, ty)) => {
-                                let ty = self.resolve_type(ty);
+                                let ty = self.resolve_field(name, ty);
                                 self.expect(value, &ty);
                             }
                             None => {
@@ -4724,7 +4744,7 @@ impl<'a> Checker<'a> {
                         .cloned()
                         .zip(args.iter().cloned())
                         .collect();
-                    let ty = self.resolve_type(&declared);
+                    let ty = self.resolve_field(name, &declared);
                     self.instantiation = saved;
                     return ty;
                 }
@@ -4733,10 +4753,19 @@ impl<'a> Checker<'a> {
             return Ty::Opaque;
         }
         if let Ty::Struct(name) = base {
-            if let Some(fields) = self.structs.get(name) {
-                if let Some((_, ty)) = fields.iter().find(|(known, _)| known == field) {
-                    return self.resolve_type(ty);
-                }
+            let declared = self
+                .structs
+                .get(name)
+                .and_then(|fields| {
+                    fields
+                        .iter()
+                        .find(|(known, _)| known == field)
+                        .map(|(_, ty)| ty.clone())
+                });
+            if let Some(declared) = declared {
+                return self.resolve_field(name, &declared);
+            }
+            if self.structs.contains_key(name) {
                 self.missing_field(name, field, span);
             }
         }

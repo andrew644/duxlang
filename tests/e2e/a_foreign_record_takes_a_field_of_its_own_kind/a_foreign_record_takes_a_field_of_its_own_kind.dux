@@ -1,0 +1,18 @@
+//@deps _packages
+//@stderr_empty
+package main
+
+// A record from another package declares a field whose type is another of
+// that package's records, named bare where it was written. The reader owes
+// that field the package it lives in, not the reader's own.
+
+import cases.keep
+
+fn main() {
+    nails := makes(keep.Nail, 2)
+    nails[0] = keep.Nail { x: 1 }
+    nails[1] = keep.Nail { x: 2 }
+    panel := keep.Panel { nails: nails }
+    println($"{keep.held(&panel)}")
+    free(nails)
+}

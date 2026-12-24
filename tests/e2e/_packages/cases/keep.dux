@@ -1,0 +1,13 @@
+package cases.keep
+
+struct Nail {
+    x: u32,
+}
+
+struct Panel {
+    nails: []Nail,
+}
+
+fn held(panel: *Panel) -> usize {
+    return (*panel).nails.len()
+}
