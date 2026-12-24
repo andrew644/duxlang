@@ -114,10 +114,12 @@ fn write(path: string, text: string) -> bool {
     return seen == text.len()
 }
 
-// Two names, one path. A slash between them is added only when neither
-// side already carries one. Owned unless a side is empty and the other is
-// answered as it stands — one block when there is a path to build, because
-// the bytes go through a buffer and not through `+` and its temporaries.
+// Two names, one path. A slash between one and two is added only when
+// neither side already carries one. Owned unless a side is empty and the
+// other is answered as it stands: the block is one byte longer than the
+// path it holds, and the zero past the last byte is what lets `fopen` read
+// the path back — a `string` that a buffer built has no terminator of its
+// own, and a path that C reads past is a path that does not open.
 fn join(one: string, two: string) -> string {
     if one.len() == 0 {
         return two
@@ -125,13 +127,45 @@ fn join(one: string, two: string) -> string {
     if two.len() == 0 {
         return one
     }
-    book := strings.Buffer.new()
-    book.push(one)
+    gap: usize = 0
     if one[one.len() - 1] != SLASH && two[0] != SLASH {
-        book.push_byte(SLASH)
+        gap = 1
     }
-    book.push(two)
-    return book.text()
+    room := makes(u8, one.len() + two.len() + gap + 1)
+    at: usize = 0
+    for at < one.len() {
+        room[at] = one[at]
+        at += 1
+    }
+    if gap > 0 {
+        room[at] = SLASH
+        at += 1
+    }
+    step: usize = 0
+    for step < two.len() {
+        room[at + step] = two[step]
+        step += 1
+    }
+    return room[0..(at + two.len())] as string
+}
+
+// Owned: the path up to its last separator, without the separator — the
+// directory a name sits in, in a block of its own with a zero past the last
+// byte, so the answer is a path `fopen` can read. A path with no separator
+// has nothing in front of the name and answers "" — and even that is a block
+// of its own, so one `free` closes every answer `dir` gives.
+fn dir(path: string) -> string {
+    where: usize = 0
+    if Some(at) := last_slash(path) {
+        where = at
+    }
+    room := makes(u8, where + 1)
+    step: usize = 0
+    for step < where {
+        room[step] = path[step]
+        step += 1
+    }
+    return room[0..where] as string
 }
 
 // The directory the program is working in, as C says it.
@@ -290,16 +324,6 @@ fn last_slash(path: string) -> Option<usize> {
         }
     }
     return None
-}
-
-// View: the path up to its last separator, without the separator — the
-// directory a name sits in. A path with no separator has nothing in front
-// of the name and answers "".
-fn dir(path: string) -> string {
-    if Some(at) := last_slash(path) {
-        return path[0..at]
-    }
-    return ""
 }
 
 // View: the path after its last separator — the name itself. A path with no

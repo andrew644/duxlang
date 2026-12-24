@@ -8,8 +8,10 @@ import std.fs
 // keeps.
 
 fn show(path: string) {
+    in_front := fs.dir(path)
     println($"[{path}] dir=[{}] base=[{}] stem=[{}] ext=[{}]",
-            fs.dir(path), fs.base(path), fs.stem(path), fs.extension(path))
+            in_front, fs.base(path), fs.stem(path), fs.extension(path))
+    free(in_front)
 }
 
 fn main() {

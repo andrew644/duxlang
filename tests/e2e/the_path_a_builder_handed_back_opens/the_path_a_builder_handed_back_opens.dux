@@ -1,0 +1,32 @@
+//@stderr_empty
+package main
+
+// A path a builder handed back — `join`, or `dir` of a longer path — is one
+// `fopen` reads to its end: the block carries the zero past its last byte,
+// which a `string` a buffer built does not have on its own.
+
+import std.fs
+
+fn main() {
+    bin := fs.join("/tmp", "dux_path_opens_check.bin")
+    paint := makes(u8, 5)
+    paint[0] = 65
+    paint[4] = 90
+    println($"wrote={}", fs.write_bytes(bin, paint))
+    back := fs.read_bytes(bin)
+    if Some(more) := back {
+        println($"bytes={} first={} last={}", more.len(), more[0], more[4])
+        free(more)
+    }
+    in_front := fs.dir("/tmp/dux_path_opens_check.bin")
+    deeper := fs.join(in_front, "dux_path_opens_check.bin")
+    again := fs.read_bytes(deeper)
+    if Some(more) := again {
+        println($"again={} last={}", more.len(), more[4])
+        free(more)
+    }
+    free(in_front)
+    free(deeper)
+    free(bin)
+    free(paint)
+}
