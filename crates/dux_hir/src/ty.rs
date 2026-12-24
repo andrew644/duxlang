@@ -940,6 +940,10 @@ pub(crate) struct Checker<'a> {
     /// on a foreign record names the foreign package's `Field`, not the
     /// checker's current one.
     struct_homes: HashMap<String, String>,
+    /// The homes of `c_import` namespaces. A C record's fields are read as
+    /// pointers and words, loose by design; the home rule belongs to Dux
+    /// records only.
+    c_homes: Vec<String>,
     /// The fields written with a default, by record: a record value may leave
     /// such a field out, and the default stands for it.
     record_defaults: HashMap<String, Vec<String>>,
@@ -1022,6 +1026,7 @@ impl<'a> Checker<'a> {
             methods: HashMap::new(),
             structs: HashMap::new(),
             struct_homes: HashMap::new(),
+            c_homes: Vec::new(),
             record_defaults: HashMap::new(),
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
@@ -1063,6 +1068,12 @@ impl<'a> Checker<'a> {
         for scoped in self.program.scoped() {
             self.home = scoped.home.clone();
             let decl = scoped.decl;
+            if let Decl::Namespace(module) = decl {
+                if !module.setup.is_empty() {
+                    self.c_homes
+                        .push(format!("{}{}.", scoped.home, module.name.name));
+                }
+            }
             let named = |name: &str| format!("{}{}", scoped.home, name);
             match decl {
                 Decl::Struct(decl) => {
@@ -1275,6 +1286,13 @@ impl<'a> Checker<'a> {
     /// struct was declared.
     fn resolve_field(&mut self, owner: &str, ty: &Type) -> Ty {
         let home = self.struct_homes.get(owner).cloned().unwrap_or_default();
+        if self
+            .c_homes
+            .iter()
+            .any(|prefix| home.starts_with(prefix.as_str()))
+        {
+            return self.resolve_type(ty);
+        }
         let saved = std::mem::take(&mut self.home);
         self.home = home;
         let resolved = self.resolve_type(ty);
@@ -5129,6 +5147,26 @@ impl<'a> Checker<'a> {
                     let key = (type_name.clone(), name.name.clone());
                     if let Some(generic) = self.generic_methods.get(&key).cloned() {
                         return self.generic_method(&base, &key, &generic, args, span);
+                    }
+                }
+                // `math.Mat4.identity()`: a static read through the module the
+                // record lives in. The record's name carries its module, so
+                // the method is the same pair a call at home would find.
+                if !qualifier.is_empty() && written.is_empty() {
+                    let owner = format!("{qualifier}.{type_name}");
+                    if self.structs.contains_key(&owner) || self.generic_structs.contains_key(&owner) {
+                        let key = (owner.clone(), name.name.clone());
+                        if let Some(generic) = self.generic_methods.get(&key).cloned() {
+                            let stood = if generic.params.is_empty() {
+                                Ty::Struct(owner.clone())
+                            } else {
+                                Ty::Opaque
+                            };
+                            return self.generic_method(&stood, &key, &generic, args, span);
+                        }
+                        if let Some(signature) = self.methods.get(&key).cloned() {
+                            return self.call_signature(&signature, args, span);
+                        }
                     }
                 }
             }
