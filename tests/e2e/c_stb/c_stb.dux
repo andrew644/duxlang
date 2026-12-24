@@ -7,7 +7,7 @@ package main
 // back through the same pointer door the C documentation describes.
 
 c_import stb {
-    include: "stb_image.h",
+    include: "stb/stb_image.h",
     flag: "-DSTB_IMAGE_IMPLEMENTATION",
     link: "m",
 }

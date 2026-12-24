@@ -28,7 +28,7 @@ c_import gl {
 // Header-only library: the define selects the one translation unit that emits
 // the definitions, exactly as it does in C.
 c_import stb {
-    include: "stb_image.h",
+    include: "stb/stb_image.h",
     flag: "-DSTB_IMAGE_IMPLEMENTATION",
 }
 
