@@ -1,0 +1,19 @@
+//@stderr_empty
+// A pointer cast is a value, not a place: calling `offset` on the cast
+// expression itself used to read the pointee's bytes as the pointer and
+// fall over. The slot standing for a pointer value must hold the pointer,
+// not what it points at.
+
+package main
+
+struct Word {
+    b: [i32, 4],
+}
+
+fn main() {
+    w := Word { b: [0, 0, 0, 0] }
+    at := &w as rawptr
+    *((at as *f32).offset(1)) = 2.5
+    room := at as *f32
+    println("{}", room[1])
+}

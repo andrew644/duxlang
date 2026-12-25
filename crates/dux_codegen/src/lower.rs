@@ -11987,10 +11987,16 @@ impl Emitter {
     /// through an address, so a receiver a call built — a string or a view,
     /// which live in registers — gets a place of its own to stand in.
     fn materialize(&mut self, value: Typed, name: &str) -> Option<PointerValue<'static>> {
-        if let Some(at) = value.pointer_value() {
-            return Some(at);
-        }
+        // A pointer value *is* an address; it does not *live* at one. The
+        // short cut below is for values whose representation is the address
+        // of the value itself — records and arrays. For a pointer, the slot
+        // must be a place standing for the pointer, holding its bits.
         let ty = value.ty;
+        if !matches!(ty, DuxType::Pointer(_) | DuxType::Ptr) {
+            if let Some(at) = value.pointer_value() {
+                return Some(at);
+            }
+        }
         let slot = self.alloca(ty, name);
         let _ = self.builder.build_store(slot, value.basic()?);
         Some(slot)
