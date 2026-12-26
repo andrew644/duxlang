@@ -1,0 +1,13 @@
+//@deps _packages
+package main
+import voices.alpha
+import voices.beta
+//@stderr_empty
+
+// Two packages may name their `c_import` the same word. The doorways the
+// translation units hand out are named by the whole path, not the word,
+// so one header's `static inline` and another's never link as one symbol.
+
+fn main() {
+    println($"{} {}", alpha.shared.a_twice(2), beta.shared.b_twice(3))
+}

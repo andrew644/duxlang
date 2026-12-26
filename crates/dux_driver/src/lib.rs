@@ -1988,8 +1988,12 @@ fn fill_module(
             Err(failure) => diagnostics.extend(failure),
         }
     }
-    let namespace = module.name.name.as_str();
-    let (text, unspellable, mut crossed) = dux_cinterop::spell_report(namespace, &declarations);
+    // The doorway's prefix is built from the whole spelled path, not the
+    // block's one word: two packages may name their namespaces the same
+    // word, and a wrapper two translation units both define is one symbol
+    // twice at link time.
+    let mangle = format!("{spelled}{}", module.name.name).replace('.', "_");
+    let (text, unspellable, mut crossed) = dux_cinterop::spell_report(&mangle, &declarations);
     missed.extend(unspellable);
     missed.sort_by(|one, other| one.name.cmp(&other.name));
     missed.dedup();
@@ -2007,7 +2011,7 @@ fn fill_module(
     diagnostics.extend(parsed.diagnostics);
     module.decls = parsed.program.decls;
     units.push(CUnit {
-        source: dux_cinterop::c_source(namespace, &headers, &defines, &declarations),
+        source: dux_cinterop::c_source(&mangle, &headers, &defines, &declarations),
         headers,
         flags,
         include_paths,

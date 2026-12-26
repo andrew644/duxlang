@@ -1,0 +1,5 @@
+package voices.alpha
+
+c_import shared {
+    include: "tone_a.h",
+}

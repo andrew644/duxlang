@@ -1,0 +1,5 @@
+package voices.beta
+
+c_import shared {
+    include: "tone_b.h",
+}
