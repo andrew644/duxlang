@@ -53,17 +53,36 @@ fn spell_with(
     for decl in decls {
         match decl {
             CDecl::Function(function) => {
+                // C keeps functions in a namespace of their own, so `struct
+                // stat` and `stat` coexist there. Dux has one name space, and
+                // the record is what other declarations point at: the
+                // function steps aside and says so.
+                if emitted.contains(&function.name) {
+                    missed.push(crate::Skipped {
+                        name: function.name.clone(),
+                        reason: "a name of this shape already crossed as a type".to_string(),
+                    });
+                    continue;
+                }
                 externals.push(function);
                 emitted.insert(function.name.clone());
             }
             CDecl::Struct(record) if record.union => {
+                let nameable =
+                    is_plain_name(&record.name) || anon_named(&record.name).is_some();
                 if let Some(text) = union_body(&ctx, record) {
-                    if is_plain_name(&record.name) {
-                        keep(&mut emitted, &mut types, record.name.clone(), text);
+                    if nameable {
+                        keep_record(
+                            &mut emitted,
+                            &mut types,
+                            missed,
+                            shown(&ctx, &record.name),
+                            text,
+                        );
                     }
                     continue;
                 }
-                if !is_plain_name(&record.name) {
+                if !nameable {
                     missed.push(crate::Skipped {
                         name: record.name.clone(),
                         reason: "anonymous records stay unnamed".to_string(),
@@ -76,8 +95,8 @@ fn spell_with(
                 keep(
                     &mut emitted,
                     &mut types,
-                    record.name.clone(),
-                    format!("struct {} {{}}", record.name),
+                    shown(&ctx, &record.name),
+                    opaque_body(&record.name, record),
                 );
                 missed.push(crate::Skipped {
                     name: record.name.clone(),
@@ -96,7 +115,13 @@ fn spell_with(
                     });
                 }
                 if let Some(text) = spell_struct(&ctx, record) {
-                    keep(&mut emitted, &mut types, record.name.clone(), text);
+                    keep_record(
+                        &mut emitted,
+                        &mut types,
+                        missed,
+                        shown(&ctx, &record.name),
+                        text,
+                    );
                 } else if !ctx.opaque.contains(&record.name) {
                     missed.push(crate::Skipped {
                         name: record.name.clone(),
@@ -153,7 +178,7 @@ fn spell_with(
                                 &mut globals,
                                 global.name.clone(),
                                 format!("#[c_name(\"{}\")] global {named}: {text}", global.name),
-                            )
+                            );
                         }
                         Err(reason) => missed.push(crate::Skipped {
                             name: global.name.clone(),
@@ -320,9 +345,29 @@ fn keep(
     sink: &mut Vec<(String, String)>,
     named: String,
     text: String,
-) {
+) -> bool {
     if emitted.insert(named.clone()) {
         sink.push((named, text));
+        return true;
+    }
+    false
+}
+
+/// A record whose name a function already took: C gives them separate
+/// namespaces, Dux does not, and the record is the one that has to say it
+/// stayed behind — a field that points at it names the omission.
+fn keep_record(
+    emitted: &mut std::collections::HashSet<String>,
+    types: &mut Vec<(String, String)>,
+    missed: &mut Vec<crate::Skipped>,
+    named: String,
+    text: String,
+) {
+    if !keep(emitted, types, named.clone(), text) {
+        missed.push(crate::Skipped {
+            name: named,
+            reason: "a function of this name crossed first: Dux keeps one".to_string(),
+        });
     }
 }
 
@@ -467,6 +512,31 @@ fn is_plain_name(name: &str) -> bool {
         && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// The name clang wrote for a record declared without one — `struct
+/// (unnamed at header.h:5416:5)`. C lets these hide inside other records;
+/// Dux names every record, and the position clang recorded becomes the
+/// name: stable for one place in one header, unique across the namespace.
+fn anon_named(raw: &str) -> Option<String> {
+    let at = raw
+        .strip_prefix("struct (unnamed at ")
+        .or_else(|| raw.strip_prefix("union (unnamed at "))?
+        .strip_suffix(')')?;
+    let place: String = at
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    Some(format!("unnamed_{place}"))
+}
+
+/// The name a record is shown under: its own when it has one, the
+/// position-name when it does not.
+fn shown(ctx: &Ctx, raw: &str) -> String {
+    ctx.anon
+        .get(raw)
+        .cloned()
+        .unwrap_or_else(|| raw.to_string())
+}
+
 fn record_crosses(
     ctx: &Ctx,
     name: &str,
@@ -550,10 +620,33 @@ fn union_storage(size: u64, align: u64) -> Option<(&'static str, u64)> {
 /// `as_<member>` accessor per member that reinterprets the storage. The
 /// layout is clang's, read from the union itself rather than rebuilt from
 /// the members, so the record is the C bytes whatever they hold.
+/// The body of a record the table cannot write field by field. Where
+/// clang could size it, the name crosses holding those bytes: `make` of
+/// the Dux side then hands out a box the C side may actually fill, and
+/// only the field names are missing, not the room. A forward declaration
+/// keeps the empty promise instead — nobody knows its size.
+fn opaque_body(named: &str, record: &CStruct) -> String {
+    match (record.defined, record.size, record.align) {
+        (true, Some(size), Some(align)) => {
+            let promise = if align > 1 {
+                format!("#[align({align})] ")
+            } else {
+                String::new()
+            };
+            format!("{promise}struct {named} {{\n    __dux_bytes: [u8, {size}],\n}}")
+        }
+        _ => format!("struct {named} {{}}"),
+    }
+}
+
 fn union_body(ctx: &Ctx, record: &CStruct) -> Option<String> {
-    if !record.union || !is_plain_name(&record.name) || record.fields.is_empty() {
+    if !record.union || record.fields.is_empty() {
         return None;
     }
+    if !is_plain_name(&record.name) && anon_named(&record.name).is_none() {
+        return None;
+    }
+    let named = shown(ctx, &record.name);
     let (unit, count) = union_storage(record.size?, record.align?)?;
     let mut accessors = String::new();
     for member in &record.fields {
@@ -564,25 +657,25 @@ fn union_body(ctx: &Ctx, record: &CStruct) -> Option<String> {
         accessors.push_str(&format!(
             "\n    fn as_{}(self: *{}) -> *{ty} {{\n        __bits := self as rawptr\n        return __bits as *{ty}\n    }}\n",
             safe(&member.name),
-            record.name
+            named
         ));
     }
     Some(format!(
-        "struct {} {{\n    __dux_bytes: [{unit}, {count}],\n}}\n\nimpl {} {{\n{accessors}}}\n",
-        record.name, record.name
+        "struct {named} {{\n    __dux_bytes: [{unit}, {count}],\n}}\n\nimpl {named} {{\n{accessors}}}\n"
     ))
 }
 
 fn spell_struct(ctx: &Ctx, record: &CStruct) -> Option<String> {
-    if record.union || !is_plain_name(&record.name) {
+    if record.union || !(is_plain_name(&record.name) || anon_named(&record.name).is_some()) {
         return None;
     }
+    let named = shown(ctx, &record.name);
     // An opaque forward declaration gets an empty body. It exists only
     // behind a pointer; Dux needs the name to exist so `*FILE` can mean
     // something, and nobody may ask the body for its size. A record whose
     // fields cannot cross is given the same body for the same reason.
     if !record.defined || record.size.is_none() || ctx.opaque.contains(&record.name) {
-        return Some(format!("struct {} {{}}", record.name));
+        return Some(opaque_body(&shown(ctx, &record.name), record));
     }
     let mut body = String::new();
     let mut width = 0u64;
@@ -597,7 +690,7 @@ fn spell_struct(ctx: &Ctx, record: &CStruct) -> Option<String> {
     if width == 0 {
         return None;
     }
-    Some(format!("struct {} {{\n{body}}}", record.name))
+    Some(format!("struct {named} {{\n{body}}}"))
 }
 
 fn spell_function(ctx: &Ctx, function: &CFunction) -> Option<String> {
@@ -640,9 +733,11 @@ fn spell_macro(macro_value: &crate::CMacro) -> Option<String> {
                 safe(&macro_value.name)
             ))
         }
-        MacroValue::Float(value) => {
-            Some(format!("const {}: f64 = {value}", safe(&macro_value.name)))
-        }
+        MacroValue::Float(value) => Some(format!(
+            "const {}: f64 = {}",
+            safe(&macro_value.name),
+            spell_float(*value)?
+        )),
         MacroValue::Text(text) => Some(format!(
             "const {}: string = \"{}\"",
             safe(&macro_value.name),
@@ -774,13 +869,32 @@ fn macro_atom(peek: &mut MacroPieces<'_>, params: &[String]) -> Option<String> {
     } else {
         match crate::walk::literal(piece)? {
             MacroValue::Int(value) => Some(value.to_string()),
-            MacroValue::Float(value) if value.fract() == 0.0 && value.is_finite() => {
-                Some(format!("{value}.0"))
-            }
-            MacroValue::Float(value) => Some(format!("{value}")),
+            MacroValue::Float(value) => spell_float(value),
             MacroValue::Text(_) | MacroValue::Function { .. } => None,
         }
     }
+}
+
+/// Spell a float so the lexer reads it back as one. A big value written
+/// plain is all digits — `340282346600000000000000000000000000000` — and
+/// digits alone are an integer the widest type cannot hold, so the plain
+/// spelling gives way to an exponent with a decimal mantissa.
+fn spell_float(value: f64) -> Option<String> {
+    if !value.is_finite() {
+        return None;
+    }
+    let plain = format!("{value}");
+    if plain.contains('.') {
+        return Some(plain);
+    }
+    let exponential = format!("{value:e}");
+    let (mantissa, exponent) = exponential.split_once('e')?;
+    let mantissa = if mantissa.contains('.') {
+        mantissa.to_string()
+    } else {
+        format!("{mantissa}.0")
+    };
+    Some(format!("{mantissa}e{exponent}"))
 }
 
 /// The Dux spelling of a C type, or `None` when the table has no crossing
@@ -793,6 +907,9 @@ struct Ctx {
     records: std::collections::HashSet<String>,
     unions: std::collections::HashSet<String>,
     typedefs: std::collections::HashSet<String>,
+    /// Anonymous records by the name clang wrote for them, each mapped to
+    /// the position-name it is shown under.
+    anon: std::collections::HashMap<String, String>,
     /// Records a body cannot be written for: one of their fields holds a
     /// union, an anonymous record, or another record with the same trouble.
     /// They cross by name with an empty body, the promise `FILE` makes:
@@ -807,6 +924,7 @@ impl Ctx {
             records: std::collections::HashSet::new(),
             unions: std::collections::HashSet::new(),
             typedefs: std::collections::HashSet::new(),
+            anon: std::collections::HashMap::new(),
             opaque: std::collections::HashSet::new(),
         };
         for decl in decls {
@@ -817,6 +935,15 @@ impl Ctx {
                 }
                 CDecl::Struct(record) if record.union && is_plain_name(&record.name) => {
                     ctx.unions.insert(record.name.clone());
+                }
+                CDecl::Struct(record) if anon_named(&record.name).is_some() => {
+                    ctx.anon
+                        .insert(record.name.clone(), anon_named(&record.name).unwrap());
+                    if record.union {
+                        ctx.unions.insert(record.name.clone());
+                    } else {
+                        ctx.records.insert(record.name.clone());
+                    }
                 }
                 _ => {}
             }
@@ -834,7 +961,7 @@ impl Ctx {
         let mut underlying = std::collections::HashMap::new();
         for decl in decls {
             match decl {
-                CDecl::Struct(record) if is_plain_name(&record.name) => {
+                CDecl::Struct(record) if is_plain_name(&record.name) || ctx.anon.contains_key(&record.name) => {
                     bodies.insert(record.name.as_str(), record);
                 }
                 CDecl::Typedef(definition) => {
@@ -923,14 +1050,18 @@ fn spelling(ctx: &Ctx, ty: &CType) -> Option<String> {
             return Some(format!("Option<*{inner}>"));
         }
         CType::Struct(name) | CType::Union(name) => {
-            if !is_plain_name(name) {
-                return None;
-            }
             // The name means a record only where the record was written
             // down: a struct a macro named without ever declaring it has no
             // Dux body, and a pointer to one is the address it pretends to
-            // be — which is how a Vulkan handle crosses.
-            return ctx.has_record(ty).then(|| name.clone());
+            // be — which is how a Vulkan handle crosses. An anonymous one
+            // answers under its position-name.
+            if !ctx.has_record(ty) {
+                return None;
+            }
+            if !is_plain_name(name) {
+                return ctx.anon.get(name.as_str()).cloned();
+            }
+            return Some(name.clone());
         }
         CType::Enum(name) => {
             return spelling(ctx, ctx.enum_int(name)?);

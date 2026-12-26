@@ -150,8 +150,8 @@ fn the_mapping_table_crosses_what_it_promises() {
     assert!(text.contains("type time_like = c_long"), "{text}");
     assert!(text.contains("struct point {"), "{text}");
     assert!(
-        text.contains("struct bits {}"),
-        "a record with a bitfield crosses by name and keeps its body to itself:\n{text}"
+        text.contains("#[align(4)] struct bits {\n    __dux_bytes: [u8, 4],\n}"),
+        "a record with a bitfield crosses by name and holds its C size:\n{text}"
     );
     assert!(
         text.contains("struct score {"),
@@ -388,7 +388,7 @@ fn stdio_is_variadic_and_size_t_means_usize() {
         "`size_t` means `usize`; there is nothing left to say:\n{spelled}"
     );
     assert!(
-        spelled.contains("struct _IO_FILE {}"),
+        spelled.contains("struct _IO_FILE {"),
         "FILE crosses by name, the promise an opaque record makes:\n{spelled}"
     );
     assert!(

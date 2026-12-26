@@ -183,6 +183,65 @@ extern "C" fn visit(cursor: CXCursor, _parent: CXCursor, data: CXClientData) -> 
     if let Some(decl) = found {
         carry.seen.push(decl);
     }
+    if kind == clang::CXCursor_StructDecl || kind == clang::CXCursor_UnionDecl {
+        gather_anonymous(cursor, carry);
+    }
+    SKIP
+}
+
+/// A record written inside another record's field list has no cursor in
+/// the file's tree of its own — it hides in the field's type. C is content
+/// with that; Dux names every record, so these are read out by hand and
+/// pushed beside their host, named by the position clang recorded.
+fn gather_anonymous(host: CXCursor, carry: &mut Carry) {
+    let mut queue: Vec<CXCursor> = Vec::new();
+    fields_of(host, &mut queue);
+    while let Some(decl) = queue.pop() {
+        let ty = unsafe { clang::clang_getCursorType(decl) };
+        let written = string(unsafe { clang::clang_getTypeSpelling(ty) });
+        if written.is_empty() || carry.seen.iter().any(|seen| seen.name() == written) {
+            continue;
+        }
+        let union = unsafe { clang::clang_getCursorKind(decl) } == clang::CXCursor_UnionDecl;
+        carry.seen.push(CDecl::Struct(record(decl, &written, union)));
+        fields_of(decl, &mut queue);
+    }
+}
+
+/// The fields of a record cursor whose own type is an anonymous record:
+/// the ones whose bodies no other walk will read.
+fn fields_of(host: CXCursor, out: &mut Vec<CXCursor>) {
+    unsafe {
+        clang::clang_visitChildren(
+            host,
+            collect_anonymous_fields,
+            out as *mut Vec<CXCursor> as CXClientData,
+        );
+    }
+}
+
+extern "C" fn collect_anonymous_fields(
+    cursor: CXCursor,
+    _parent: CXCursor,
+    data: CXClientData,
+) -> CXChildVisitResult {
+    if unsafe { clang::clang_getCursorKind(cursor) } != clang::CXCursor_FieldDecl {
+        return SKIP;
+    }
+    let ty = unsafe { clang::clang_getCanonicalType(clang::clang_getCursorType(cursor)) };
+    if ty.kind != clang::CXType_Record {
+        return SKIP;
+    }
+    let decl = unsafe { clang::clang_getTypeDeclaration(ty) };
+    if unsafe { clang::clang_Cursor_isNull(decl) } != 0 {
+        return SKIP;
+    }
+    let named = string(unsafe { clang::clang_getCursorSpelling(decl) });
+    if !named.is_empty() {
+        return SKIP;
+    }
+    let out = unsafe { &mut *(data as *mut Vec<CXCursor>) };
+    out.push(decl);
     SKIP
 }
 
@@ -833,6 +892,13 @@ fn from_type(ty: CXType) -> CType {
                 count.max(0) as u64,
             )
         }
+        // A parameter written `T list[]` is a parameter written `T *list`:
+        // C decays one into the other at the doorway, and clang says so
+        // with a type of its own. The array spelling would ask Dux for a
+        // length nobody passed.
+        k if k == clang::CXType_IncompleteArray => CType::Pointer(Box::new(from_type(
+            unsafe { clang::clang_getArrayElementType(ty) },
+        ))),
         k if k == clang::CXType_FunctionProto || k == clang::CXType_FunctionNoProto => {
             let count = unsafe { clang::clang_getNumArgTypes(ty) };
             let mut params = Vec::new();
@@ -856,10 +922,19 @@ fn from_type(ty: CXType) -> CType {
         k if k == clang::CXType_Record => {
             let decl = unsafe { clang::clang_getTypeDeclaration(ty) };
             let name = string(unsafe { clang::clang_getCursorSpelling(decl) });
+            let union = unsafe { clang::clang_getCursorKind(decl) } == clang::CXCursor_UnionDecl;
             if name.is_empty() {
-                return CType::Opaque(string(unsafe { clang::clang_getTypeSpelling(ty) }));
+                // An anonymous record is still a record: it crosses under
+                // the name clang wrote for its place, and `gather_anonymous`
+                // has read the body that name belongs to.
+                let written = string(unsafe { clang::clang_getTypeSpelling(ty) });
+                return if union {
+                    CType::Union(written)
+                } else {
+                    CType::Struct(written)
+                };
             }
-            if unsafe { clang::clang_getCursorKind(decl) } == clang::CXCursor_UnionDecl {
+            if union {
                 CType::Union(name)
             } else {
                 CType::Struct(name)
