@@ -1,0 +1,12 @@
+//@deps _packages
+//@stderr_empty
+package main
+
+import ones.count as ones
+import twos.count as twos
+
+const SHARED: usize = 99
+
+fn main() {
+    println($"{ones.read()} {twos.read()} {SHARED}")
+}

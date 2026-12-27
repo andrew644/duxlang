@@ -1,0 +1,7 @@
+package ones.count
+
+const SHARED: usize = 2048
+
+fn read() -> usize {
+    return SHARED
+}

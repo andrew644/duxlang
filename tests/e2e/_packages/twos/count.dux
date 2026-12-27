@@ -1,0 +1,7 @@
+package twos.count
+
+const SHARED: usize = 16
+
+fn read() -> usize {
+    return SHARED
+}

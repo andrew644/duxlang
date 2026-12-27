@@ -1807,10 +1807,20 @@ impl Emitter {
     /// a bare name the module does not declare, and everything else — the
     /// prelude, the rest of the program — stays reachable as it was written.
     fn named_in_home(&self, name: &str) -> String {
-        if self.home.is_empty() || self.known(name) {
+        if self.home.is_empty() {
             return name.to_string();
         }
         let named = format!("{}{name}", self.home);
+        if self.decl_home.contains_key(&named)
+            || self.consts.contains_key(&named)
+            || self.globals.contains_key(&named)
+            || self.private.contains_key(&named)
+        {
+            return named;
+        }
+        if self.known(name) {
+            return name.to_string();
+        }
         if self.known(&named) {
             return named;
         }
@@ -7729,12 +7739,13 @@ impl Emitter {
         // module's constant; the chain is a spelling, not a value to walk.
         if matches!(base, Expr::Field { .. }) {
             if let Some(root) = chain_spelling(base) {
-                let named = format!("{root}.{name}");
-                if let Some(c) = self.consts.get(&named).cloned() {
-                    if !self.reachable(&named, span) {
-                        return None;
+                for named in self.qualified_keys(&root, name) {
+                    if let Some(c) = self.consts.get(&named).cloned() {
+                        if !self.reachable(&named, span) {
+                            return None;
+                        }
+                        return Some(self.const_reference(&c, None, span));
                     }
-                    return Some(self.const_reference(&c, None, span));
                 }
             }
         }
@@ -7742,17 +7753,20 @@ impl Emitter {
         // and a module's constant is read the same way a bare one is.
         if let Expr::Ident { name: place, .. } = base {
             if self.slot_of(place).is_none() {
-                let named = format!("{place}.{name}");
-                if (self.consts.contains_key(&named) || self.qualified_slot(place, name).is_some())
-                    && !self.reachable(&named, span)
-                {
+                let keys = self.qualified_keys(place, name);
+                let known = keys
+                    .iter()
+                    .any(|key| self.consts.contains_key(key) || self.globals.contains_key(key));
+                if known && !self.reachable_keys(&keys, span) {
                     return None;
                 }
-                if let Some(value) = self.consts.get(&named).cloned() {
-                    return Some(self.const_reference(&value, None, span));
-                }
-                if let Some((ty, at)) = self.qualified_slot(place, name) {
-                    return self.load(ty, at);
+                for key in &keys {
+                    if let Some(value) = self.consts.get(key).cloned() {
+                        return Some(self.const_reference(&value, None, span));
+                    }
+                    if let Some((ty, global)) = self.globals.get(key) {
+                        return self.load(*ty, global.as_pointer_value());
+                    }
                 }
             }
         }
@@ -8936,12 +8950,15 @@ impl Emitter {
                     return self.load(ty, slot);
                 }
                 let named = self.named_in_home(name);
-                if let Some(c) = self.consts.get(name).cloned().or_else(|| {
+                        let found = if named == *name {
+                    self.consts.get(name).cloned()
+                } else {
                     self.consts
                         .get(named.as_str())
                         .cloned()
-                        .filter(|_| named != *name)
-                }) {
+                        .or_else(|| self.consts.get(name).cloned())
+                };
+                if let Some(c) = found {
                     if !self.reachable(&named, *span) {
                         return None;
                     }
@@ -12196,6 +12213,11 @@ impl Emitter {
 impl Emitter {
     fn declare_const(&mut self, module: &Module<'static>, decl: &ConstDecl) {
         let name = decl.name.name.clone();
+        let named = if self.home.is_empty() || name.starts_with(&self.home) {
+            name.clone()
+        } else {
+            format!("{}{}", self.home, name)
+        };
         let Some(ty) = decl.ty.as_ref().and_then(|ty| self.type_of(ty)) else {
             self.unsupported(
                 decl.span,
@@ -12210,14 +12232,14 @@ impl Emitter {
             return;
         };
         if self.struct_of(ty).is_none() && ty.array_info().is_none() && self.enum_of(ty).is_none() {
-            self.consts.insert(name, Const { ty, value });
+            self.consts.insert(named, Const { ty, value });
             return;
         }
         let initializer = self.const_initializer(&value, ty);
-        let global = self.module_global(module, ty, &name);
+        let global = self.module_global(module, ty, &named);
         global.set_initializer(&initializer);
         global.set_constant(true);
-        self.globals.insert(name.clone(), (ty, global));
+        self.globals.insert(named, (ty, global));
         self.const_names.insert(name);
     }
 
@@ -12235,6 +12257,11 @@ impl Emitter {
 
     fn declare_global(&mut self, module: &Module<'static>, decl: &GlobalDecl) {
         let name = decl.name.name.clone();
+        let named = if self.home.is_empty() || name.starts_with(&self.home) {
+            name.clone()
+        } else {
+            format!("{}{}", self.home, name)
+        };
         let Some(ty) = decl.ty.as_ref().and_then(|ty| self.type_of(ty)) else {
             self.unsupported(
                 decl.span,
@@ -12263,7 +12290,7 @@ impl Emitter {
                     declared
                 }
             };
-            self.globals.insert(name, (ty, global));
+            self.globals.insert(named, (ty, global));
             return;
         }
         let initializer = match &decl.value {
@@ -12282,9 +12309,9 @@ impl Emitter {
                 self.const_initializer(&value, ty)
             }
         };
-        let global = module.add_global(ty.llvm(self.context), None, &name);
+        let global = module.add_global(ty.llvm(self.context), None, &named);
         global.set_initializer(&initializer);
-        self.globals.insert(name, (ty, global));
+        self.globals.insert(named, (ty, global));
     }
 
     fn const_initializer(&mut self, value: &ConstValue, ty: DuxType) -> BasicValueEnum<'static> {
@@ -12420,9 +12447,17 @@ impl Emitter {
             // qualified name otherwise; the fold reads either spelling.
             Expr::Ident { name, .. } => {
                 let named = self.named_in_home(name);
+                if name == "SHARED" {
+                }
+                if named == *name {
+                    return self
+                        .consts
+                        .get(name.as_str())
+                        .map(|found| found.value.clone());
+                }
                 self.consts
-                    .get(name.as_str())
-                    .or_else(|| self.consts.get(named.as_str()))
+                    .get(named.as_str())
+                    .or_else(|| self.consts.get(name.as_str()))
                     .map(|found| found.value.clone())
             }
             // A variant written with its enum is a constant when the variant
@@ -12649,17 +12684,58 @@ impl Emitter {
                 return Some((ty, slot));
             }
         }
-        if let Some(found) = self.globals.get(name) {
-            return Some((found.0, found.1.as_pointer_value()));
-        }
-        // A bare name inside a module means the module's own, and a
-        // `global` declared there answers to the name it was written with.
+        // A bare name inside a module means the module's own first: a
+        // `global` declared there answers to the name it was written with,
+        // and no other module's spelling of it can come between.
         if !self.home.is_empty() {
             if let Some((ty, global)) = self.globals.get(&format!("{}{name}", self.home)) {
                 return Some((*ty, global.as_pointer_value()));
             }
         }
+        if let Some(found) = self.globals.get(name) {
+            return Some((found.0, found.1.as_pointer_value()));
+        }
         None
+    }
+
+    /// Every key a name read through a module might be filed under. The
+    /// spelling is the name as it was written — `faces.SIDE` — and a package
+    /// that answers to one word files its declarations under the whole road
+    /// to them — `xud.gfx.faces.SIDE`. Both spellings name one declaration;
+    /// a road that ends at the name the use gave is that declaration too.
+    fn qualified_keys(&self, place: &str, name: &str) -> Vec<String> {
+        let direct = format!("{place}.{name}");
+        if self.decl_home.contains_key(&direct) || place.contains('.') {
+            return vec![direct];
+        }
+        let suffix = format!(".{name}");
+        let mut found: Vec<String> = self
+            .decl_home
+            .keys()
+            .filter(|key| key.ends_with(&suffix))
+            .filter(|key| {
+                let head = &key[..key.len() - suffix.len()];
+                head.split('.').any(|word| word == place)
+            })
+            .cloned()
+            .collect();
+        found.sort();
+        found.dedup();
+        let mut keys = vec![direct];
+        keys.extend(found);
+        keys
+    }
+
+    /// Whether the declaration a list of spellings names may be read from
+    /// here. The first spelling that names a kept-back declaration settles
+    /// the question.
+    fn reachable_keys(&mut self, keys: &[String], span: Span) -> bool {
+        for key in keys {
+            if self.private.contains_key(key) {
+                return self.reachable(key, span);
+            }
+        }
+        true
     }
 
     /// `demo.shared`: a `global` read through the module that declares it.
@@ -12670,12 +12746,9 @@ impl Emitter {
         if self.known(place) || self.consts.contains_key(place) {
             return None;
         }
-        [
-            format!("{}{}.{name}", self.home, place),
-            format!("{place}.{name}"),
-        ]
-        .into_iter()
-        .find_map(|key| {
+        let mut keys = self.qualified_keys(place, name);
+        keys.push(format!("{}{}.{name}", self.home, place));
+        keys.into_iter().find_map(|key| {
             self.globals
                 .get(&key)
                 .map(|(ty, global)| (*ty, global.as_pointer_value()))
@@ -13314,7 +13387,18 @@ impl Emitter {
             Expr::Int { value, .. } => u64::try_from(*value).ok(),
             Expr::Ident { name, .. } => match self.stands_for(name) {
                 Some(Stood::Const(value)) => Some(value),
-                _ => self.counted(name),
+                _ => {
+                    if !self.home.is_empty() {
+                        if let Some(held) = self.consts.get(&format!("{}{name}", self.home)) {
+                            if let ConstValue::Int(value) = &held.value {
+                                if let Ok(value) = u64::try_from(*value) {
+                                    return Some(value);
+                                }
+                            }
+                        }
+                    }
+                    self.counted(name)
+                }
             },
             _ => None,
         }
