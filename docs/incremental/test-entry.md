@@ -1,0 +1,60 @@
+# One program, one entry per test
+
+State: next. Decision: D57. Code: `crates/dux_codegen` (roots and the entry)
+and `crates/dux_driver/src/lib.rs` (`run_tests`, `link`).
+
+## What it does
+
+`duxc test` compiles the program once into one object that holds every
+`#[test]` function. Then, per test, it writes one small object whose whole
+content is `main` and the verdict around one call, links the two, and runs the
+result in a process of its own. A trap still takes down only its own test (M7),
+and the leak report still belongs to one test. What every test used to pay for
+the whole program, lowering, passes and object emission, the run pays once.
+
+## Why the build writes the entry
+
+The entry calls a function that lives in another object, and that call carries
+the hidden allocator exactly as a call inside one program does (D10). The
+hidden parameter follows from what the allocation analysis said about the
+definition (`lower.rs`: `hidden_context = !external && allocating.contains(key)`),
+so a declaration written by hand would have to repeat that decision. Get it
+wrong by one parameter and the two objects disagree about a call, the link says
+nothing, and the heap finds out later. D57 therefore refuses a spelling for it
+and gives the job to the emitter, which declares the test with the signature it
+would have given the definition.
+
+## The sub-steps
+
+Each one is committed alone, green.
+
+1. `Options` gains a list of names the stripping walk must treat as roots, and
+   `strip.rs` takes it. No behaviour change: the driver passes an empty list.
+   Proof: a unit test that a named but unreached function survives, and one
+   that an unnamed unreached function still vanishes.
+2. `dux_codegen` gains a shared-object entry point: the program with its own
+   `main` removed, its test names as roots. Nothing uses it yet. Proof: a unit
+   test that the module defines each named test and no `main`.
+3. `dux_codegen` gains an entry point that writes one test's entry: the test's
+   own `FnDecl` in hand, it declares the callee with the signature the
+   definition will get, and lowers a `main` that binds the root context, arms
+   the leak report, calls through, turns an `Err` answer into the verdict trap,
+   and returns 0. Proof: unit tests on the textual IR, one for a test that
+   allocates and one that does not, so the hidden allocator parameter is pinned
+   both ways.
+4. `link` takes a list of objects instead of one, and `run_tests` builds the
+   shared object once and one entry per test. The old `test_harness` program
+   builder and `build_verdict` go away with this step. Proof: the whole test
+   corpus, which already covers a passing test, a failing test, a leaky test,
+   a test found at any depth, and a test that stops by signal.
+5. Numbers into this file, and the state line in `README.md`.
+
+## What it must not cost
+
+- A test's process must still be its own. No dispatch inside one binary, which
+  would need a program to read its own command line. The language does not
+  offer that today, and this step is not the reason to add it.
+- Per-test object and executable names stay as they are, so a failing test
+  still points at the same file it points at today.
+- The verdict for a test that answers with a `Result` must trap exactly as
+  `assert_always(false)` traps, because the corpus pins that exit.

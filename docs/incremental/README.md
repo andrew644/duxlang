@@ -1,0 +1,106 @@
+# Incremental builds
+
+D56 opens this work. D57 settles the first entry the build writes for itself.
+This directory holds the plan in steps small enough to land one at a time. Each
+step is one file. A file says what is decided, what the code must do, and how
+the step is called done. A step ends green (`cargo test`, whole corpus) before
+the next starts.
+
+## The steps, in order
+
+| Step | Phase | State |
+|---|---|---|
+| [strip-unreached.md](strip-unreached.md) | 0 | landed |
+| [test-entry.md](test-entry.md) | 0 | next |
+| [lower-on-demand.md](lower-on-demand.md) | 0 | open |
+| [parallel-parse.md](parallel-parse.md) | 0 | open |
+| [interfaces.md](interfaces.md) | 1 | open |
+| [one-object-per-package.md](one-object-per-package.md) | 2 | open |
+| [cache-key.md](cache-key.md) | 3 | open |
+
+Phase 0 needs no cache and no cache keys. It is a third to a half of the win at
+a tenth of the risk of the phases after it, and phase 2 cannot work without it:
+a package that lowers everything it imports would produce an object file for
+everything, however little the program asked for. Phase 1 is the phase the
+editor waits for, because the front end is the part a keystroke pays for.
+
+## What one build does today
+
+Every build starts from nothing. This is what it spends its time on.
+
+1. `Build::gather` reads, lexes and parses every `.dux` file under the entry
+   file's directory, under every `--deps` root, and under `$DUX_STDLIB`. A
+   package nothing imports is parsed all the same.
+2. The standard library travels inside the compiler as source text
+   (`dux_std::packages`), so every build parses it again.
+3. Every package's declarations are merged into one flat `Program`, and
+   `dux_hir` resolves and types that one program.
+4. `dux_codegen` lowers that program into one LLVM module, every function of
+   every imported package.
+5. One object file is written to `.dux-cache`, and the link always runs.
+
+Only one thing is cached today: the C translation units a `c_import` names.
+Their bitcode is keyed by the content of everything clang saw
+(`crates/dux_driver/src/lib.rs`, `build_c_bitcode`).
+
+## Numbers
+
+Measured on the dev box, best of three runs, with a `duxc` built in debug mode.
+The big program is generated: 150 packages, 84,000 lines, 9,000 functions, and
+`main` calls 150 of them.
+
+Before this work:
+
+| Program | `check` | `build` | `build --release` |
+|---|---|---|---|
+| `hello` | 16 ms | 51 ms | 69 ms |
+| big program | 376 ms | 2.36 s | 4.22 s |
+
+- `hello` calls one function, and its object file holds 84 of them. The rest
+  are trait implementations the prelude writes for `bool`, `f32` and friends.
+- The big program lowers 9,000 function bodies for 150 calls, and writes a
+  6.8 MB object for a 2.4 MB executable.
+- `duxc test` pays for the whole program per `#[test]` function. One test in a
+  file of its own costs 90 ms.
+- `duxc lsp` runs the whole front end from disk for every change, every hover
+  and every go-to-definition.
+- Nothing runs on a second thread.
+
+After [strip-unreached.md](strip-unreached.md):
+
+| Program | `check` | `build` | `build --release` |
+|---|---|---|---|
+| `hello` | 16 ms | 45 ms | 48 ms |
+| big program | 369 ms | 1.90 s | 1.95 s |
+
+- `hello`'s object file holds 4 functions instead of 84.
+- The big program writes a 104 KB object instead of a 6.8 MB one, and its
+  executable is 50 KB instead of 2.4 MB.
+- One test in a file of its own costs 77 ms instead of 90 ms.
+- What is left of the big debug build is the front end (369 ms) and the
+  lowering of every body, reached or not.
+
+## Rules every step must keep
+
+These come from how the language and the test suite work today. A step that
+breaks one of them breaks a promise, not just a build.
+
+- The corpus pins stdout and stderr for every fixture. A rebuild of an
+  unchanged program must print the same diagnostics in the same order.
+- D53 keeps the diagnostics of an unimported package until something imports
+  it. Held-back diagnostics are kept by any step that remembers things.
+- The debug allocator and the bounds checks change generated code for the
+  standard library. Anything that stores generated code is keyed by them.
+- The debug runtime belongs to the host, so `--target` needs `--release`.
+  Anything stored is keyed by the triple, so a cross build never reads a host
+  object.
+- Anything stored belongs to one compiler version. A build after an upgrade
+  starts clean rather than trusting an object another `duxc` wrote.
+- Nothing may depend on the order two packages are built in, so phases 2 and 3
+  can build packages on more than one thread.
+
+## Measuring
+
+Each step file carries its own numbers when it lands. The two figures that
+matter across all of it are the debug build of a big program after a one-line
+change, and the time `duxc test` pays per test.
