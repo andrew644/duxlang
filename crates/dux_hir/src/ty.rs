@@ -964,6 +964,12 @@ pub(crate) struct Checker<'a> {
     trait_params: HashMap<String, Vec<String>>,
     /// Every `impl Trait for Type`, in the order they were written.
     impls: Vec<TraitImpl>,
+    /// Which of `impls` belong to each type. A method call asks for the impls of
+    /// one type, and a program with a few hundred `impl Trait for` blocks and a
+    /// few thousand calls should not answer by reading every one of them each
+    /// time. The positions come in the order the `impl`s were written, so which
+    /// one answers a call is unchanged.
+    impl_index: HashMap<String, Vec<usize>>,
     /// The instantiation the body being checked is read under: a type
     /// parameter name means whatever this says it means.
     instantiation: Vec<(String, Ty)>,
@@ -1036,6 +1042,7 @@ impl<'a> Checker<'a> {
             traits: HashMap::new(),
             trait_params: HashMap::new(),
             impls: Vec::new(),
+            impl_index: HashMap::new(),
             instantiation: Vec::new(),
             read_instantiations: HashSet::new(),
             receiver: None,
@@ -5876,6 +5883,14 @@ impl<'a> Checker<'a> {
                 methods: block.methods.clone(),
             });
         }
+        let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+        for (position, answered) in self.impls.iter().enumerate() {
+            index
+                .entry(answered.owner.clone())
+                .or_default()
+                .push(position);
+        }
+        self.impl_index = index;
         self.home = std::sync::Arc::from("");
     }
 
@@ -6089,10 +6104,8 @@ impl<'a> Checker<'a> {
             return Vec::new();
         };
         let mut reached = Vec::new();
-        for imp in self.impls.iter() {
-            if imp.owner != owner {
-                continue;
-            }
+        for index in self.impl_index.get(&owner).into_iter().flatten() {
+            let imp = &self.impls[*index];
             let Some(asked) = self
                 .traits
                 .get(&imp.named)
