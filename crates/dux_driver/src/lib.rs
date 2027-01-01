@@ -1236,6 +1236,7 @@ fn generate(
         opt_level: request.opt_level,
         bitcode,
         target: request.target.clone(),
+        keep: Vec::new(),
     };
     CompiledModule::build_with_line_tables(program, options, &analyzed.sources)
 }

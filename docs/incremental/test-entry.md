@@ -1,7 +1,8 @@
 # One program, one entry per test
 
-State: next. Decision: D57. Code: `crates/dux_codegen` (roots and the entry)
-and `crates/dux_driver/src/lib.rs` (`run_tests`, `link`).
+State: in progress, sub-step 1 of 5 landed. Decision: D57.
+Code: `crates/dux_codegen` (the names to keep, and the entry) and
+`crates/dux_driver/src/lib.rs` (`run_tests`, `link`).
 
 ## What it does
 
@@ -28,10 +29,12 @@ would have given the definition.
 
 Each one is committed alone, green.
 
-1. `Options` gains a list of names the stripping walk must treat as roots, and
-   `strip.rs` takes it. No behaviour change: the driver passes an empty list.
-   Proof: a unit test that a named but unreached function survives, and one
-   that an unnamed unreached function still vanishes.
+1. Landed. `Options` gained `keep`, the names the stripping walk treats as
+   roots beside `main`, and `strip.rs` takes it. No behaviour change yet: the
+   driver passes an empty list. Proof:
+   `a_name_the_build_asks_to_keep_survives_the_walk` and
+   `a_name_the_build_does_not_ask_for_still_vanishes`, in
+   `crates/dux_codegen/tests/ir.rs`.
 2. `dux_codegen` gains a shared-object entry point: the program with its own
    `main` removed, its test names as roots. Nothing uses it yet. Proof: a unit
    test that the module defines each named test and no `main`.

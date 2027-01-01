@@ -11,7 +11,7 @@ the next starts.
 | Step | Phase | State |
 |---|---|---|
 | [strip-unreached.md](strip-unreached.md) | 0 | landed |
-| [test-entry.md](test-entry.md) | 0 | next |
+| [test-entry.md](test-entry.md) | 0 | in progress |
 | [lower-on-demand.md](lower-on-demand.md) | 0 | open |
 | [parallel-parse.md](parallel-parse.md) | 0 | open |
 | [interfaces.md](interfaces.md) | 1 | open |

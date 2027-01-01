@@ -10,17 +10,22 @@ use inkwell::values::{AsValueRef, FunctionValue};
 
 /// What a program never reaches is not built. The lowering writes every body
 /// it was given, and this walk takes the module apart from its roots — the
-/// entry point, and whatever the data names — following the references the
-/// lowering really wrote, so a definition nothing can reach is gone before
-/// the pass manager sees it. A pair of dead functions that call one another
-/// stays, as it does in LLVM's own dead-global pass: neither is ever free of
-/// uses, and deleting one would leave the other holding a reference to
-/// nothing.
-pub(crate) fn drop_what_nothing_reaches(module: &Module<'static>) {
+/// entry point, the names the build asks to keep, and whatever the data names
+/// — following the references the lowering really wrote, so a definition
+/// nothing can reach is gone before the pass manager sees it. A pair of dead
+/// functions that call one another stays, as it does in LLVM's own
+/// dead-global pass: neither is ever free of uses, and deleting one would
+/// leave the other holding a reference to nothing.
+pub(crate) fn drop_what_nothing_reaches(module: &Module<'static>, keep: &[String]) {
     let mut reached: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<FunctionValue<'static>> = VecDeque::new();
     if let Some(entry) = module.get_function("main") {
         record(entry, &mut reached, &mut queue);
+    }
+    for name in keep {
+        if let Some(function) = module.get_function(name) {
+            record(function, &mut reached, &mut queue);
+        }
     }
     for variable in module.get_globals() {
         if let Some(initializer) = variable.get_initializer() {

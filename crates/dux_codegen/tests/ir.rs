@@ -44,6 +44,14 @@ fn build(source: &str) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     build_with(source, Options::default())
 }
 
+fn built_from_with(
+    pieces: &[(&str, &str)],
+    options: Options,
+) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
+    let (program, sources) = gathered(pieces);
+    CompiledModule::build_with_line_tables(&program, options, &sources)
+}
+
 fn build_with(source: &str, options: Options) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
@@ -2299,6 +2307,53 @@ fn a_function_a_value_names_is_as_reached_as_a_function_a_call_names() {
         "an address taken is a call waiting to happen:\n{ir}"
     );
     assert!(!ir.contains("never_asked"), "nothing names this one:\n{ir}");
+}
+
+#[test]
+fn a_name_the_build_asks_to_keep_survives_the_walk() {
+    let ir = built_from_with(
+        &[
+            ("songs", "fn never_asked() -> i32 {\n    return 3\n}"),
+            ("", "fn main() {\n    println($\"{}\", 1)\n}"),
+        ],
+        Options {
+            keep: vec!["songs.never_asked".to_string()],
+            ..Options::default()
+        },
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @songs.never_asked("),
+        "a name the build asks to keep is code a caller outside this object wants:\n{ir}"
+    );
+}
+
+#[test]
+fn a_name_the_build_does_not_ask_for_still_vanishes() {
+    let ir = built_from_with(
+        &[
+            (
+                "songs",
+                "fn sung() -> i32 {\n    return 7\n}\n\nfn never_asked() -> i32 {\n    return 3\n}",
+            ),
+            ("", "fn main() {\n    println($\"{}\", 1)\n}"),
+        ],
+        Options {
+            keep: vec!["songs.sung".to_string()],
+            ..Options::default()
+        },
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @songs.sung("),
+        "the kept name stands:\n{ir}"
+    );
+    assert!(
+        !ir.contains("never_asked"),
+        "keeping one name keeps that one and not the package:\n{ir}"
+    );
 }
 
 #[test]

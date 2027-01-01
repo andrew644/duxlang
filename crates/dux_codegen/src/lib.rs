@@ -87,6 +87,11 @@ pub struct Options {
     /// machine: `x86_64-pc-windows-gnu` and the like. Absent means the
     /// host, which is what every build was before crossing existed.
     pub target: Option<String>,
+    /// Names the build asks to keep. A name here keeps its function even when
+    /// no call in the program reaches it, because something outside this
+    /// object is going to name it: a test harness writes its entry after the
+    /// object it calls into is already built.
+    pub keep: Vec<String>,
 }
 
 impl Default for Options {
@@ -97,6 +102,7 @@ impl Default for Options {
             bounds_checks: true,
             bitcode: Vec::new(),
             target: None,
+            keep: Vec::new(),
         }
     }
 }
@@ -189,7 +195,7 @@ impl CompiledModule {
                 format!("generated module is invalid: {e}"),
             )]
         })?;
-        strip::drop_what_nothing_reaches(&module);
+        strip::drop_what_nothing_reaches(&module, &options.keep);
         run_passes(&module, &machine, options.opt_level)?;
         if options.opt_level != OptLevel::None {
             Self::spread_into_sections(&module);
