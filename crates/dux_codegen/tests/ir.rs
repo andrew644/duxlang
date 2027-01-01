@@ -2270,6 +2270,48 @@ fn a_written_step_is_the_path_a_question_mark_walks() {
     );
 }
 
+/// The walk that decides who carries the allocator spreads along the names a
+/// body calls, and a call written `deep` reaches the method `Cover.deep`. A
+/// body that calls something allocating carries the context itself; a body that
+/// calls nothing allocating does not.
+#[test]
+fn a_call_to_something_allocating_carries_the_context_too() {
+    let source = "package main
+struct Cover { v: i64 }
+impl Cover {
+    fn deep(self) -> i64 {
+        p := make(i64)
+        *p = self.v
+        free(p)
+        return self.v
+    }
+}
+fn middle(c: Cover) -> i64 {
+    return c.deep()
+}
+fn quiet(c: Cover) -> i64 {
+    return c.v
+}
+fn main() {
+    c := Cover { v: 1 }
+    println($\"{}\", middle(c))
+    println($\"{}\", quiet(c))
+}";
+    let ir = build(source).expect("builds").ir_text();
+    assert!(
+        ir.contains("define i64 @dux.Cover.deep(%Cover %0, ptr %1)"),
+        "the body that allocates carries the context:\n{ir}"
+    );
+    assert!(
+        ir.contains("define i64 @middle(%Cover %0, ptr %1)"),
+        "the body that calls it carries the context too:\n{ir}"
+    );
+    assert!(
+        ir.contains("define i64 @quiet(%Cover %0)"),
+        "a body that reaches no allocation carries nothing:\n{ir}"
+    );
+}
+
 #[test]
 fn a_body_nothing_reaches_makes_no_complaint() {
     // What a program never reaches is never built (D56), so a gap inside such

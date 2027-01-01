@@ -60,7 +60,9 @@ Two things follow that the owner may want to settle separately:
 - Allocation analysis runs before the lowering and decides the hidden allocator
   parameter of every function. It still reads the whole program. Narrowing it to
   the reached set would make a parameter list depend on which bodies happened to
-  be lowered, and a caller in another object could not agree with it.
+  be lowered, and a caller in another object could not agree with it. Reading
+  the whole program fast turned out to be the available win, and
+  [allocation-scan.md](allocation-scan.md) is that.
 - The lowering still names every function the program declares before it writes
   any body, so calls have something to settle on. `strip.rs` now sweeps the
   promises nobody meant anything by, which is what an unreached body leaves

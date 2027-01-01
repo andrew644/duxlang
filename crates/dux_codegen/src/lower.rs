@@ -1234,9 +1234,11 @@ impl Emitter {
                     .insert(format!("{}{}", entry.home, definition.name.name));
             }
         }
+        let decls = self.scoped_decls(program);
         let rewritten = Program {
-            decls: self.scoped_decls(program),
-            ..program.clone()
+            decls,
+            package: program.package.clone(),
+            imports: program.imports.clone(),
         };
         let program = &rewritten;
         // Traits and their `impl`s are remembered from the flat program: an
@@ -2703,54 +2705,65 @@ impl Emitter {
             }
         }
 
-        let mut scans: Vec<Scan> = Vec::new();
+        let mut scans: Vec<Scan<'_>> = Vec::new();
         for (body, params) in bodies.iter() {
-            let mut scan = Scan {
-                text: text.clone(),
-                text_calls: text_calls.clone(),
-                ..Scan::default()
-            };
+            let mut scan = Scan::new(&text, &text_calls);
             for param in *params {
                 if Scan::spelled_text(&param.ty) {
-                    scan.text.insert(param.name.name.clone());
+                    scan.holds.insert(param.name.name.clone(), true);
                 }
             }
             scan.block(body);
             scans.push(scan);
         }
-        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+        // What a call can mean: the name it was written with, and every name
+        // that ends in a dot and that name, because `show` reaches
+        // `Point.show`. Comparing every call against every name the program
+        // declares, once per name and again every round, cost more than the
+        // rest of a build put together, so the answer is written out once here.
+        let mut by_call: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, name) in names.iter().enumerate() {
-            by_name.entry(name.as_str()).or_default().push(index);
+            let mut tail = name.as_str();
+            loop {
+                by_call.entry(tail).or_default().push(index);
+                let Some(dot) = tail.find('.') else { break };
+                tail = &tail[dot + 1..];
+            }
+        }
+        // Who needs the allocator because someone they call does, written the
+        // other way round: an edge from the callee to the caller, so the walk
+        // starts at the bodies that allocate and spreads backwards once.
+        let mut callers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (index, scan) in scans.iter().enumerate() {
+            let mut reached: HashSet<usize> = HashSet::new();
+            for call in &scan.calls {
+                if let Some(indexes) = by_call.get(call.as_str()) {
+                    reached.extend(indexes.iter().copied());
+                }
+            }
+            for callee in reached {
+                if callee != index {
+                    callers.entry(callee).or_default().push(index);
+                }
+            }
         }
 
         let mut needs: HashSet<usize> = HashSet::new();
+        let mut queue: VecDeque<usize> = VecDeque::new();
         for (index, scan) in scans.iter().enumerate() {
             if scan.allocates || scan.reads_context {
                 needs.insert(index);
+                queue.push_back(index);
             }
         }
-        loop {
-            let mut grew = false;
-            for (index, scan) in scans.iter().enumerate() {
-                if needs.contains(&index) {
-                    continue;
+        while let Some(callee) = queue.pop_front() {
+            let Some(callers) = callers.get(&callee).cloned() else {
+                continue;
+            };
+            for caller in callers {
+                if needs.insert(caller) {
+                    queue.push_back(caller);
                 }
-                let follows = scan.calls.iter().any(|call| {
-                    by_name
-                        .iter()
-                        .filter(|(known, _)| {
-                            **known == call.as_str() || known.ends_with(format!(".{call}").as_str())
-                        })
-                        .flat_map(|(_, indexes)| indexes.iter())
-                        .any(|callee| *callee != index && needs.contains(callee))
-                });
-                if follows {
-                    needs.insert(index);
-                    grew = true;
-                }
-            }
-            if !grew {
-                break;
             }
         }
 
@@ -4992,7 +5005,8 @@ impl Emitter {
     /// function lives.
     fn save_context(&mut self, block: &Block) -> Option<PointerValue<'static>> {
         let slot = self.context_slot?;
-        let mut scan = Scan::default();
+        let (no_fields, no_text_calls) = (HashSet::new(), HashSet::new());
+        let mut scan = Scan::new(&no_fields, &no_text_calls);
         scan.block(block);
         if !scan.rebinds_context {
             return None;
@@ -13004,8 +13018,7 @@ fn expression_name(expr: &Expr) -> &'static str {
 /// What a function body contributes to the allocation analysis.
 /// The parameters of every function and method, in the order
 /// `allocation_analysis` walks them.
-#[derive(Default)]
-struct Scan {
+struct Scan<'a> {
     /// A call to `make`, `makes` or `free`, or a `+` that joins text.
     allocates: bool,
     /// A read or rebinding of `context`.
@@ -13014,25 +13027,51 @@ struct Scan {
     rebinds_context: bool,
     /// The callees written in the body, by the name they are written with.
     calls: Vec<String>,
-    /// Names this body holds text in: `string` parameters, bindings that begin
-    /// from text, and the fields of any record that declares a `string`.
-    text: HashSet<String>,
+    /// What the names this body writes mean: a `string` parameter or a binding
+    /// that begins from text says yes, and a binding that holds nothing says no
+    /// even when a record's field goes by the same name.
+    holds: HashMap<String, bool>,
+    /// The names every body reads the same way: the fields of any record that
+    /// declares a `string`. Every body borrows this rather than copying it, so
+    /// the walk of one body costs what that body costs.
+    fields: &'a HashSet<String>,
     /// Functions and methods written as returning a `string`.
-    text_calls: HashSet<String>,
+    text_calls: &'a HashSet<String>,
     /// Inside the arguments of `print`/`println`, where an interpolated string
     /// is written out rather than built, and so allocates nothing.
     in_write: bool,
 }
 
-impl Scan {
+impl<'a> Scan<'a> {
+    fn new(fields: &'a HashSet<String>, text_calls: &'a HashSet<String>) -> Self {
+        Self {
+            allocates: false,
+            reads_context: false,
+            rebinds_context: false,
+            calls: Vec::new(),
+            holds: HashMap::new(),
+            fields,
+            text_calls,
+            in_write: false,
+        }
+    }
+
+    /// Whether a name this body writes holds text.
+    fn holds_text(&self, name: &str) -> bool {
+        self.holds
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| self.fields.contains(name))
+    }
+}
+
+impl Scan<'_> {
     /// A type written as `string`. The walk that decides who carries a context
     /// runs before any types exist, so it reads the spelling.
     fn spelled_text(ty: &Type) -> bool {
         matches!(ty, Type::Named { name, .. } if name == "string")
     }
-}
 
-impl Scan {
     fn block(&mut self, block: &Block) {
         for stmt in &block.stmts {
             self.stmt(stmt);
@@ -13044,10 +13083,10 @@ impl Scan {
         match expr {
             Expr::Str { kind, .. } => !matches!(kind, dux_ast::StrKind::CString(_)),
             Expr::InterpString { .. } => true,
-            Expr::Ident { name, .. } => self.text.contains(name),
+            Expr::Ident { name, .. } => self.holds_text(name),
             Expr::Paren { inner, .. } => self.is_text(inner),
             Expr::Cast { target, .. } => Self::spelled_text(target),
-            Expr::Field { name, .. } => self.text.contains(&name.name),
+            Expr::Field { name, .. } => self.holds_text(&name.name),
             Expr::Index { base, index, .. } => {
                 matches!(&**index, Expr::Range { .. }) && self.is_text(base)
             }
@@ -13070,11 +13109,7 @@ impl Scan {
                 }
                 let holds_text = ty.as_ref().is_some_and(Self::spelled_text)
                     || value.as_ref().is_some_and(|value| self.is_text(value));
-                if holds_text {
-                    self.text.insert(name.name.clone());
-                } else {
-                    self.text.remove(&name.name);
-                }
+                self.holds.insert(name.name.clone(), holds_text);
             }
             Stmt::Assign { target, value, .. } => {
                 if matches!(target, Expr::Ident { name, .. } if name == "context") {

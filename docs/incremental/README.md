@@ -14,6 +14,7 @@ the next starts.
 | [test-entry.md](test-entry.md) | 0 | landed |
 | [lower-on-demand.md](lower-on-demand.md) | 0 | landed |
 | [parallel-parse.md](parallel-parse.md) | 0 | landed |
+| [allocation-scan.md](allocation-scan.md) | 0 | landed |
 | [interfaces.md](interfaces.md) | 1 | open |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | open |
@@ -117,6 +118,24 @@ After [parallel-parse.md](parallel-parse.md), on a program of 150 packages,
 The files of a build are read and numbered in walk order and parsed on a
 thread pool, and the merge back together happens in that same order, so the
 report cannot depend on which thread finished first.
+
+After [allocation-scan.md](allocation-scan.md), the walk that decides which
+functions carry the allocator having stopped asking the whole program a question
+one name can answer:
+
+| What | before | after |
+|---|---|---|
+| one debug build of the 150-package program | 782 ms | 326 ms |
+| one debug build of 3,002 functions, three reached | 2.05 s | 0.12 s |
+| twenty tests of that program | 2.53 s | 0.61 s |
+
+What a debug build now spends its time on, for the 150-package program: the
+front end 65 ms, the naming and grouping of 9,227 declarations 32 ms, the
+allocation analysis 22 ms, the promising of every function 37 ms, and the 150
+bodies the program reaches 8 ms. The rest is the C bitcode, the object and the
+link. Phases 1 and 2 are about the declarations: remembering them
+([interfaces.md](interfaces.md)) and splitting them between objects
+([one-object-per-package.md](one-object-per-package.md)).
 
 ## Rules every step must keep
 
