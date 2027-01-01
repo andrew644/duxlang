@@ -85,9 +85,15 @@ phases keep their own order too: what the names of a program are is settled
 before what its bodies say, and `a_name_stepped_on_is_said_before_the_bodies_are_read`
 holds that.
 
-What is *not* parallel yet is `dux_hir::check`, 48 ms: the type checker infers a
-`const`'s type as it goes and the next declaration reads it, so its order is
-part of what it computes, not just of what it reports.
+What is *not* parallel yet is `dux_hir::check`, 48 ms. It is not one pass over
+the declarations but five — conversions, then `const` and `global` types (which
+later declarations read), then field defaults, then every inherent `impl`
+method's signature (which bodies call through), then the bodies — and the bodies
+end in a queue: a `fn` whose parameters were left unwritten waits until some use
+answers them, and that use may be another waiting function. So the order the
+checker works in is part of what it computes, not just of what it reports, and
+spreading it needs the inference turned into something that can be settled out of
+order. That is a design, not a reorganisation.
 
 ## Numbers, again
 
