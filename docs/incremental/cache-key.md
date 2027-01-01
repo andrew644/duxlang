@@ -44,9 +44,11 @@ The two builds that reuse are `duxc build` and `duxc test`. `duxc build` keeps
 the object *and* the executable, and says `left prog as it was` rather than
 claiming a file it did not write; it only does that once the executable is
 standing, so a build that died between the object and the link is not taken for
-one that finished. `duxc test` keeps the one object every test links beside; the
-entries are still written and linked and run alone, so a test cannot be reported
-from a stale executable. A build asked for `--emit=llvm-ir` or `--emit=obj`
+one that finished. `duxc test` keeps the one object every test links beside, and each test's
+executable along with it. What it never keeps is the running: every test is
+started in a process of its own on every run, which is the part of a test run
+that cannot be skipped, and a test that fails or leaks says so on the run after
+the one that said it. A build asked for `--emit=llvm-ir` or `--emit=obj`
 writes the module again: it asked for the thing itself.
 
 What a build still does every time: read the files, parse them, name the
@@ -70,11 +72,14 @@ The dev box, a `duxc` built in debug mode, best of three:
 | What | cold | kept |
 |---|---|---|
 | one build of 150 packages, 9,227 declarations | 329 ms | 176 ms |
-| twenty tests of that program | 735 ms | 605 ms |
+| twenty tests of that program | 759 ms | 212 ms |
 | one build of `hello.dux` | 40 ms | 17 ms |
 
-The rest of the second column is the front end and the link, which is what the
-rest of the plan is about.
+The test run is the best number here, because a test run was twenty-five builds
+and is now one run of twenty executables. What is left of a kept build is the
+front end and, for `duxc build`, the link: the files are still read, parsed,
+named, typed and reported, because nothing less answers "is this program well?".
+That is what [interfaces.md](interfaces.md) is for.
 
 ## What is left
 

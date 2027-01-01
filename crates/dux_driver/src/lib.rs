@@ -1672,18 +1672,29 @@ pub fn run_tests(
     let mut passed = 0;
     let mut failed = 0;
     for (name, ..) in &tests {
-        let entry = CompiledModule::build_entry_to(&harness_name(name), entry_options(&request))
-            .map_err(Failure::bare)?;
-        let artifact = package(&entry, &request, &format!("{stem}-{name}"))?;
-        link(&artifact, &[shared_object.clone()], &libraries, None, false)?;
-        let output = std::process::Command::new(&artifact.executable)
+        let test_stem = format!("{stem}-{name}");
+        let executable = out_dir.join(&test_stem);
+        let test_key = key.file_in(&test_stem);
+        // A test's own object holds the one call into the program object, so
+        // when the program object was kept and this test's key says the call is
+        // the one written before, the run spends its time on the running, which
+        // is the part that cannot be skipped.
+        if !(key.is_the_answer_already(&test_key) && executable.is_file()) {
+            let entry =
+                CompiledModule::build_entry_to(&harness_name(name), entry_options(&request))
+                    .map_err(Failure::bare)?;
+            let artifact = package(&entry, &request, &test_stem)?;
+            link(&artifact, &[shared_object.clone()], &libraries, None, false)?;
+            key.store(&test_key);
+        }
+        let output = std::process::Command::new(&executable)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .output()
             .map_err(|e| {
                 Failure::bare(vec![Diagnostic::error(
                     code::LINK_FAILED,
-                    format!("cannot execute {}: {e}", artifact.executable.display()),
+                    format!("cannot execute {}: {e}", executable.display()),
                 )])
             })?;
         let status = exit_code(&output.status);

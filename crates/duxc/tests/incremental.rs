@@ -343,7 +343,10 @@ fn a_test_run_that_changed_nothing_keeps_the_object_it_built() {
         "the run says what it ran: {:?}",
         first.stdout
     );
-    program.age(&program.out.join("program-harness.o"));
+    let shared = program.out.join("program-harness.o");
+    let entry = program.out.join("program-counts");
+    program.age(&shared);
+    program.age(&entry);
     let second = program.test_(&[]);
     assert_eq!(second.code, 0, "the second run went well:\n{second:?}");
     assert_eq!(
@@ -351,9 +354,14 @@ fn a_test_run_that_changed_nothing_keeps_the_object_it_built() {
         "the same tests, said the same way"
     );
     assert_eq!(
-        program.mtime_of(&program.out.join("program-harness.o")),
+        program.mtime_of(&shared),
         OLD,
         "the object the tests link beside was kept, not written again"
+    );
+    assert_eq!(
+        program.mtime_of(&entry),
+        OLD,
+        "so was the executable that holds one test's call into it"
     );
     program.write(&source.replacen("total == 6", "total == 7", 1));
     let third = program.test_(&[]);

@@ -162,8 +162,13 @@ A build that was asked the same question before keeps its answer, which is what
 | What | first build | kept |
 |---|---|---|
 | 150 packages, 9,227 declarations | 329 ms | 176 ms |
-| twenty tests of that program | 735 ms | 605 ms |
+| twenty tests of that program | 759 ms | 212 ms |
 | `hello.dux` | 40 ms | 17 ms |
+
+A test run was twenty-five builds of the pieces a test needs and is now a run of
+twenty executables: what a test run may keep is the program object and each
+test's entry, and what it may never keep is the running, which happens in a
+process of its own every time.
 
 What is left of a build that kept everything is the front end and the link: the
 files are still read, parsed, named, typed and reported, because nothing less
