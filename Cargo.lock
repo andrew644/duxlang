@@ -131,6 +131,7 @@ dependencies = [
  "dux_parser",
  "dux_source",
  "inkwell",
+ "rayon",
 ]
 
 [[package]]

@@ -2705,17 +2705,26 @@ impl Emitter {
             }
         }
 
-        let mut scans: Vec<Scan<'_>> = Vec::new();
-        for (body, params) in bodies.iter() {
-            let mut scan = Scan::new(&text, &text_calls);
-            for param in *params {
-                if Scan::spelled_text(&param.ty) {
-                    scan.holds.insert(param.name.name.clone(), true);
+        // One body's walk needs nothing from any other body, so the bodies of a
+        // program are walked on every core. What comes back is in the order the
+        // bodies were collected in, and everything downstream — the calls
+        // written out, the edges backwards from an allocator, the queue — reads
+        // that list by position, so a build says the same thing about the same
+        // text whichever core finished first.
+        use rayon::prelude::*;
+        let scans: Vec<Scan<'_>> = bodies
+            .par_iter()
+            .map(|(body, params)| {
+                let mut scan = Scan::new(&text, &text_calls);
+                for param in *params {
+                    if Scan::spelled_text(&param.ty) {
+                        scan.holds.insert(param.name.name.clone(), true);
+                    }
                 }
-            }
-            scan.block(body);
-            scans.push(scan);
-        }
+                scan.block(body);
+                scan
+            })
+            .collect();
         // What a call can mean: the name it was written with, and every name
         // that ends in a dot and that name, because `show` reaches
         // `Point.show`. Comparing every call against every name the program

@@ -14,3 +14,4 @@ dux_diag = { workspace = true }
 dux_ast = { workspace = true }
 dux_hir = { workspace = true }
 inkwell = { workspace = true }
+rayon = { workspace = true }
