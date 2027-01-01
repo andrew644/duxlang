@@ -18,11 +18,11 @@ percent over an hour, so numbers from different sittings do not compare.
 | 3 — the key | **started**: one key for the whole program, and the memory built on it |
 
 Phase 0 is worth naming plainly, because its size was guessed wrong at the start:
-the plan opened by assuming most of the 4.4 seconds was LLVM. It was not. Of the
-work a big build does, the front end is about two fifths, the back end's
-*declaration* work is about a quarter, and the machine code — LLVM's IR, its
-passes, and the object file — is about a sixth. The rest is the program's own
-text and the linker.
+the plan opened by assuming most of the 4.4 seconds was LLVM. It was not. Of what
+a big build does now, the front end is about half, the back end's *declaration*
+work is about a fifth, and the machine code — LLVM's IR, its passes and the object
+file — is about a tenth. The rest is the program's own text, the linker and
+starting the process, none of which Phase 0 could touch.
 
 ## What is left
 
@@ -75,8 +75,8 @@ for a decision that forbids this; there is none.
 ### 2. The type checker's order
 
 `dux_hir::check` is the largest single thing a big build does — 48 ms of a cold
-check's 142.
-It is not one pass but five, and the last one ends in a queue: a `fn` whose
+check's 135, of which 11 ms is collecting the signature of every function and
+35 ms is reading every body. It is not one pass but five, and the last one ends in a queue: a `fn` whose
 parameters were left unwritten waits until some use answers them, and the answer
 may arrive in the body of another such function. So the order it works in is part
 of what it computes. Spreading it over cores, or reading packages in parallel,
@@ -93,24 +93,31 @@ a rule for who emits the runtime — today it lives in the object that holds
 strip step re-expressed per object, where a root in one object is a symbol the
 linker will find in another.
 
-### 4. Two back-end promises that are still eager
+### 4. The eager work that is left
 
-Neither is architecture, both are contained, and neither was worth the risk at
-the end of a long session:
+The flattening that was 32 ms of copying is gone
+([flat-in-place.md](flat-in-place.md)); what is left of that kind is measured,
+not guessed:
 
-- **`declare` promises every function its signature** — 31 ms of a big build, for
-  9,227 functions where 150 are reached. The catch is that `declare` also reports
-  two functions sharing a name, and it reports it for functions nothing reaches.
-  Making the signature lazy must keep that report eager and in the same place,
-  and must decide — with a design note, since it changes what a program is told —
-  whether an unsupported parameter type in a function nothing reaches is still an
-  error. It is one today.
-- **`scoped_decls` gives every declaration its dotted name by cloning it** — 32 ms,
-  bodies included. The renaming is the *flat* program the back end works on, so
-  the fix is to move the declarations into it and rename in place rather than
-  clone and rename, which means the lowering being handed a program it may change
-  — a wider API change than it sounds, through `CompiledModule::build`, the
-  driver and the codegen test suite.
+- **`declare` promises every function its signature** — 35 ms of a big build, for
+  9,227 functions where 150 are reached. Measured inside it: 9 ms working out
+  parameter types, 10 ms asking LLVM for the function, the remainder symbol names
+  and symbol-table lookups. The catch is that `declare` also reports two functions
+  sharing a name, and it reports it for functions nothing reaches. Making the
+  promise lazy must keep that report eager and in the same place — the codegen
+  report is sorted by span at the end, which is what makes laziness able to be
+  silent about order — and must decide, with a design note, whether an
+  unsupported parameter type in a function nothing reaches is still an error. It
+  is one today, and D56's first rule argues it should not be.
+- **`collect_functions` gives every function its signature in the type checker** —
+  11 ms of the checker's 48, for functions most of which no call names. The same
+  lazy shape fits, but the resolution helpers read "the module I am reading now"
+  off the checker rather than through an argument, so the home has to become a
+  parameter before the work can be spread or skipped.
+- **the allocator walk's own name tables** — about 12 ms of its 17, the tables it
+  builds around the bodies it scans. The bodies are walked on every core; the
+  tables are not, and could be, the same way the declarations are: build the
+  pieces in parallel, merge them in declaration order.
 
 ## What the plan's numbers should be aimed at
 
@@ -119,14 +126,16 @@ front end. Item by item, what is left in a cold `check`:
 
 | What | ms | Can it be skipped when a package did not change? |
 |---|---|---|
-| start the process, load the runtime | 15 | no |
+| start the process | 7 | no |
 | read and hash every walked file | 17 | no (reading is not the cost) |
 | parse every file | 31 | yes, per package, if parsed trees were kept |
-| collect the names the program declares | 17 | yes, per package |
+| collect the names the program declares | 13 | yes, per package |
 | read every declaration against those names | 12 | yes, per package |
 | type check every body | 48 | yes, per package, after item 2 |
 
 So a one-line change, with Phase 1 finished, is reading + hashing + the changed
-package's own front end: something like 50 ms instead of 142, and the same idea
-then applies to the back end in Phase 2. `hello.dux` will not move: it is 45 ms,
-of which 15 ms is starting and a dozen is reading, hashing and caching.
+package's own front end: something like 50 ms instead of 135, and the same idea
+then applies to the back end in Phase 2. `hello.dux` will not move much: it is
+45 ms, of which 7 is starting the process and 18 is `clang` being asked to link
+one object — see
+[the floor under every build](README.md#what-a-build-cannot-avoid).

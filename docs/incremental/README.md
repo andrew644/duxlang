@@ -20,6 +20,7 @@ the next starts.
 | [interfaces.md](interfaces.md) | 1 | half landed: the front end remembers what it said |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
+| [flat-in-place.md](flat-in-place.md) | 0 | landed: the declaration work stops copying |
 | [what-is-left.md](what-is-left.md) | — | the remaining work, and how big each piece is |
 
 Two things in this table are worth knowing before you start one of them. The
@@ -74,10 +75,10 @@ build of the compiler:
 
 | | nothing kept | everything kept |
 |---|---|---|
-| big: build — 150 packages, 9,227 declarations | 298 ms | 141 ms |
-| big: check the same program | 142 ms | **16 ms** |
-| big: twenty tests of it | 733 ms | 166 ms |
-| fat: build — 3,002 functions, three reached | 121 ms | 73 ms |
+| big: build — 150 packages, 9,227 declarations | 246 ms | 135 ms |
+| big: check the same program | 135 ms | **16 ms** |
+| big: twenty tests of it | 691 ms | 161 ms |
+| fat: build — 3,002 functions, three reached | 114 ms | 72 ms |
 | hello.dux: build | 45 ms | 15 ms |
 | hello.dux: run | — | 15 ms |
 
@@ -195,11 +196,11 @@ these run on every core; the rest are one thread's work.
 | parse the 150 files the walk found | 31 | yes (118 ms on one) |
 | bring the imported packages into the program | 2 | no (17 ms when they were copied) |
 | prelude, and the one standard library package reached | 4 | no |
-| collect the 9,227 names the program declares | 17 | no |
+| collect the 9,227 names the program declares | 13 | yes (17 when one thread spelled them and two tables held them) |
 | read every declaration against them | 12 | yes (34 ms on one) |
 | type check every body | 48 | no |
-| name and group the declarations for codegen | 32 | no |
-| decide who carries the allocator | 22 | no |
+| give each declaration the name its module lends it | 2 | no (32 when each was copied to be renamed) |
+| decide who carries the allocator | 17 | the bodies yes, the name tables no |
 | promise every function, with its signature | 31 | no |
 | write the 150 bodies the program reaches | 7 | no |
 | delete what nothing reaches, write the object | 9 | no |
@@ -212,19 +213,40 @@ check, and the declaration work the back end does for every package it
 imports. Two more are algorithmic and are still open: promising a signature no
 call needs, and deciding who carries an allocator for bodies no call reaches.
 
-So a build of a big program is about two fifths front end and about a quarter
-declaration work, and the machine code itself is the small part. `hello.dux`
-builds in 42 ms of the same box, most of which is starting up and linking.
+So a build of a big program is now about half front end, about a fifth the back
+end's declaration work, and the machine code itself is the small part. That
+balance is why [what-is-left.md](what-is-left.md) puts the front end's type
+checker first among what remains.
+
+### What a build cannot avoid
+
+Two of the rows above are not the compiler's work at all, and they set the floor
+for every build, including `hello.dux`:
+
+| What | ms |
+|---|---|
+| start the process (`duxc version`, which does nothing else) | 6.6 |
+| ask `clang` to link one small object | 18.0 |
+| ask `cc` to link the same object | 12.5 |
+| the same link with `-Wl,--gc-sections` | 18.6 |
+
+`--gc-sections`, which is what keeps a debug object 104 KB instead of 6.8 MB,
+costs well under a millisecond. The linker itself is the cost, and the compiler
+asks for `clang` because that is the toolchain the C importer's bitcode comes
+from. It can be told otherwise, and the whole corpus — 59 suites, the `c_import`
+fixtures included — builds and runs identically with `DUX_LINKER=cc`: 42 ms to
+34 ms for a `hello.dux` build, 245 ms to 237 ms for the big program. Whether the
+default should change is a toolchain decision, not a speed one.
 
 A build that was asked the same question before keeps its answer, which is what
 [cache-key.md](cache-key.md) is for; the same program, asked twice:
 
 | What | first build | kept |
 |---|---|---|
-| 150 packages, 9,227 declarations | 298 ms | 141 ms |
-| the same program checked, not built | 142 ms | **16 ms** |
-| twenty tests of that program | 733 ms | 166 ms |
-| 3,002 functions, three reached | 121 ms | 73 ms |
+| 150 packages, 9,227 declarations | 246 ms | 135 ms |
+| the same program checked, not built | 135 ms | **16 ms** |
+| twenty tests of that program | 691 ms | 161 ms |
+| 3,002 functions, three reached | 114 ms | 72 ms |
 | `hello.dux` | 45 ms | 15 ms |
 
 This is [bench.sh](bench.sh) with `RUNS=9`, one sitting, one binary. A step that
