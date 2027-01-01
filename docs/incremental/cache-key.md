@@ -53,6 +53,16 @@ What a build still does every time: read the files, parse them, name the
 declarations, type the program and report it. That is the front end, and
 [interfaces.md](interfaces.md) is what stops an unchanged package paying for it.
 
+## What the key does not reach
+
+The key reaches the link line and the linker's name, but not what the linker
+finds at the other end: a system library that changed under a program that did
+not, or an upgraded `clang`, is not a change the compiler can see. Neither is a
+file the program never read. Both are rare and both have the same answer: delete
+`.dux-cache`, which is the whole of what `dux clean` would do, and which
+`deleting_the_cache_directory_changes_what_a_program_can_see_nothing` pins as
+harmless.
+
 ## Numbers
 
 The dev box, a `duxc` built in debug mode, best of three:
