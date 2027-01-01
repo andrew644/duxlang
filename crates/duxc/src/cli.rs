@@ -184,9 +184,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
                 let arg = rest[index].as_str();
                 index += 1;
                 match arg {
-                    "--out-dir" => {
-                        out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?)
-                    }
+                    "--out-dir" => out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?),
                     "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "--help" | "-h" => return Ok(Command::Help),
                     other if other.starts_with('-') && other.len() > 1 => {

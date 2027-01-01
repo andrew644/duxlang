@@ -12,8 +12,8 @@ pub mod said;
 use dux_source::{FileId, Span};
 pub use key::BuildKey;
 pub use manifest::{find_manifest, parse_manifest, Manifest};
-pub use said::Saying;
 use rayon::prelude::*;
+pub use said::Saying;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -807,11 +807,7 @@ impl Build {
 
     /// Parse what the walk read, on as many threads as there are files, and
     /// group it by the package each file wrote.
-    fn group(
-        read: Read,
-        sources: &mut SourceMap,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Build {
+    fn group(read: Read, sources: &mut SourceMap, diagnostics: &mut Vec<Diagnostic>) -> Build {
         let Read { roots, waiting } = read;
         let mut build = Build::with_standard_library(roots);
         let numbered = &*sources;

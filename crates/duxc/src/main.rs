@@ -34,7 +34,11 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Check { file, deps, out_dir } => check(&file, &deps, &out_dir, &mut err),
+        Command::Check {
+            file,
+            deps,
+            out_dir,
+        } => check(&file, &deps, &out_dir, &mut err),
         Command::Build {
             file,
             out,
@@ -395,7 +399,9 @@ fn check(file: &Path, deps: &[PathBuf], out_dir: &Path, err: &mut impl Write) ->
     let _ = writeln!(
         std::io::stdout(),
         "no errors: package {}, {} function(s), {} warning(s)",
-        said.package, said.functions, said.warnings
+        said.package,
+        said.functions,
+        said.warnings
     );
     ExitCode::SUCCESS
 }

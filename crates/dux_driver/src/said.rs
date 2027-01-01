@@ -185,3 +185,154 @@ impl Saying {
         let _ = write!(stderr, "{}", self.report);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dux_diag::{Diagnostic, Severity};
+    use dux_source::SourceMap;
+
+    fn scratch(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!(
+            "dux-said-{}-{name}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    fn at(file: dux_source::FileId, mut diagnostic: Diagnostic) -> Diagnostic {
+        diagnostic.span = Some(dux_source::Span::new(file, 0, 1));
+        diagnostic
+    }
+
+    fn saying(out_dir: &Path, measure: &str, whole: bool) -> Saying {
+        Saying {
+            whole,
+            report: "app.dux:1:1: error[E0201]: expected `i64`, found `string`\n    |\n"
+                .to_string(),
+            package: "app".to_string(),
+            functions: 3,
+            warnings: 1,
+            link: vec!["-lm".to_string()],
+            home: out_dir.join(env!("CARGO_PKG_VERSION")),
+            measure: measure.to_string(),
+        }
+    }
+
+    #[test]
+    fn words_written_under_a_measure_come_back_under_that_measure() {
+        let out = scratch("round");
+        let at = Saying::file_in(&out, "app", "check");
+        saying(&out, "abc", false).store(&at);
+        let back = Saying::read(&at, "abc", &out).expect("the words come back");
+        assert!(!back.whole);
+        assert_eq!(back.package, "app");
+        assert_eq!(back.functions, 3);
+        assert_eq!(back.warnings, 1);
+        assert_eq!(back.link, vec!["-lm".to_string()]);
+        assert_eq!(
+            back.report,
+            "app.dux:1:1: error[E0201]: expected `i64`, found `string`\n    |\n"
+        );
+    }
+
+    #[test]
+    fn a_different_measure_is_not_the_same_question() {
+        let out = scratch("measure");
+        let at = Saying::file_in(&out, "app", "check");
+        saying(&out, "abc", true).store(&at);
+        assert!(Saying::read(&at, "abd", &out).is_none());
+    }
+
+    #[test]
+    fn a_report_of_another_shape_is_no_report() {
+        let out = scratch("shape");
+        let at = Saying::file_in(&out, "app", "check");
+        saying(&out, "abc", true).store(&at);
+        std::fs::write(
+            &at,
+            "dux-said-0\nwitness\nabc\nwhole\n0\n0\napp\n0\n".to_string(),
+        )
+        .unwrap();
+        assert!(Saying::read(&at, "abc", &out).is_none());
+        assert!(Saying::read(&out.join("missing"), "abc", &out).is_none());
+    }
+
+    #[test]
+    fn a_report_is_written_under_one_name_per_program_and_verb() {
+        let out = scratch("names");
+        assert_eq!(
+            Saying::file_in(&out, "app", "check"),
+            out.join(env!("CARGO_PKG_VERSION"))
+                .join("app.check.dux-said")
+        );
+        assert_ne!(
+            Saying::file_in(&out, "app", "check"),
+            Saying::file_in(&out, "app", "build")
+        );
+    }
+
+    #[test]
+    fn a_program_that_is_whole_and_a_program_that_is_not_are_told_apart() {
+        let out = scratch("whole");
+        let mut sources = SourceMap::new();
+        let file = sources.add("app.dux".to_string(), "fn one() {}".to_string());
+        let said = Saying::of(
+            &sources,
+            &[at(file, Diagnostic::error("E0001", "something broke"))],
+            "app",
+            7,
+            Vec::new(),
+            "abc".to_string(),
+            &out,
+        );
+        assert!(!said.whole);
+        assert!(said
+            .report
+            .contains("app.dux:1:1: error[E0001]: something broke"));
+
+        let whole = Saying::of(&sources, &[], "app", 7, Vec::new(), "abc".to_string(), &out);
+        assert!(whole.whole);
+        assert_eq!(whole.functions, 7);
+        assert!(whole.report.is_empty());
+    }
+
+    #[test]
+    fn two_different_programs_are_measured_apart() {
+        let out = scratch("measure-two");
+        let home = out.join("src");
+        std::fs::create_dir_all(&home).unwrap();
+        let entry = home.join("app.dux");
+        std::fs::write(&entry, "fn one() {}").unwrap();
+
+        let mut one = SourceMap::new();
+        one.add("app.dux".to_string(), "fn one() {}".to_string());
+        let mut other = SourceMap::new();
+        other.add("app.dux".to_string(), "fn one() { x }".to_string());
+
+        let first = Saying::measure(&one, &entry, &[], "check", None);
+        let second = Saying::measure(&other, &entry, &[], "check", None);
+        assert_ne!(first, second);
+        assert_eq!(first, Saying::measure(&one, &entry, &[], "check", None));
+        assert_ne!(
+            first,
+            Saying::measure(&one, &entry, &[], "build", None),
+            "the words a check says and the words a build says are not the same question"
+        );
+        assert_ne!(
+            first,
+            Saying::measure(&one, &entry, &[home.clone()], "check", None),
+            "being told to look somewhere else is a different question"
+        );
+
+        let mod_file = home.join("dux.mod");
+        std::fs::write(&mod_file, "[package]\nname = \"app\"\n").unwrap();
+        assert_ne!(
+            first,
+            Saying::measure(&one, &entry, &[], "check", Some(&mod_file)),
+            "a manifest is part of what the front end reads"
+        );
+    }
+}
