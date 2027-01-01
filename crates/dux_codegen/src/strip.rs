@@ -8,14 +8,19 @@ use inkwell::llvm_sys::prelude::LLVMValueRef;
 use inkwell::module::Module;
 use inkwell::values::{AsValueRef, FunctionValue};
 
-/// What a program never reaches is not built. The lowering writes every body
-/// it was given, and this walk takes the module apart from its roots — the
-/// entry point, the names the build asks to keep, and whatever the data names
-/// — following the references the lowering really wrote, so a definition
-/// nothing can reach is gone before the pass manager sees it. A pair of dead
-/// functions that call one another stays, as it does in LLVM's own
-/// dead-global pass: neither is ever free of uses, and deleting one would
-/// leave the other holding a reference to nothing.
+/// What a program never reaches is not built. The lowering writes a body
+/// because a root or a call names it, and this walk takes the module apart from
+/// those roots — the entry point, the names the build asks to keep, and
+/// whatever the data names — following the references the lowering really
+/// wrote. A body nothing needs is gone before the pass manager sees it, and so
+/// is a promise nothing means: the lowering names every function the program
+/// declares before it writes any of them, so a declaration nothing calls is
+/// what an unreached body leaves behind.
+///
+/// A pair of dead functions that call one another would stay, as it does in
+/// LLVM's own dead-global pass: neither is ever free of uses, and deleting one
+/// would leave the other holding a reference to nothing. The lowering never
+/// writes such a pair, because nothing ever named it.
 pub(crate) fn drop_what_nothing_reaches(module: &Module<'static>, keep: &[String]) {
     let mut reached: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<FunctionValue<'static>> = VecDeque::new();
@@ -51,6 +56,18 @@ pub(crate) fn drop_what_nothing_reaches(module: &Module<'static>, keep: &[String
         });
         if unreached.len() == before {
             break;
+        }
+    }
+    // A promise nobody means anything by is not written into an object file
+    // either. The lowering declares every function of the program before it
+    // writes any body, so a declaration nothing calls is what a body that was
+    // never reached leaves behind.
+    for function in module.get_functions() {
+        if function.get_first_basic_block().is_some() {
+            continue;
+        }
+        if unsafe { LLVMGetFirstUse(function.as_value_ref()) }.is_null() {
+            unsafe { function.delete() };
         }
     }
 }

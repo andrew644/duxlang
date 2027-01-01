@@ -6,7 +6,7 @@
 //! conversions follow D25: implicit exactly when the destination holds every
 //! value of the source, `as` for anything else.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::runtime::{HashRuntime, Runtime};
 use dux_ast::{
@@ -1017,6 +1017,19 @@ pub(crate) struct Emitter {
     substituting: Vec<(String, Stood)>,
     /// Instantiations a call asked for, waiting for their body.
     pending: Vec<Instance>,
+    /// The bodies still to write, as places in the list of everything the
+    /// program declares, and the places already promised. A body is written
+    /// because something reaches it, and what reaches it is the call another
+    /// body writes.
+    todo: VecDeque<usize>,
+    promised: HashSet<usize>,
+    /// Where a function's body stands, by every name a call uses for it.
+    body_of: HashMap<String, usize>,
+    /// The names this module holds for a caller outside it, in the order the
+    /// build named them. Their bodies are written whether a call reaches them
+    /// or not: `main`, the entries the build wrote for itself, and whatever it
+    /// asked to keep.
+    pub(crate) roots: Vec<String>,
     /// Instantiations whose body is in the module already: one per distinct
     /// set of arguments, however many calls asked for it.
     emitted: HashSet<String>,
@@ -1155,6 +1168,10 @@ impl Emitter {
             instances: HashMap::new(),
             substituting: Vec::new(),
             pending: Vec::new(),
+            todo: VecDeque::new(),
+            promised: HashSet::new(),
+            body_of: HashMap::new(),
+            roots: Vec::new(),
             emitted: HashSet::new(),
             struct_fields: HashMap::new(),
             shapes: HashMap::new(),
@@ -1505,26 +1522,52 @@ impl Emitter {
                 aliases.push((full, plain));
             }
         }
+        // A body is written because something reaches it. The names this
+        // module holds for a caller outside it start the list, and every call
+        // another body writes adds the body it names, so what no call reaches
+        // is never written (D56).
+        self.body_of = units
+            .iter()
+            .enumerate()
+            .map(|(place, unit)| (unit.key.clone(), place))
+            .collect();
         for (full, plain) in aliases {
             if let Some(function) = self.functions.get(&full).copied() {
                 self.functions.insert(plain.clone(), function);
             }
             if let Some(signature) = self.signatures.get(&full).cloned() {
-                self.signatures.insert(plain, signature);
+                self.signatures.insert(plain.clone(), signature);
+            }
+            // A trait method is reached by the plain name as well, and the
+            // body answering either of them is one body.
+            if let Some(place) = self.body_of.get(&full).copied() {
+                self.body_of.insert(plain, place);
             }
         }
-        for unit in &units {
-            self.stood_self = self.stood_on(unit.owner);
-            self.lower_body(module, unit);
+        let roots = self.roots.clone();
+        for name in roots {
+            self.reach(&name);
         }
-        self.stood_self = None;
-        // A call inside one of those bodies may have asked for an
-        // instantiation; a generic body may ask for another. The queue is how
-        // the walk reaches the whole tree of them, recursion included.
-        while !self.pending.is_empty() {
+        // A body may ask for an instantiation of a generic, and the body of
+        // that instantiation may ask for another body or another instance.
+        // Both queues are drained together, so the walk reaches the whole tree
+        // of them, recursion included.
+        loop {
+            if let Some(place) = self.todo.pop_front() {
+                let Some(unit) = units.get(place) else {
+                    continue;
+                };
+                self.stood_self = self.stood_on(unit.owner);
+                self.lower_body(module, unit);
+                continue;
+            }
+            if self.pending.is_empty() {
+                break;
+            }
             let instance = self.pending.remove(0);
             self.lower_instance(module, &instance);
         }
+        self.stood_self = None;
         if let Some(dibuilder) = &self.dibuilder {
             dibuilder.finalize();
         }
@@ -3196,6 +3239,18 @@ impl Emitter {
             .build_global_string_ptr(&format!("{file}:{line}"), "dux.location")
             .expect("location")
             .as_pointer_value()
+    }
+
+    /// Ask for a body to be written. A name the program does not declare is a
+    /// C function or an instantiation of a generic, and neither has a body to
+    /// write here.
+    fn reach(&mut self, named: &str) {
+        let Some(place) = self.body_of.get(named).copied() else {
+            return;
+        };
+        if self.promised.insert(place) {
+            self.todo.push_back(place);
+        }
     }
 
     /// Whether a function owns the run it is in: the program's `main` in a
@@ -5226,7 +5281,9 @@ impl Emitter {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::ASSIGN_TO_CONST,
-                                format!("`{root}` is a `const`, so you cannot assign to its fields"),
+                                format!(
+                                    "`{root}` is a `const`, so you cannot assign to its fields"
+                                ),
                             )
                             .with_span(target.span()),
                         );
@@ -5601,6 +5658,7 @@ impl Emitter {
             );
             return;
         };
+        self.reach(name);
         let written = args.len();
         let filled = self.filled(name, args);
         let args = filled.as_deref().unwrap_or(args);
@@ -5715,6 +5773,7 @@ impl Emitter {
             self.unsupported(span, &format!("deferring `{key}`"));
             return;
         }
+        self.reach(&key);
         let Some(signature) = self.signatures.get(key.as_str()).cloned() else {
             self.unsupported(span, &format!("deferring `{key}`"));
             return;
@@ -5976,6 +6035,7 @@ impl Emitter {
                     let Some(function) = self.functions.get(name.as_str()).copied() else {
                         continue;
                     };
+                    self.reach(&name);
                     let mut arguments = Vec::new();
                     let mut ready = true;
                     for (ty, slot) in &slots {
@@ -7863,7 +7923,10 @@ impl Emitter {
             let Some(default) = &field.default else {
                 continue;
             };
-            if fields.iter().any(|(written, _)| written.name == field.name.name) {
+            if fields
+                .iter()
+                .any(|(written, _)| written.name == field.name.name)
+            {
                 continue;
             }
             filled.push((field.name.clone(), default.clone()));
@@ -8173,12 +8236,11 @@ impl Emitter {
             && bad.fields[0].1 != outer_bad.fields[0].1;
         if one_pair {
             let pair = (bad.fields[0].1.key(), outer_bad.fields[0].1.key());
-            match self
-                .conversions
-                .get(&pair)
-                .cloned()
-                .and_then(|key| self.functions.get(&key).copied())
-            {
+            let conversion = self.conversions.get(&pair).cloned();
+            if let Some(key) = &conversion {
+                self.reach(key);
+            }
+            match conversion.and_then(|key| self.functions.get(&key).copied()) {
                 Some(function) => step = Some(function),
                 None => {
                     self.diagnostics.push(
@@ -8975,7 +9037,7 @@ impl Emitter {
                     return self.load(ty, slot);
                 }
                 let named = self.named_in_home(name);
-                        let found = if named == *name {
+                let found = if named == *name {
                     self.consts.get(name).cloned()
                 } else {
                     self.consts
@@ -9693,6 +9755,7 @@ impl Emitter {
             self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
+        self.reach(unit);
         let Some(signature) = self.signatures.get(unit).cloned() else {
             self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
@@ -10855,6 +10918,7 @@ impl Emitter {
             self.diagnostics.push(Self::no_address_of(operand));
             return None;
         };
+        self.reach(named);
         let address = function.as_global_value().as_pointer_value();
         Some(Typed {
             core: Core::Ptr(address),
@@ -11000,6 +11064,7 @@ impl Emitter {
             );
             return None;
         };
+        self.reach(name);
         let (params, return_ty, hidden_context, external) = {
             let signature = self
                 .signatures
@@ -11306,6 +11371,7 @@ impl Emitter {
             );
             return None;
         };
+        self.reach(&key);
         let written = args.len();
         let filled = self.filled(&key, args);
         let args = filled.as_deref().unwrap_or(args);
@@ -12472,8 +12538,7 @@ impl Emitter {
             // qualified name otherwise; the fold reads either spelling.
             Expr::Ident { name, .. } => {
                 let named = self.named_in_home(name);
-                if name == "SHARED" {
-                }
+                if name == "SHARED" {}
                 if named == *name {
                     return self
                         .consts

@@ -1,0 +1,18 @@
+//@stderr_empty
+package main
+
+fn odd(n: i64) -> bool {
+    return even(n)
+}
+
+fn even(n: i64) -> bool {
+    return odd(n)
+}
+
+fn checked(n: i64) -> i64 {
+    return n + 1
+}
+
+fn main() {
+    println($"{}", checked(1))
+}

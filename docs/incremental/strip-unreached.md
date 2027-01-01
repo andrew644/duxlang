@@ -6,9 +6,12 @@ between the lowering and the pass manager.
 
 ## What it does
 
-The lowering writes every body it was given. The walk afterwards takes the
-module apart from its roots and deletes the definitions nothing can reach, so
-the pass manager and the object file never see them.
+The walk afterwards takes the module apart from its roots and deletes what
+nothing can reach, so the pass manager and the object file never see it. When
+this step landed the lowering still wrote every body it was given, and the walk
+was the only thing standing between an object file and dead code. It now checks
+what the lowering wrote, and sweeps what an unreached body leaves behind: the
+name the lowering gives every function before it writes any of them.
 
 The roots are:
 
@@ -24,13 +27,14 @@ A definition is deleted only when it runs out of uses, so nothing the program
 refers to can vanish: the walk follows the references the lowering really
 wrote.
 
-## Known limit
+## A pair of dead functions that call one another
 
-A pair of dead functions that call one another stays. Neither ever runs out of
-uses, and deleting one would leave the other holding a reference to nothing.
-LLVM's own dead-global pass has the same limit. Removing it means deleting in
-post-order over the dead part of the call graph, which `lower-on-demand.md`
-makes unnecessary: those bodies would never be lowered at all.
+Such a pair would stay: neither ever runs out of uses, and deleting one would
+leave the other holding a reference to nothing. LLVM's own dead-global pass has
+the same limit. It stopped mattering when the lowering grew the same rule from
+its own side (`lower-on-demand.md`): nothing writes such a pair, because nothing
+ever names it. `a_cycle_no_call_reaches_never_reaches_the_object` keeps that
+true.
 
 ## How it is called done
 

@@ -12,7 +12,7 @@ the next starts.
 |---|---|---|
 | [strip-unreached.md](strip-unreached.md) | 0 | landed |
 | [test-entry.md](test-entry.md) | 0 | landed |
-| [lower-on-demand.md](lower-on-demand.md) | 0 | open |
+| [lower-on-demand.md](lower-on-demand.md) | 0 | landed |
 | [parallel-parse.md](parallel-parse.md) | 0 | open |
 | [interfaces.md](interfaces.md) | 1 | open |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
@@ -90,6 +90,21 @@ After [test-entry.md](test-entry.md), for `duxc test`:
 
 The program is lowered, optimized, passed and written once for a run instead of
 once per test.
+
+After [lower-on-demand.md](lower-on-demand.md), on a program of 3,002 functions
+where three are reached:
+
+| What | before | after |
+|---|---|---|
+| one debug build | 5.05 s | 2.05 s |
+| twenty tests of that program | 5.48 s | 2.53 s |
+| `hello` debug build | 37 ms | 35 ms |
+
+The front end of that program takes 76 ms, so what is left of the 2.05 s is the
+promising of 3,002 functions and the working out of their signatures, the C
+bitcode, and the writing of the object. That is what
+[interfaces.md](interfaces.md) and [one-object-per-package.md](one-object-per-package.md)
+are for. `hello` does not move: it reaches almost everything it declares.
 
 ## Rules every step must keep
 

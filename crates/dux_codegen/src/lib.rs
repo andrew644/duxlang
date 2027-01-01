@@ -87,10 +87,10 @@ pub struct Options {
     /// machine: `x86_64-pc-windows-gnu` and the like. Absent means the
     /// host, which is what every build was before crossing existed.
     pub target: Option<String>,
-    /// Names the build asks to keep. A name here keeps its function even when
-    /// no call in the program reaches it, because something outside this
-    /// object is going to name it: a test harness writes its entry after the
-    /// object it calls into is already built.
+    /// Names the build asks to keep. A name here is a name this module holds
+    /// for someone outside it, so its function is written even when no call in
+    /// the program reaches it: a test harness writes its entry after the object
+    /// it calls into is already built.
     pub keep: Vec<String>,
     /// Names the build wrote entries for. Each is lowered the way `main` is
     /// lowered: it binds the root context, arms the leak report and answers
@@ -253,6 +253,14 @@ impl CompiledModule {
         let mut emitter = Emitter::new(context, sources.clone(), windows);
         emitter.entry = entry;
         emitter.harness.extend(options.harness.iter().cloned());
+        let mut roots = if entry {
+            vec!["main".to_string()]
+        } else {
+            Vec::new()
+        };
+        roots.extend(options.keep.iter().cloned());
+        roots.extend(options.harness.iter().cloned());
+        emitter.roots = roots.clone();
         emitter.debug_allocator = options.debug_allocator;
         emitter.bounds_checks = options.bounds_checks;
         let diagnostics = emitter.lower(&module, program);
@@ -265,8 +273,6 @@ impl CompiledModule {
                 format!("generated module is invalid: {e}"),
             )]
         })?;
-        let mut roots = options.keep.clone();
-        roots.extend(options.harness.iter().cloned());
         strip::drop_what_nothing_reaches(&module, &roots);
         run_passes(&module, &machine, options.opt_level)?;
         if options.opt_level != OptLevel::None {

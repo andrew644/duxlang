@@ -628,8 +628,10 @@ fn return_carries_a_value_and_mains_fall_through_to_zero() {
 
 #[test]
 fn missing_return_on_one_path_is_reported() {
-    let errors = build("package main\nfn pick() -> i32 { if true { return 1 } }\nfn main() { }")
-        .unwrap_err();
+    let errors = build(
+        "package main\nfn pick() -> i32 { if true { return 1 } }\nfn main() {\n    pick()\n}",
+    )
+    .unwrap_err();
     assert_eq!(errors[0].code, dux_diag::code::TYPE_MISMATCH);
     assert!(errors[0].message.contains("not all paths"), "{errors:?}");
 }
@@ -2266,6 +2268,17 @@ fn a_written_step_is_the_path_a_question_mark_walks() {
         ir.contains("dux.From<Small, Big>.from"),
         "the `from` answers under its pair, and `?` calls it:\n{ir}"
     );
+}
+
+#[test]
+fn a_body_nothing_reaches_makes_no_complaint() {
+    // What a program never reaches is never built (D56), so a gap inside such
+    // a body is not reported by the build: `pick` never returns on every path,
+    // and nothing calls `pick`. The checker is where a gap in code the program
+    // never reaches belongs, not the code the build happens to write.
+    let source = "package main\nfn pick() -> i32 { if true { return 1 } }\nfn main() { }";
+    build(source)
+        .expect("a body nothing reaches is never written, so it is never complained about");
 }
 
 #[test]
