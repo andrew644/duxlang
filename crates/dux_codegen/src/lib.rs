@@ -92,6 +92,11 @@ pub struct Options {
     /// object is going to name it: a test harness writes its entry after the
     /// object it calls into is already built.
     pub keep: Vec<String>,
+    /// Names the build wrote entries for. Each is lowered the way `main` is
+    /// lowered: it binds the root context, arms the leak report and answers
+    /// with 0, it keeps what it calls, and it takes no hidden allocator, so
+    /// the object that calls it needs nothing but its name (D57).
+    pub harness: Vec<String>,
 }
 
 impl Default for Options {
@@ -103,6 +108,7 @@ impl Default for Options {
             bitcode: Vec::new(),
             target: None,
             keep: Vec::new(),
+            harness: Vec::new(),
         }
     }
 }
@@ -168,6 +174,44 @@ impl CompiledModule {
         Self::build_one(program, options, sources, false)
     }
 
+    /// The object a test's process starts from: `main`, one call, and the
+    /// answer. The name is the harness function the build wrote into the other
+    /// object, and that is where the root context is bound and the leak report
+    /// armed, so this module carries no runtime of its own and nothing crosses
+    /// the boundary but a call that takes nothing (D57).
+    pub fn build_entry_to(
+        named: &str,
+        options: Options,
+    ) -> Result<CompiledModule, Vec<Diagnostic>> {
+        let context = process_context();
+        let module = context.create_module("dux_test_entry");
+        let machine = target_machine(options.opt_level, options.target.as_deref())?;
+        module.set_triple(&machine.get_triple());
+        module.set_data_layout(&machine.get_target_data().get_data_layout());
+        let runner = module.add_function(named, context.i32_type().fn_type(&[], false), None);
+        let main = module.add_function("main", context.i32_type().fn_type(&[], false), None);
+        let block = context.append_basic_block(main, "entry");
+        let builder = context.create_builder();
+        builder.position_at_end(block);
+        let answered = builder
+            .build_call(runner, &[], "answered")
+            .map_err(unwritable)?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    code::CODEGEN_FAILED,
+                    format!("`{named}` answers with nothing"),
+                )]
+            })?;
+        let _ = builder.build_return(Some(&answered));
+        module.verify().map_err(unwritable)?;
+        if options.opt_level != OptLevel::None {
+            Self::spread_into_sections(&module);
+        }
+        Ok(CompiledModule { module, machine })
+    }
+
     fn build_one(
         program: &Program,
         options: Options,
@@ -208,6 +252,7 @@ impl CompiledModule {
         }
         let mut emitter = Emitter::new(context, sources.clone(), windows);
         emitter.entry = entry;
+        emitter.harness.extend(options.harness.iter().cloned());
         emitter.debug_allocator = options.debug_allocator;
         emitter.bounds_checks = options.bounds_checks;
         let diagnostics = emitter.lower(&module, program);
@@ -220,7 +265,9 @@ impl CompiledModule {
                 format!("generated module is invalid: {e}"),
             )]
         })?;
-        strip::drop_what_nothing_reaches(&module, &options.keep);
+        let mut roots = options.keep.clone();
+        roots.extend(options.harness.iter().cloned());
+        strip::drop_what_nothing_reaches(&module, &roots);
         run_passes(&module, &machine, options.opt_level)?;
         if options.opt_level != OptLevel::None {
             Self::spread_into_sections(&module);
@@ -274,6 +321,13 @@ pub fn host_triple() -> String {
         .as_str()
         .to_string_lossy()
         .into_owned()
+}
+
+fn unwritable<Problem: std::fmt::Debug>(problem: Problem) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(
+        code::CODEGEN_FAILED,
+        format!("cannot write the test entry: {problem:?}"),
+    )]
 }
 
 fn target_machine(

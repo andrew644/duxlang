@@ -1,6 +1,6 @@
 # One program, one entry per test
 
-State: in progress, sub-steps 1 and 2 of 5 landed. Decision: D57.
+State: in progress, sub-steps 1 to 3 of 5 landed. Decision: D57.
 Code: `crates/dux_codegen` (the names to keep, and the entry) and
 `crates/dux_driver/src/lib.rs` (`run_tests`, `link`).
 
@@ -49,33 +49,37 @@ Each one is committed alone, green.
    `a_module_built_without_its_entry_needs_no_main_of_its_own`,
    `a_main_a_kept_function_calls_is_an_ordinary_function_under_its_own_name`
    and `a_main_no_kept_function_calls_leaves_the_module_entirely`.
-3. The shared object gains one harness function per test, and the per-test
-   object gains nothing but the call.
-
-   The harness function is `main` under another name: it is lowered the way
-   `main` is lowered today, so it binds the root context, arms the leak report,
-   calls its test, turns an `Err` answer into the verdict trap and returns 0.
-   The entry is the one call that reaches it, and nothing else.
+3. Landed. `Options.harness` names the entries the build wrote for itself, and
+   each is lowered the way `main` is: it binds the root context, arms the leak
+   report, answers with 0, keeps what it calls, and takes no hidden allocator.
+   `CompiledModule::build_entry_to` writes the other side, and it is one call:
+   `main` calls the named harness function and hands back its answer, with no
+   runtime of its own.
 
    The order is not a detail. The debug allocator's bookkeeping, the leak
    report and the root context all live where the allocations happen, which is
-   the shared object: an `atexit` armed in a second object would report the
-   allocations of a program that made none there. Putting `main`'s work in the
-   object that holds the runtime leaves one call crossing the boundary, and
-   that call takes no parameters at all — not even the hidden allocator. The
-   two objects cannot then disagree about anything, which is the failure D57
-   was written to keep out.
+   the object that holds the program: an `atexit` armed in a second object
+   would report the allocations of a program that made none there. Putting
+   `main`'s work in that object leaves one call crossing the boundary, and that
+   call takes no parameters at all — not even the hidden allocator. The two
+   objects cannot then disagree about anything, which is the failure D57 was
+   written to keep out.
 
-   Proof: unit tests on the textual IR, one for a test that allocates and one
-   that does not, that the harness function is a root like `main` (no hidden
-   parameter, root context, leak report armed), that an `Err` answer traps, and
-   that the entry object holds one call and a `ret i32 0`.
+   Proof: `an_entry_the_build_writes_owns_the_run_it_is_in`, which reads the
+   textual IR of a harness function around a test that allocates, and
+   `the_entry_the_build_writes_is_one_call_and_an_answer`. The verdict — an
+   `Err` answer trapping as `assert_always(false)` traps — is the body the
+   driver writes into the harness function, so it is pinned by the test corpus
+   in step 4.
 
-4. `link` takes a list of objects instead of one, and `run_tests` builds the
-   shared object once and one entry per test. The old `test_harness` program
-   builder and `build_verdict` go away with this step. Proof: the whole test
-   corpus, which already covers a passing test, a failing test, a leaky test,
-   a test found at any depth, and a test that stops by signal.
+4. `run_tests` writes one harness function per test into the program it builds
+   once — `test_harness` already builds that body, and `build_verdict` the
+   `Result` arms — names them in `Options.harness`, and builds the shared
+   object with `build_without_entry`. Then, per test, `build_entry_to` writes
+   the entry, `link` takes the two objects instead of one, and the process runs
+   as it does today. Proof: the whole test corpus, which already covers a
+   passing test, a failing test, a leaky test, a test found at any depth, and a
+   test that stops by signal.
 5. Numbers into this file, and the state line in `README.md`.
 
 ## What it must not cost

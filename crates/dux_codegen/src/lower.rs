@@ -1101,6 +1101,9 @@ pub(crate) struct Emitter {
     /// lowers the program's `fn main()` as an ordinary function, so the `main`
     /// the link calls can live in another object instead.
     pub(crate) entry: bool,
+    /// The entries the build wrote for itself, by key. Each is lowered the way
+    /// `main` is lowered, and lives in the module whatever calls it.
+    pub(crate) harness: HashSet<String>,
     sources: SourceMap,
     dibuilder: Option<DebugInfoBuilder<'static>>,
     compile_unit: Option<DICompileUnit<'static>>,
@@ -1189,6 +1192,7 @@ impl Emitter {
             stdout: None,
             windows,
             entry: true,
+            harness: HashSet::new(),
             sources,
             dibuilder: None,
             compile_unit: None,
@@ -3194,6 +3198,17 @@ impl Emitter {
             .as_pointer_value()
     }
 
+    /// Whether a function owns the run it is in: the program's `main` in a
+    /// module that is entered there, or an entry the build wrote for itself.
+    /// Such a function binds the root context, arms the leak report and
+    /// answers with 0, and it takes no hidden allocator, so whatever calls it
+    /// across an object boundary needs nothing but its name.
+    fn owns_the_run(&self, unit: &Unit) -> bool {
+        !unit.external
+            && unit.owner.is_none()
+            && ((self.entry && unit.decl.name.name == "main") || self.harness.contains(&unit.key))
+    }
+
     fn declare(&mut self, module: &Module<'static>, unit: &Unit) {
         let key = unit.key.clone();
         // A method of a generic `impl` is not a function: only a receiver that
@@ -3222,9 +3237,14 @@ impl Emitter {
             }
             return;
         }
-        if !external && self.entry && unit.owner.is_none() && function.name.name == "main" {
+        if self.owns_the_run(unit) {
+            let name = if self.entry && function.name.name == "main" {
+                "main".to_string()
+            } else {
+                unit.symbol.clone()
+            };
             let fn_value =
-                module.add_function("main", self.context.i32_type().fn_type(&[], false), None);
+                module.add_function(&name, self.context.i32_type().fn_type(&[], false), None);
             self.functions.insert(key.clone(), fn_value);
             self.signatures.insert(
                 key,
@@ -3449,7 +3469,7 @@ impl Emitter {
         self.loops.clear();
         self.defers.clear();
         self.dead = false;
-        self.is_main = self.entry && unit.owner.is_none() && function.name.name == "main";
+        self.is_main = self.owns_the_run(unit);
         self.result_ty = if self.is_main {
             Some(DuxType::I32)
         } else {

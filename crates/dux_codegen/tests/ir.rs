@@ -64,6 +64,18 @@ fn shared_from(
     CompiledModule::build_without_entry(&program, options, &sources)
 }
 
+fn harnessed_from(
+    pieces: &[(&str, &str)],
+    harness: &[&str],
+) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
+    let (program, sources) = gathered(pieces);
+    let options = Options {
+        harness: harness.iter().map(|name| name.to_string()).collect(),
+        ..Options::default()
+    };
+    CompiledModule::build_without_entry(&program, options, &sources)
+}
+
 fn build_with(source: &str, options: Options) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
@@ -2319,6 +2331,66 @@ fn a_function_a_value_names_is_as_reached_as_a_function_a_call_names() {
         "an address taken is a call waiting to happen:\n{ir}"
     );
     assert!(!ir.contains("never_asked"), "nothing names this one:\n{ir}");
+}
+
+#[test]
+fn the_entry_the_build_writes_is_one_call_and_an_answer() {
+    let ir = CompiledModule::build_entry_to("dux_test_checked", Options::default())
+        .expect("builds")
+        .ir_text();
+    assert!(
+        ir.contains("define i32 @main()"),
+        "the entry is what the link calls:\n{ir}"
+    );
+    assert!(
+        ir.contains("declare i32 @dux_test_checked()")
+            && ir.contains("call i32 @dux_test_checked()"),
+        "the entry is one call to the harness the build wrote:\n{ir}"
+    );
+    assert!(
+        ir.contains("ret i32 %answered"),
+        "the entry hands back the answer:\n{ir}"
+    );
+    assert!(
+        !ir.contains("atexit") && !ir.contains("dux.default_context"),
+        "the entry carries no runtime of its own:\n{ir}"
+    );
+}
+
+#[test]
+fn an_entry_the_build_writes_owns_the_run_it_is_in() {
+    let ir = harnessed_from(
+        &[
+            ("songs", "fn checked() -> i32 {\n    kept := make(i32)\n    return 1\n}"),
+            (
+                "",
+                "fn dux_test_checked() {\n    songs.checked()\n}\n\nfn main() {\n    println($\"{}\", 1)\n}",
+            ),
+        ],
+        &["dux_test_checked"],
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @dux_test_checked()"),
+        "an entry the build wrote is a root: no parameters, not even a hidden allocator, and nothing reaches it from inside:\n{ir}"
+    );
+    assert!(
+        ir.contains("call i32 @songs.checked(ptr"),
+        "the test it calls keeps the allocator it was given:\n{ir}"
+    );
+    assert!(
+        ir.contains("store ptr @dux.default_context"),
+        "the root context is bound where the allocations are:\n{ir}"
+    );
+    assert!(
+        ir.contains("call i32 @atexit(ptr"),
+        "the leak report is armed where the runtime lives:\n{ir}"
+    );
+    assert!(
+        !ir.contains("@main("),
+        "the entry the link calls belongs to the other object:\n{ir}"
+    );
 }
 
 #[test]

@@ -13,7 +13,8 @@ the pass manager and the object file never see them.
 The roots are:
 
 - `main`, the entry the link calls.
-- every name the build asks to keep (`test-entry.md` adds that list).
+- every name the build asks to keep, and every entry the build wrote for
+  itself (`Options.keep` and `Options.harness`; `test-entry.md` says why).
 - every function a global initializer names, which covers a table of function
   pointers and the C bitcode's own constructors.
 - every function an instruction names, which covers a call and an address
