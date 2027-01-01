@@ -167,6 +167,7 @@ dependencies = [
  "dux_lexer",
  "dux_parser",
  "dux_source",
+ "rayon",
 ]
 
 [[package]]

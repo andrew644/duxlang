@@ -58,3 +58,47 @@ program of 150 packages, 9,000 functions and 54,605 lines:
 by what the back end still does for every package it imports, which
 [interfaces.md](interfaces.md) and
 [one-object-per-package.md](one-object-per-package.md) are about.
+
+## The same trick over the declarations
+
+Parsing was only the first half of the front end that can be done on more than
+one thread. `dux_hir` then reads every declaration of the program — its names,
+its defaults, the names its bodies reach — and that took another 34 ms of a
+169 ms `check`, on one thread.
+
+What made it safe is the same shape as the parse: a declaration's names come
+from what the program *declared*, which is all collected before any body is
+read. So the resolver is split in two:
+
+- `Names` holds what the program declares — every name, where each was first
+  written, the signature behind each callable, and what each file reached for.
+  It is built in declaration order, and it is where a name that steps on
+  another's name is said so.
+- `Resolver` reads one declaration against those names. It owns the scope stack,
+  the complaints and the package words it settled, and nothing about one read is
+  of interest to another.
+
+`Names::read_bodies` hands every declaration to `par_iter` and joins what they
+said back **in the order the program wrote them**, which is the order one pair
+of hands would have said them in. The corpus did not change a byte. The two
+phases keep their own order too: what the names of a program are is settled
+before what its bodies say, and `a_name_stepped_on_is_said_before_the_bodies_are_read`
+holds that.
+
+What is *not* parallel yet is `dux_hir::check`, 48 ms: the type checker infers a
+`const`'s type as it goes and the next declaration reads it, so its order is
+part of what it computes, not just of what it reports.
+
+## Numbers, again
+
+| | before | after |
+|---|---|---|
+| `check`, 150 packages, nothing remembered | 196 ms | 167 ms |
+| `build`, the same program | 348 ms | 316 ms |
+| `build`, nothing changed since it was built | 194 ms | 165 ms |
+| twenty tests of it, all kept | 226 ms | 189 ms |
+
+One-thread `check` of the same program is 256 ms, so the front end now runs
+nine-tenths faster on eight cores than it does on one. A small program is where
+it always was: `hello.dux` does not have enough declarations to be worth
+dividing up.

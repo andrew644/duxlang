@@ -15,6 +15,7 @@ use dux_ast::{
 use dux_diag::{code, similar_name, Diagnostic};
 use dux_source::Span;
 use names::{argument_names, parameter_names};
+use rayon::prelude::*;
 use std::collections::HashMap;
 
 mod names;
@@ -72,9 +73,15 @@ pub fn resolve(program: &Program) -> Resolution {
 /// answered where it wrote it.
 pub fn resolve_imports(program: &mut Program, imports: &Imports) -> Resolution {
     let (mut resolution, settled) = {
-        let mut resolver = Resolver::new(program);
-        resolver.imports = imports.clone();
-        resolver.run()
+        let (names, mut complaints) = Names::gather(program, imports);
+        let (said, filed) = names.read_bodies();
+        complaints.extend(said);
+        (
+            Resolution {
+                diagnostics: complaints,
+            },
+            filed,
+        )
     };
     resolution
         .diagnostics
@@ -106,7 +113,11 @@ const PRIMITIVES: &[&str] = &[
     "f64", "int", "uint", "long", "float", "rune", "char", "string", "rawptr",
 ];
 
-struct Resolver<'a> {
+/// What the program declares, before a single body is read: every name it
+/// holds, where each was first written, and the signature behind each callable.
+/// What a body says cannot change what the program declared, which is why every
+/// body is read against one of these, and why they can be read at the same time.
+struct Names<'a> {
     program: &'a Program,
     top_level: HashMap<String, Item>,
     /// Where each top-level name was first written, so a second definition can
@@ -115,6 +126,14 @@ struct Resolver<'a> {
     /// The signature behind each callable name, so a call with the wrong
     /// number of arguments can name the parameter it is missing.
     signatures: HashMap<String, &'a FnDecl>,
+    /// What the files reached: the words each file wrote for a package (D53).
+    imports: Imports,
+}
+
+/// One declaration read against those names. What the read finds goes into
+/// `diagnostics`; nothing else about it is of interest to another declaration.
+struct Resolver<'a> {
+    names: &'a Names<'a>,
     scopes: Vec<Vec<String>>,
     diagnostics: Vec<Diagnostic>,
     /// The module whose body is being read, written the way a use would write
@@ -124,8 +143,6 @@ struct Resolver<'a> {
     /// The parameters of the function being read, while its defaults are read.
     /// A default cannot name one: the call has not supplied it yet.
     owed: Vec<String>,
-    /// What the files reached: the words each file wrote for a package (D53).
-    imports: Imports,
     /// The package words the walk sent to the package they belong to, and what
     /// each is filed under. The walk over the tree rewrites them afterwards.
     settled: Vec<(Span, String)>,
@@ -134,117 +151,147 @@ struct Resolver<'a> {
     reaching: Vec<Span>,
 }
 
-impl<'a> Resolver<'a> {
-    fn new(program: &'a Program) -> Resolver<'a> {
-        Resolver {
+impl<'a> Names<'a> {
+    /// Every name the program declares, in the order the program wrote them,
+    /// and what the shape of the program says about each. What a declaration
+    /// steps on another's name earns is told here, in declaration order.
+    fn gather(program: &'a Program, imports: &Imports) -> (Names<'a>, Vec<Diagnostic>) {
+        let mut names = Names {
             program,
             top_level: HashMap::new(),
             declared_at: HashMap::new(),
             signatures: HashMap::new(),
+            imports: imports.clone(),
+        };
+        let mut complaints = Vec::new();
+        names.collect(&mut complaints);
+        names.check_main(&mut complaints);
+        (names, complaints)
+    }
+
+    /// Read every declaration. What one declaration names does not depend on
+    /// what another says, so they are read on more than one thread and what
+    /// they say is joined back in the order the program wrote them — the same
+    /// order one pair of hands would have said them in, which is what the
+    /// pinned reports of a program hold duxc to (D56).
+    fn read_bodies(&'a self) -> (Vec<Diagnostic>, Vec<(Span, String)>) {
+        let declarations = self.program.scoped();
+        let read: Vec<(Vec<Diagnostic>, Vec<(Span, String)>)> = declarations
+            .par_iter()
+            .map(|scoped| {
+                let mut one = Resolver::at(self, scoped.home.clone());
+                one.declaration(scoped.decl);
+                (one.diagnostics, one.settled)
+            })
+            .collect();
+        let mut diagnostics = Vec::new();
+        let mut settled = Vec::new();
+        for (said, filed) in read {
+            diagnostics.extend(said);
+            settled.extend(filed);
+        }
+        (diagnostics, settled)
+    }
+}
+
+impl<'a> Resolver<'a> {
+    fn at(names: &'a Names<'a>, home: String) -> Resolver<'a> {
+        Resolver {
+            names,
             scopes: Vec::new(),
             diagnostics: Vec::new(),
-            home: String::new(),
+            home,
             owed: Vec::new(),
-            imports: Imports::default(),
             settled: Vec::new(),
             reaching: Vec::new(),
         }
     }
 
-    fn run(mut self) -> (Resolution, Vec<(Span, String)>) {
-        self.collect();
-        self.check_main();
-        for scoped in self.program.scoped() {
-            self.home = scoped.home.clone();
-            match scoped.decl {
-                Decl::Fn(function) => {
-                    self.shape_of_defaults(
-                        function,
-                        true,
-                        &function.name.name,
-                        "leave the default out",
+    /// Everything one declaration has to say: its names, its defaults, and the
+    /// names its body reaches.
+    fn declaration(&mut self, decl: &Decl) {
+        match decl {
+            Decl::Fn(function) => {
+                self.shape_of_defaults(
+                    function,
+                    true,
+                    &function.name.name,
+                    "leave the default out",
+                );
+                self.function(function);
+            }
+            Decl::Impl(impl_block) => {
+                self.scopes.push(Vec::new());
+                for parameter in &impl_block.type_params {
+                    self.bind(&parameter.name.name);
+                }
+                for method in &impl_block.methods {
+                    // A method of `impl Trait for Type` answers to the
+                    // trait, and it is the trait that says what a call
+                    // owes; a default written here would be invisible to
+                    // a call made through the trait.
+                    let may_default = impl_block.trait_name.is_none()
+                        && impl_block.type_params.is_empty()
+                        && method.type_params.is_empty();
+                    let place = format!(
+                        "{}.{name}",
+                        impl_block.type_name.name,
+                        name = method.name.name
                     );
-                    self.function(function);
+                    self.shape_of_defaults(
+                        method,
+                        may_default,
+                        &place,
+                        "leave the default out: the trait says what a call owes",
+                    );
+                    self.function(method);
                 }
-                Decl::Impl(impl_block) => {
-                    self.scopes.push(Vec::new());
-                    for parameter in &impl_block.type_params {
-                        self.bind(&parameter.name.name);
-                    }
-                    for method in &impl_block.methods {
-                        // A method of `impl Trait for Type` answers to the
-                        // trait, and it is the trait that says what a call
-                        // owes; a default written here would be invisible to
-                        // a call made through the trait.
-                        let may_default = impl_block.trait_name.is_none()
-                            && impl_block.type_params.is_empty()
-                            && method.type_params.is_empty();
-                        let place = format!(
-                            "{}.{name}",
-                            impl_block.type_name.name,
-                            name = method.name.name
-                        );
-                        self.shape_of_defaults(
-                            method,
-                            may_default,
-                            &place,
-                            "leave the default out: the trait says what a call owes",
-                        );
-                        self.function(method);
-                    }
-                    self.scopes.pop();
+                self.scopes.pop();
+            }
+            Decl::Trait(definition) => {
+                self.scopes.push(Vec::new());
+                for parameter in &definition.type_params {
+                    self.bind(&parameter.name.name);
                 }
-                Decl::Trait(definition) => {
-                    self.scopes.push(Vec::new());
-                    for parameter in &definition.type_params {
-                        self.bind(&parameter.name.name);
-                    }
-                    for method in &definition.methods {
-                        let place =
-                            format!("{}.{name}", definition.name.name, name = method.name.name);
-                        self.shape_of_defaults(
+                for method in &definition.methods {
+                    let place = format!("{}.{name}", definition.name.name, name = method.name.name);
+                    self.shape_of_defaults(
                             method,
                             false,
                             &place,
                             "leave the default out: a trait writes no body, which is where what a call leaves out comes from",
                         );
-                        self.function(method);
-                    }
-                    self.scopes.pop();
+                    self.function(method);
                 }
-                Decl::Extern(block) => {
-                    for function in &block.functions {
-                        self.shape_of_defaults(
+                self.scopes.pop();
+            }
+            Decl::Extern(block) => {
+                for function in &block.functions {
+                    self.shape_of_defaults(
                             function,
                             false,
                             &function.name.name,
                             "leave the default out: a C function takes the arguments C wrote it to take",
                         );
-                    }
                 }
-                Decl::Const(decl) => self.expr(&decl.value),
-                Decl::Global(decl) => {
-                    if let Some(value) = &decl.value {
-                        self.expr(value);
-                    }
-                }
-                Decl::Struct(record) => {
-                    self.shape_of_field_defaults(record);
-                    self.field_defaults(record);
-                }
-                _ => {}
             }
+            Decl::Const(decl) => self.expr(&decl.value),
+            Decl::Global(decl) => {
+                if let Some(value) = &decl.value {
+                    self.expr(value);
+                }
+            }
+            Decl::Struct(record) => {
+                self.shape_of_field_defaults(record);
+                self.field_defaults(record);
+            }
+            _ => {}
         }
-        self.home.clear();
-        (
-            Resolution {
-                diagnostics: self.diagnostics,
-            },
-            self.settled,
-        )
     }
+}
 
-    fn collect(&mut self) {
+impl<'a> Names<'a> {
+    fn collect(&mut self, complaints: &mut Vec<Diagnostic>) {
         for name in UNIVERSE {
             self.top_level
                 .insert(name.to_string(), Item::Callable(Callable::Opaque));
@@ -268,6 +315,7 @@ impl<'a> Resolver<'a> {
                             required: needed(function),
                         }),
                         function.name.span,
+                        complaints,
                     )
                 }
                 Decl::Extern(block) => {
@@ -276,31 +324,48 @@ impl<'a> Resolver<'a> {
                             &named(&function.name.name),
                             Item::Callable(Callable::Opaque),
                             function.name.span,
+                            complaints,
                         );
                     }
                 }
-                Decl::Struct(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
+                Decl::Struct(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Namespace,
+                    decl.name.span,
+                    complaints,
+                ),
+                Decl::Enum(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Namespace,
+                    decl.name.span,
+                    complaints,
+                ),
+                Decl::Trait(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Trait,
+                    decl.name.span,
+                    complaints,
+                ),
+                Decl::TypeAlias(decl) => self.declare(
+                    &named(&decl.name.name),
+                    Item::Namespace,
+                    decl.name.span,
+                    complaints,
+                ),
+                Decl::Namespace(decl) => {
+                    self.namespace(&named(&decl.name.name), decl.name.span, complaints)
                 }
-                Decl::Enum(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
-                }
-                Decl::Trait(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Trait, decl.name.span)
-                }
-                Decl::TypeAlias(decl) => {
-                    self.declare(&named(&decl.name.name), Item::Namespace, decl.name.span)
-                }
-                Decl::Namespace(decl) => self.namespace(&named(&decl.name.name), decl.name.span),
                 Decl::Const(decl) => self.declare(
                     &named(&decl.name.name),
                     Item::Callable(Callable::Opaque),
                     decl.name.span,
+                    complaints,
                 ),
                 Decl::Global(decl) => self.declare(
                     &named(&decl.name.name),
                     Item::Callable(Callable::Opaque),
                     decl.name.span,
+                    complaints,
                 ),
                 Decl::Impl(_) | Decl::Error { .. } => {}
             }
@@ -309,14 +374,14 @@ impl<'a> Resolver<'a> {
 
     /// A namespace is one thing however often it is named: the import that
     /// asked for it and the module that carries it are the same `mod`.
-    fn namespace(&mut self, name: &str, span: Span) {
+    fn namespace(&mut self, name: &str, span: Span, complaints: &mut Vec<Diagnostic>) {
         if matches!(self.top_level.get(name), Some(Item::Namespace)) {
             return;
         }
-        self.declare(name, Item::Namespace, span);
+        self.declare(name, Item::Namespace, span, complaints);
     }
 
-    fn declare(&mut self, name: &str, item: Item, span: Span) {
+    fn declare(&mut self, name: &str, item: Item, span: Span, complaints: &mut Vec<Diagnostic>) {
         if name == "_" {
             return;
         }
@@ -337,14 +402,14 @@ impl<'a> Resolver<'a> {
                 diagnostic = diagnostic
                     .with_related(*first, format!("previous definition of `{written}` here"));
             }
-            self.diagnostics.push(diagnostic);
+            complaints.push(diagnostic);
         }
         self.declared_at.entry(name.to_string()).or_insert(span);
     }
 
-    fn check_main(&mut self) {
+    fn check_main(&self, complaints: &mut Vec<Diagnostic>) {
         let Some(main) = self.program.find_function("main") else {
-            self.diagnostics.push(
+            complaints.push(
                 Diagnostic::error(
                     code::NO_MAIN,
                     "`main` not found in the package built as a program",
@@ -355,7 +420,7 @@ impl<'a> Resolver<'a> {
             return;
         };
         if !main.params.is_empty() {
-            self.diagnostics.push(
+            complaints.push(
                 Diagnostic::error(
                     code::BAD_MAIN_SIGNATURE,
                     format!(
@@ -372,7 +437,7 @@ impl<'a> Resolver<'a> {
             let ok =
                 matches!(return_ty, Type::Named { name, .. } if name == "i32" || name == "i64");
             if !ok {
-                self.diagnostics.push(
+                complaints.push(
                     Diagnostic::error(
                         code::BAD_MAIN_SIGNATURE,
                         format!(
@@ -387,7 +452,9 @@ impl<'a> Resolver<'a> {
             }
         }
     }
+}
 
+impl<'a> Resolver<'a> {
     /// A default is written where the function is written, and a call leaves
     /// out the end of its argument list. That fixes where a default may go:
     /// last in the list, and only where a body is written to make the value.
@@ -870,17 +937,17 @@ impl<'a> Resolver<'a> {
         if self.bound(name) {
             return;
         }
-        if self.imports.reaches(*span, name) {
+        if self.names.imports.reaches(*span, name) {
             self.reaching.push(*span);
-            if let Some(filed_under) = self.imports.settled(*span, name) {
+            if let Some(filed_under) = self.names.imports.settled(*span, name) {
                 self.settled.push((*span, filed_under));
             }
             return;
         }
-        if !self.imports.speaks(*span) {
+        if !self.names.imports.speaks(*span) {
             return;
         }
-        let Some(package) = self.imports.name_of(name) else {
+        let Some(package) = self.names.imports.name_of(name) else {
             return;
         };
         self.reaching.push(*span);
@@ -948,6 +1015,7 @@ impl<'a> Resolver<'a> {
     fn reachable_names(&self) -> impl Iterator<Item = &str> {
         let bound = self.scopes.iter().flatten().map(String::as_str);
         let declared = self
+            .names
             .top_level
             .keys()
             .map(String::as_str)
@@ -963,9 +1031,10 @@ impl<'a> Resolver<'a> {
             }
         }
         let home = format!("{}{name}", self.home);
-        self.signatures
+        self.names
+            .signatures
             .get(if self.home.is_empty() { name } else { &home })
-            .or_else(|| self.signatures.get(name))
+            .or_else(|| self.names.signatures.get(name))
             .copied()
     }
 
@@ -1059,11 +1128,11 @@ impl<'a> Resolver<'a> {
             }
         }
         if !self.home.is_empty() {
-            if let Some(item) = self.top_level.get(&format!("{}{name}", self.home)) {
+            if let Some(item) = self.names.top_level.get(&format!("{}{name}", self.home)) {
                 return Some(*item);
             }
         }
-        self.top_level.get(name).copied()
+        self.names.top_level.get(name).copied()
     }
 
     fn callable(&self, name: &str) -> Callable {
@@ -1074,9 +1143,10 @@ impl<'a> Resolver<'a> {
         }
         let home = format!("{}{name}", self.home);
         match self
+            .names
             .top_level
             .get(if self.home.is_empty() { name } else { &home })
-            .or_else(|| self.top_level.get(name))
+            .or_else(|| self.names.top_level.get(name))
         {
             Some(Item::Callable(callable)) => *callable,
             _ => Callable::Opaque,

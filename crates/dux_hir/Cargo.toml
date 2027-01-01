@@ -8,6 +8,7 @@ license.workspace = true
 dux_ast = { workspace = true }
 dux_source = { workspace = true }
 dux_diag = { workspace = true }
+rayon = { workspace = true }
 
 [dev-dependencies]
 dux_source = { workspace = true }

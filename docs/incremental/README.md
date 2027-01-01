@@ -71,9 +71,9 @@ build of the compiler:
 
 | | nothing kept | everything kept |
 |---|---|---|
-| big: build — 150 packages, 9,227 declarations | 348 ms | 194 ms |
-| big: check the same program | 196 ms | **16 ms** |
-| big: twenty tests of it | 794 ms | 226 ms |
+| big: build — 150 packages, 9,227 declarations | 316 ms | 165 ms |
+| big: check the same program | 167 ms | **16 ms** |
+| big: twenty tests of it | 759 ms | 189 ms |
 | fat: build — 3,002 functions, three reached | 128 ms | 79 ms |
 | hello.dux: build | 45 ms | 14 ms |
 | hello.dux: run | — | 15 ms |
@@ -168,35 +168,43 @@ one name can answer:
 
 ## Where a debug build goes now
 
-The same program, measured inside the compiler:
+Measured inside the compiler, on the same program as the table above. Two of
+these run on every core; the rest are one thread's work.
 
-| What | ms |
-|---|---|
-| read and merge the 150 files | 17 |
-| parse them, on every core | 76 |
-| names, imports, types, checking | 48 |
-| name and group the 9,227 declarations | 32 |
-| decide who carries the allocator | 22 |
-| promise every function, with its signature | 37 |
-| write the 150 bodies the program reaches | 8 |
-| delete what nothing reaches | 2 |
-| run the optimiser | 0 (nothing runs at `-O0`) |
-| write the object | 7 |
-| link | 20 |
-| start up, find the standard library, report | 15 |
+| What | ms | on every core |
+|---|---|---|
+| parse the 150 files the walk found | 31 | yes (118 ms on one) |
+| parse the standard library the imports reach | 17 | no |
+| prelude | 2 | no |
+| collect the 9,227 names the program declares | 17 | no |
+| read every declaration against them | 12 | yes (34 ms on one) |
+| type check every body | 48 | no |
+| name and group the declarations for codegen | 32 | no |
+| decide who carries the allocator | 22 | no |
+| promise every function, with its signature | 31 | no |
+| write the 150 bodies the program reaches | 7 | no |
+| delete what nothing reaches, write the object | 9 | no |
+| link | 20 | no |
+| start up, find the standard library, report | 15 | no |
 
-So a build of a big program is about a third front end and about a third
+Four of these are the same work the last phase of this plan should make
+per-package and cacheable — the standard library's parse, the name collection,
+the type check, and the declaration work the back end does for every package it
+imports. Two more are algorithmic and are still open: promising a signature no
+call needs, and deciding who carries an allocator for bodies no call reaches.
+
+So a build of a big program is about a half front end and about a quarter
 declaration work, and the machine code itself is the small part. `hello.dux`
-builds in 38 ms of the same box, most of which is starting up and linking.
+builds in 45 ms of the same box, most of which is starting up and linking.
 
 A build that was asked the same question before keeps its answer, which is what
 [cache-key.md](cache-key.md) is for; the same program, asked twice:
 
 | What | first build | kept |
 |---|---|---|
-| 150 packages, 9,227 declarations | 329 ms | 176 ms |
-| twenty tests of that program | 759 ms | 212 ms |
-| `hello.dux` | 40 ms | 17 ms |
+| 150 packages, 9,227 declarations | 316 ms | 165 ms |
+| twenty tests of that program | 759 ms | 189 ms |
+| `hello.dux` | 45 ms | 14 ms |
 
 A test run was twenty-five builds of the pieces a test needs and is now a run of
 twenty executables: what a test run may keep is the program object and each
@@ -209,18 +217,19 @@ answers "is this program well?".
 
 That ordering says what the remaining phases are worth. Remembering the front end
 ([interfaces.md](interfaces.md)) is what stops an unchanged package being read,
-parsed and checked again, which is the front end's 168 ms. One object per package
+parsed and checked again, which is the front end's 127 ms. One object per package
 ([one-object-per-package.md](one-object-per-package.md)) is what stops a
 package's declarations being named, grouped and promised by a build that reaches
-a hundred and fifty of them, which is the declaration work's 91 ms. The key
+a hundred and fifty of them, which is the declaration work's 85 ms. The key
 ([cache-key.md](cache-key.md)) is what makes either reuse safe, and the thing
 that lets the editor keep its answers between edits.
 
-Both of the remaining steps are architecture rather than algorithm:
-`dux_hir` is given whole programs today by design, [D53](../../DESIGN.md), and
-per-package objects need every merged symbol to be mergeable. Those are decisions
-as much as they are work, which is why everything that needed no such decision
-went first.
+What is left is architecture rather than algorithm: `dux_hir` is given a whole
+program today because that was the cheapest answer while one module was the whole
+answer, and per-package objects need every merged symbol to be mergeable.
+D56 decided the rule both steps work to — a package is rebuilt when its own text
+or an imported interface changes — so what remains is the work, not the
+decision.
 
 ## Rules every step must keep
 

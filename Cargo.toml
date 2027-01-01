@@ -35,4 +35,5 @@ dux_codegen = { path = "crates/dux_codegen" }
 dux_cinterop = { path = "crates/dux_cinterop" }
 dux_std = { path = "crates/dux_std" }
 dux_lsp = { path = "crates/dux_lsp" }
+rayon = "1"
 inkwell = { version = "0.11.0", default-features = false, features = ["llvm23-1"] }

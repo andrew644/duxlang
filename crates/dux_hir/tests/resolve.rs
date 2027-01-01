@@ -787,3 +787,55 @@ fn main() {
         vec![dux_diag::code::UNDECLARED]
     );
 }
+
+/// Every declaration is read on its own, and a number of them at once. What
+/// they say must still come back in the order the program wrote them: the
+/// report of a program is pinned, and a cache or a thread that reordered a
+/// warning would be a broken one (D56).
+#[test]
+fn a_programs_many_complaints_come_back_in_the_order_it_wrote_them() {
+    let mut source = String::from("package t\n\nfn main() {\n}\n");
+    for place in 0..200 {
+        source.push_str(&format!(
+            "\nfn f{place}() {{\n    nothing_here_{place}()\n}}\n"
+        ));
+    }
+    let said = diagnose(&source);
+    assert_eq!(said.len(), 200, "every body names a name that is not there");
+    let starts: Vec<u32> = said
+        .iter()
+        .map(|d| {
+            d.span
+                .expect("every complaint names where it was written")
+                .start
+        })
+        .collect();
+    let mut sorted = starts.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        starts, sorted,
+        "the complaints are in the order they were written"
+    );
+}
+
+/// What one declaration steps on another's name is said before any of the
+/// bodies are read, so a program whose names collide says so ahead of what its
+/// bodies reach for.
+#[test]
+fn a_name_stepped_on_is_said_before_the_bodies_are_read() {
+    let source =
+        "package t\n\nfn twice() {\n    nothing_here()\n}\n\nfn twice() {\n}\n\nfn main() {\n}\n";
+    let said = diagnose(source);
+    let stepped = said
+        .iter()
+        .position(|d| d.code == dux_diag::code::DUPLICATE_DEFINITION)
+        .expect("the second `twice` is said to step on the first");
+    let missing = said
+        .iter()
+        .position(|d| d.code == dux_diag::code::UNDECLARED)
+        .expect("the body names a name that is not there");
+    assert!(
+        stepped < missing,
+        "what the names of the program are is settled before what its bodies say: {said:?}"
+    );
+}
