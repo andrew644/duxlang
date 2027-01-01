@@ -1815,13 +1815,8 @@ impl Emitter {
             || self.consts.contains_key(&named)
             || self.globals.contains_key(&named)
             || self.private.contains_key(&named)
+            || self.known(&named)
         {
-            return named;
-        }
-        if self.known(name) {
-            return name.to_string();
-        }
-        if self.known(&named) {
             return named;
         }
         name.to_string()

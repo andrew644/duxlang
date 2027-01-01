@@ -1,0 +1,11 @@
+package fives.measure
+
+const RING: usize = 2
+
+fn twice(deep: usize) -> usize {
+    return spin(deep)
+}
+
+fn spin(deep: usize) -> usize {
+    return deep * RING
+}

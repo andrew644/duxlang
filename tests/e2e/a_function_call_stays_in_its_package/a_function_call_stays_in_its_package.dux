@@ -1,0 +1,14 @@
+//@deps _packages
+//@stderr_empty
+package main
+
+import fives.measure as five
+import sixes.gauge as six
+
+fn spin(a: usize, b: usize) -> usize {
+    return a + b
+}
+
+fn main() {
+    println($"{five.twice(6)} {six.twice(6)} {spin(1, 2)}")
+}

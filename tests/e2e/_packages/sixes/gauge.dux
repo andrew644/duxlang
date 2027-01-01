@@ -1,0 +1,11 @@
+package sixes.gauge
+
+const RING: usize = 3
+
+fn twice(deep: usize) -> usize {
+    return spin(deep)
+}
+
+fn spin(deep: usize) -> usize {
+    return deep * RING
+}
