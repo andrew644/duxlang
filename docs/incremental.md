@@ -26,25 +26,44 @@ Their bitcode is keyed by the content of everything clang saw
 
 ### Numbers
 
-Measured on the dev box with `target/debug/duxc`. The big program is generated:
-150 packages, 84,000 lines, 9,000 functions, and `main` calls 150 of them.
+Measured on the dev box, best of three runs, with a `duxc` built in debug mode.
+The big program is generated: 150 packages, 84,000 lines, 9,000 functions, and
+`main` calls 150 of them. These are the figures before any of this work.
 
 | Program | `check` | `build` | `build --release` |
 |---|---|---|---|
-| `hello` | 16 ms | 52 ms | 12 ms |
-| big program | 377 ms | 2.34 s | 4.14 s |
+| `hello` | 16 ms | 51 ms | 69 ms |
+| big program | 376 ms | 2.36 s | 4.22 s |
 
 What those builds carry is worth as much as the timings:
 
 - `hello` calls one function, and its object file holds 84 of them. The rest
   are trait implementations the prelude writes for `bool`, `f32` and friends.
 - The big program lowers 9,000 function bodies for 150 calls, and writes a
-  6.8 MB object for a 2.3 MB executable.
+  6.8 MB object for a 2.4 MB executable.
 - `duxc test` analyses once, then lowers, emits, links and runs one whole
-  program per `#[test]` function. That is about 54 ms per test at hello size.
+  program per `#[test]` function. One test in a file of its own costs 90 ms.
 - `duxc lsp` runs the whole front end from disk for every change, every hover
   and every go-to-definition.
 - Nothing runs on a second thread.
+
+### After phase 0, step 1
+
+The same programs once `drop_what_nothing_reaches` had landed
+(`crates/dux_codegen/src/strip.rs`):
+
+| Program | `check` | `build` | `build --release` |
+|---|---|---|---|
+| `hello` | 16 ms | 45 ms | 48 ms |
+| big program | 369 ms | 1.90 s | 1.95 s |
+
+- `hello`'s object file holds 4 functions instead of 84.
+- The big program writes a 104 KB object instead of a 6.8 MB one, and its
+  executable is 50 KB instead of 2.4 MB.
+- One test in a file of its own costs 77 ms instead of 90 ms.
+- What is left of the big debug build is the front end (369 ms) and the
+  lowering of every body. The step that removes the lowering of bodies nothing
+  reaches needs the call graph, so it waits for phase 1.
 
 ## Phase 0. Pay only for what the program reaches
 
@@ -53,12 +72,14 @@ win at a tenth of the risk of the phases after it, and phase 2 cannot work
 without it: a package that lowers everything it imports would produce an
 object file for everything, however little the program asked for.
 
-1. Dead code never reaches the object. After the lowering finishes, walk the
-   module from its roots and delete the function definitions nothing can
-   reach. The roots are `main`, every definition the link needs by name, and
-   every function a global initializer or an address-of names. This cannot
+1. Landed. Dead code never reaches the object. After the lowering finishes,
+   walk the module from its roots and delete the function definitions nothing
+   can reach. The roots are `main`, every definition the link needs by name,
+   and every function a global initializer or an address-of names. This cannot
    delete something the program uses, because the walk follows the references
-   the lowering actually wrote.
+   the lowering actually wrote. A pair of dead functions that call one another
+   stays, as it does in LLVM's own dead-global pass, because neither of them
+   ever runs out of uses.
 2. One test binary. `duxc test` builds the program once, with every `#[test]`
    function kept, and picks which one to run from an argument. The per-function
    `.text.*` sections and `--gc-sections` already keep the binary small.

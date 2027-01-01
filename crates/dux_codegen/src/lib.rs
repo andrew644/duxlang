@@ -10,6 +10,7 @@ use std::path::Path;
 
 mod lower;
 mod runtime;
+mod strip;
 
 use lower::Emitter;
 
@@ -188,6 +189,7 @@ impl CompiledModule {
                 format!("generated module is invalid: {e}"),
             )]
         })?;
+        strip::drop_what_nothing_reaches(&module);
         run_passes(&module, &machine, options.opt_level)?;
         if options.opt_level != OptLevel::None {
             Self::spread_into_sections(&module);

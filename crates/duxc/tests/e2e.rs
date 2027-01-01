@@ -946,6 +946,50 @@ fn the_debug_info_describes_the_program_the_way_a_debugger_reads_it() {
 }
 
 #[test]
+fn what_no_call_reaches_never_reaches_the_object() {
+    let stem = "a_function_no_call_reaches_never_reaches_the_object";
+    let scratch = Path::new(SCRATCH_DIR).join("no-call-reaches");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("scratch is writable");
+    let object = scratch.join("program.o");
+    let build = Command::new(env!("CARGO_BIN_EXE_duxc"))
+        .arg("build")
+        .arg(fixture(stem))
+        .arg("--emit=obj")
+        .arg("-o")
+        .arg(&object)
+        .arg("--out-dir")
+        .arg(&scratch)
+        .output()
+        .expect("the compiler runs");
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let read = ["nm", "nm-23"]
+        .iter()
+        .map(|tool| Command::new(tool).arg(&object).output())
+        .find_map(|attempt| attempt.ok())
+        .expect("nm is runnable");
+    assert!(
+        read.status.success(),
+        "nm failed: {}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let symbols = String::from_utf8_lossy(&read.stdout).into_owned();
+    assert!(
+        symbols.contains("sung"),
+        "the function a call names is in the object:\n{symbols}"
+    );
+    assert!(
+        !symbols.contains("never_asked"),
+        "a function no call reaches was written into the object:\n{symbols}"
+    );
+}
+
+#[test]
 fn cimports_names_what_crossed_and_what_the_header_kept_back() {
     let report = fixture("c_header_lib");
     let text = Command::new(env!("CARGO_BIN_EXE_duxc"))

@@ -1,0 +1,14 @@
+//@stderr_empty
+package main
+
+fn sung() -> i32 {
+    return 7
+}
+
+fn never_asked() -> i32 {
+    return 3
+}
+
+fn main() {
+    println($"{}", sung())
+}

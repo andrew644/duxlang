@@ -2092,7 +2092,7 @@ fn main() {
 #[test]
 fn bitwise_operators_lower_to_the_machines_own_instructions() {
     let ir = build(
-        "package main\nfn meet(a: u32, b: u32) -> u32 { return a & b }\nfn join(a: u32, b: u32) -> u32 { return a | b }\nfn differ(a: u32, b: u32) -> u32 { return a ^ b }\nfn turn(a: u32) -> u32 { return ~a }\nfn main() { }",
+        "package main\nfn meet(a: u32, b: u32) -> u32 { return a & b }\nfn join(a: u32, b: u32) -> u32 { return a | b }\nfn differ(a: u32, b: u32) -> u32 { return a ^ b }\nfn turn(a: u32) -> u32 { return ~a }\nfn main() {\n    println($\"{}\", meet(3, 1) + join(3, 1) + differ(3, 1) + turn(3))\n}",
     )
     .expect("builds")
     .ir_text();
@@ -2114,7 +2114,7 @@ fn bitwise_operators_lower_to_the_machines_own_instructions() {
 #[test]
 fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
     let unsigned =
-        build("package main\nfn back(a: u32, n: u32) -> u32 { return a >> n }\nfn main() { }")
+        build("package main\nfn back(a: u32, n: u32) -> u32 { return a >> n }\nfn main() {\n    println($\"{}\", back(8, 1))\n}")
             .expect("builds")
             .ir_text();
     assert!(
@@ -2122,7 +2122,7 @@ fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
         "an unsigned value shifts in zeroes:\n{unsigned}"
     );
     let signed =
-        build("package main\nfn back(a: i32, n: i32) -> i32 { return a >> n }\nfn main() { }")
+        build("package main\nfn back(a: i32, n: i32) -> i32 { return a >> n }\nfn main() {\n    println($\"{}\", back(-8, 1))\n}")
             .expect("builds")
             .ir_text();
     assert!(
@@ -2130,7 +2130,7 @@ fn a_shift_steps_left_and_carries_the_sign_only_for_a_signed_value() {
         "a signed value shifts in its own sign:\n{signed}"
     );
     let forward =
-        build("package main\nfn step(a: u8, n: u8) -> u8 { return a << n }\nfn main() { }")
+        build("package main\nfn step(a: u8, n: u8) -> u8 { return a << n }\nfn main() {\n    println($\"{}\", step(8, 1))\n}")
             .expect("builds")
             .ir_text();
     assert!(
@@ -2226,7 +2226,7 @@ fn an_align_that_is_not_a_power_of_two_is_refused() {
 #[test]
 fn a_written_step_is_the_path_a_question_mark_walks() {
     let ir = build(
-        "enum Small {\n    Missing,\n}\nenum Big {\n    Lost,\n}\nimpl From {\n    fn from(s: Small) -> Big {\n        match s {\n            Small::Missing => return Big::Lost,\n        }\n    }\n}\nfn small_step() -> Result<i32, Small> {\n    return Err(Small::Missing)\n}\nfn big_step() -> Result<i32, Big> {\n    v := small_step()?\n    return Ok(v)\n}\nfn main() {\n    println($\"{}\", 1)\n}",
+        "enum Small {\n    Missing,\n}\nenum Big {\n    Lost,\n}\nimpl From {\n    fn from(s: Small) -> Big {\n        match s {\n            Small::Missing => return Big::Lost,\n        }\n    }\n}\nfn small_step() -> Result<i32, Small> {\n    return Err(Small::Missing)\n}\nfn big_step() -> Result<i32, Big> {\n    v := small_step()?\n    return Ok(v)\n}\nfn main() {\n    match big_step() {\n        Result::Ok(v) => println($\"{}\", v),\n        Result::Err(lost) => println(\"lost\"),\n    }\n}",
     )
     .expect("`?` finds the written step")
     .ir_text();
@@ -2267,14 +2267,48 @@ fn a_debug_build_leaves_every_function_in_the_default_section() {
 }
 
 #[test]
+fn a_function_no_call_reaches_is_never_written_into_the_module() {
+    let ir = built_from(&[
+        (
+            "songs",
+            "fn sung() -> i32 {\n    return 7\n}\n\nfn never_asked() -> i32 {\n    return 3\n}",
+        ),
+        ("", "fn main() {\n    println($\"{}\", songs.sung())\n}"),
+    ])
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("songs.sung"),
+        "a call reaches its function:\n{ir}"
+    );
+    assert!(
+        !ir.contains("never_asked"),
+        "a package function no call names is not code the program needs:\n{ir}"
+    );
+}
+
+#[test]
+fn a_function_a_value_names_is_as_reached_as_a_function_a_call_names() {
+    let ir = build(
+        "package main\nfn sung() -> i32 {\n    return 7\n}\n\nfn never_asked() -> i32 {\n    return 3\n}\n\nfn main() {\n    chosen := &sung\n    println($\"{}\", chosen())\n}",
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @sung("),
+        "an address taken is a call waiting to happen:\n{ir}"
+    );
+    assert!(!ir.contains("never_asked"), "nothing names this one:\n{ir}");
+}
+
+#[test]
 fn a_body_of_its_own_is_emitted_even_when_it_does_nothing() {
     let ir = build("package main\nfn quiet() { }\nfn main() { quiet() }")
         .expect("builds")
         .ir_text();
     assert!(
         ir.contains("define void @quiet()"),
-        "a definition always reaches the object file; only an `extern` \
-         declaration stays out of it:\n{ir}"
+        "a body the program reaches stands in the object file, empty or not:\n{ir}"
     );
     assert!(
         !ir.contains("declare void @quiet()"),
