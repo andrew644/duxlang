@@ -11,7 +11,7 @@ the next starts.
 | Step | Phase | State |
 |---|---|---|
 | [strip-unreached.md](strip-unreached.md) | 0 | landed |
-| [test-entry.md](test-entry.md) | 0 | in progress |
+| [test-entry.md](test-entry.md) | 0 | landed |
 | [lower-on-demand.md](lower-on-demand.md) | 0 | open |
 | [parallel-parse.md](parallel-parse.md) | 0 | open |
 | [interfaces.md](interfaces.md) | 1 | open |
@@ -79,6 +79,17 @@ After [strip-unreached.md](strip-unreached.md):
 - One test in a file of its own costs 77 ms instead of 90 ms.
 - What is left of the big debug build is the front end (369 ms) and the
   lowering of every body, reached or not.
+
+After [test-entry.md](test-entry.md), for `duxc test`:
+
+| What | before | after |
+|---|---|---|
+| one test, alone in a file | 13 ms | 10 ms |
+| twenty tests in one file | 790 ms | 475 ms |
+| twenty tests of a program of 3,000 functions | 4.56 s | 0.68 s |
+
+The program is lowered, optimized, passed and written once for a run instead of
+once per test.
 
 ## Rules every step must keep
 
