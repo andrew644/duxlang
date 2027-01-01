@@ -456,7 +456,14 @@ fn build(args: &BuildArgs<'_>, err: &mut impl Write) -> ExitCode {
                 (None, Emit::Ir) => artifact.object.with_extension("ll").display().to_string(),
                 (None, Emit::Ast) => artifact.object.display().to_string(),
             };
-            let _ = writeln!(std::io::stdout(), "wrote {written}");
+            // A build that kept what was already there says so rather than
+            // claiming a file it did not write.
+            let message = if artifact.reused && out.is_none() {
+                format!("left {written} as it was")
+            } else {
+                format!("wrote {written}")
+            };
+            let _ = writeln!(std::io::stdout(), "{message}");
             ExitCode::SUCCESS
         }
         Err(failure) => {

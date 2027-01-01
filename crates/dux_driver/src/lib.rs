@@ -5,9 +5,11 @@ use dux_ast::{
 use dux_codegen::{CompiledModule, OptLevel, Options};
 use dux_diag::{code, render, similar_name, Diagnostic, Severity};
 use dux_parser::parse;
+pub mod key;
 pub mod manifest;
 
 use dux_source::{FileId, Span};
+pub use key::BuildKey;
 pub use manifest::{find_manifest, parse_manifest, Manifest};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -1046,10 +1048,7 @@ fn load_packages(
                             .unwrap_or(arrivals[package].first.1),
                     )
                     .with_label(format!("`{package}` reaches here under `{claim}`"))
-                    .with_related(
-                        first_span,
-                        format!("`{first}` was imported here first"),
-                    )
+                    .with_related(first_span, format!("`{first}` was imported here first"))
                     .with_help("write one of them under another word with `import .. as name`"),
                 );
             }
@@ -1205,11 +1204,18 @@ pub struct BuildRequest<'a> {
 pub struct BuiltArtifact {
     pub object: std::path::PathBuf,
     pub executable: std::path::PathBuf,
+    /// Whether this build kept the object and executable an earlier build of
+    /// the same question wrote, instead of writing them again.
+    pub reused: bool,
+    /// The module as text, for `--emit=llvm-ir`. A build that reused the object
+    /// it wrote before has no module in hand and says nothing here.
     pub ir: String,
     pub data_layout: String,
 }
 
-fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArtifact), Failure> {
+/// Read a program, or say why it cannot be read. Every build starts here, and
+/// a build that reuses what it built last time goes no further into this file.
+fn read_the_program(request: &BuildRequest) -> Result<Analyzed, Failure> {
     let analyzed = analyze_with(request.source, &request.deps)?;
     if analyzed.has_errors() {
         return Err(Failure {
@@ -1217,28 +1223,47 @@ fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArt
             diagnostics: analyzed.diagnostics,
         });
     }
+    Ok(analyzed)
+}
+
+/// What this build promises about the machine code it writes. An answer here is
+/// the whole of what the code generator is told, which makes it the half of the
+/// key that is not the program's text.
+fn promises(analyzed: &Analyzed, request: &BuildRequest) -> Result<Options, Vec<Diagnostic>> {
     if let Some(triple) = &request.target {
         let host = dux_codegen::host_triple();
         if triple != &host && request.opt_level == dux_codegen::OptLevel::None {
-            return Err(Failure::bare(vec![Diagnostic::error(
+            return Err(vec![Diagnostic::error(
                 code::UNSUPPORTED_IN_BUILD,
                 format!("the debug runtime (guard pages, poison, `mmap`) belongs to `{host}`, not to `{triple}`"),
             )
-            .with_note("cross builds go `--release`: the release runtime asks the target only for `malloc` and `printf`")]));
+            .with_note("cross builds go `--release`: the release runtime asks the target only for `malloc` and `printf`")]);
         }
     }
-    let module = match generate(&analyzed, &analyzed.program, request) {
-        Ok(module) => module,
-        Err(diagnostics) => {
-            return Err(Failure {
-                sources: analyzed.sources,
+    build_options(analyzed, request)
+}
+
+/// Lower the program and write its object. The report of a build that could not
+/// do that belongs to the program, so the caller hands it the source.
+fn write_the_program(
+    analyzed: &Analyzed,
+    program: &Program,
+    options: &Options,
+    request: &BuildRequest,
+    stem: &str,
+) -> Result<BuiltArtifact, Failure> {
+    let module =
+        CompiledModule::build_with_line_tables(program, options.clone(), &analyzed.sources)
+            .map_err(|diagnostics| Failure {
+                sources: analyzed.sources.clone(),
                 diagnostics,
-            })
-        }
-    };
-    let artifact = package(&module, request, &output_stem(request.source))?;
-    // A warning earns its keep only if the program hears it on a build that
-    // went well; on one that failed, the report below carries it anyway.
+            })?;
+    package(&module, request, stem)
+}
+
+/// A warning earns its keep only if the program hears it on a build that went
+/// well; on one that failed, the report carries it anyway.
+fn tell_the_warnings(analyzed: &Analyzed) {
     let warnings: Vec<Diagnostic> = analyzed
         .diagnostics
         .iter()
@@ -1248,33 +1273,10 @@ fn compile(request: &BuildRequest) -> Result<(Analyzed, CompiledModule, BuiltArt
     if !warnings.is_empty() {
         report(&analyzed.sources, &warnings, &mut std::io::stderr());
     }
-    Ok((analyzed, module, artifact))
-}
-
-/// Lower a program to a module. The program may not be the one the source
-/// says — a test harness hands in a program it built itself.
-fn generate(
-    analyzed: &Analyzed,
-    program: &Program,
-    request: &BuildRequest,
-) -> Result<CompiledModule, Vec<Diagnostic>> {
-    let options = build_options(analyzed, request)?;
-    CompiledModule::build_with_line_tables(program, options, &analyzed.sources)
 }
 
 /// Lower the program a test run is entered from, which holds no `main`: every
 /// test, and one entry the build wrote for each of them (D57).
-fn generate_harnessed(
-    analyzed: &Analyzed,
-    program: &Program,
-    request: &BuildRequest,
-    harness: &[String],
-) -> Result<CompiledModule, Vec<Diagnostic>> {
-    let mut options = build_options(analyzed, request)?;
-    options.harness = harness.to_vec();
-    CompiledModule::build_without_entry(program, options, &analyzed.sources)
-}
-
 /// The promises a build makes about the code it writes, as the code generator
 /// wants them.
 fn build_options(analyzed: &Analyzed, request: &BuildRequest) -> Result<Options, Vec<Diagnostic>> {
@@ -1328,6 +1330,7 @@ fn package(
     Ok(BuiltArtifact {
         object,
         executable,
+        reused: false,
         ir: module.ir_text(),
         data_layout: module.data_layout(),
     })
@@ -1340,7 +1343,47 @@ pub fn build(
     if request.emit == Emit::Ast {
         return emit_ast(request, out_override);
     }
-    let (analyzed, _module, artifact) = compile(request)?;
+    let analyzed = read_the_program(request)?;
+    let stem = output_stem(request.source);
+    let options = match promises(&analyzed, request) {
+        Ok(options) => options,
+        Err(diagnostics) => {
+            return Err(Failure {
+                sources: analyzed.sources,
+                diagnostics,
+            })
+        }
+    };
+    let link_line = libraries(&analyzed.program, request.source);
+    let key = BuildKey::of(
+        &analyzed.sources,
+        request.source,
+        &request.out_dir,
+        &options,
+        &linker_command(),
+        &link_line,
+    );
+    let key_file = key.file_in(&stem);
+    if request.emit == Emit::Execute && key.is_the_answer_already(&key_file) {
+        let object = request.out_dir.join(format!("{stem}.o"));
+        let executable = request.out_dir.join(&stem);
+        if object.is_file() && executable.is_file() {
+            tell_the_warnings(&analyzed);
+            let artifact = BuiltArtifact {
+                object,
+                executable,
+                reused: true,
+                ir: String::new(),
+                data_layout: String::new(),
+            };
+            if let Some(path) = out_override {
+                std::fs::copy(&artifact.executable, path).map_err(|e| io_failure(path, e))?;
+            }
+            return Ok(artifact);
+        }
+    }
+    let artifact = write_the_program(&analyzed, &analyzed.program, &options, request, &stem)?;
+    tell_the_warnings(&analyzed);
     match request.emit {
         Emit::LlvmIr => {
             let path = out_override
@@ -1357,10 +1400,14 @@ pub fn build(
             link(
                 &artifact,
                 &[],
-                &libraries(&analyzed.program, request.source),
+                &link_line,
                 request.target.as_deref(),
                 request.opt_level != OptLevel::None,
             )?;
+            // The key is written once the executable is standing, so a build
+            // that died between the object and the link is not taken for one
+            // that finished.
+            key.store(&key_file);
             if let Some(path) = out_override {
                 std::fs::copy(&artifact.executable, path).map_err(|e| io_failure(path, e))?;
             }
@@ -1581,8 +1628,9 @@ pub fn run_tests(
     let stem = output_stem(source);
     let names: Vec<String> = tests.iter().map(|(test, ..)| harness_name(test)).collect();
     let program = harness_program(&tests, &analyzed.program)?;
-    let shared = match generate_harnessed(&analyzed, &program, &request, &names) {
-        Ok(module) => module,
+    let libraries = libraries(&program, source);
+    let mut options = match promises(&analyzed, &request) {
+        Ok(options) => options,
         Err(diagnostics) => {
             return Err(Failure {
                 sources: analyzed.sources,
@@ -1590,23 +1638,44 @@ pub fn run_tests(
             })
         }
     };
-    // One object holds the program and every test in it. Every test then adds
-    // an object of its own, whose whole content is the call into that one.
-    let shared_object = package(&shared, &request, &format!("{stem}-harness"))?;
-    let libraries = libraries(&program, source);
+    options.harness = names.clone();
+    // One object holds the program and every test in it, and every test links an
+    // entry of its own beside it. The object is the expensive part, and it is
+    // the answer to a question the run can measure: the same text and the same
+    // promises mean the same object, whatever the tests then say.
+    let harness_stem = format!("{stem}-harness");
+    let shared_object = out_dir.join(format!("{harness_stem}.o"));
+    let key = BuildKey::of(
+        &analyzed.sources,
+        source,
+        out_dir,
+        &options,
+        &linker_command(),
+        &libraries,
+    );
+    let key_file = key.file_in(&harness_stem);
+    if !(key.is_the_answer_already(&key_file) && shared_object.is_file()) {
+        let shared = match CompiledModule::build_without_entry(&program, options, &analyzed.sources)
+        {
+            Ok(module) => module,
+            Err(diagnostics) => {
+                return Err(Failure {
+                    sources: analyzed.sources,
+                    diagnostics,
+                })
+            }
+        };
+        package(&shared, &request, &harness_stem)?;
+        // The object is on disk and whole, which is all the key promises.
+        key.store(&key_file);
+    }
     let mut passed = 0;
     let mut failed = 0;
     for (name, ..) in &tests {
         let entry = CompiledModule::build_entry_to(&harness_name(name), entry_options(&request))
             .map_err(Failure::bare)?;
         let artifact = package(&entry, &request, &format!("{stem}-{name}"))?;
-        link(
-            &artifact,
-            &[shared_object.object.clone()],
-            &libraries,
-            None,
-            false,
-        )?;
+        link(&artifact, &[shared_object.clone()], &libraries, None, false)?;
         let output = std::process::Command::new(&artifact.executable)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1678,6 +1747,7 @@ fn emit_ast(
     Ok(BuiltArtifact {
         object: path.clone(),
         executable: path,
+        reused: false,
         ir: String::new(),
         data_layout: String::new(),
     })

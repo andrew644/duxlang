@@ -92,6 +92,13 @@ impl SourceMap {
         self.files.is_empty()
     }
 
+    /// Every file the map holds, in the order it was given them. A build that
+    /// adds them in walk order can hash this list and get the same answer next
+    /// time it walks the same ground.
+    pub fn files(&self) -> impl Iterator<Item = FileId> + '_ {
+        (0..self.files.len()).map(|at| FileId(at as u32))
+    }
+
     pub fn first_file(&self) -> Option<FileId> {
         self.files.first().map(|_| FileId(0))
     }

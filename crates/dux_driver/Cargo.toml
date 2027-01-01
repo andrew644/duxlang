@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rayon = "1"
+sha2 = "0.10"
 dux_source = { workspace = true }
 dux_diag = { workspace = true }
 dux_lexer = { workspace = true }

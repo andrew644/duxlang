@@ -17,7 +17,7 @@ the next starts.
 | [allocation-scan.md](allocation-scan.md) | 0 | landed |
 | [interfaces.md](interfaces.md) | 1 | open |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
-| [cache-key.md](cache-key.md) | 3 | open |
+| [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
 
 Phase 0 needs no cache and no cache keys. It is a third to a half of the win at
 a tenth of the risk of the phases after it, and phase 2 cannot work without it:
@@ -27,7 +27,10 @@ editor waits for, because the front end is the part a keystroke pays for.
 
 ## What one build does today
 
-Every build starts from nothing. This is what it spends its time on.
+Every build reads and types the whole program again. What it may keep, when
+nothing that reaches machine code has changed, is the machine code it wrote last
+time ([cache-key.md](cache-key.md)). This is what a build that keeps nothing
+spends its time on.
 
 1. `Build::gather` reads, lexes and parses every `.dux` file under the entry
    file's directory, under every `--deps` root, and under `$DUX_STDLIB`. A
@@ -38,11 +41,12 @@ Every build starts from nothing. This is what it spends its time on.
    `dux_hir` resolves and types that one program.
 4. `dux_codegen` lowers that program into one LLVM module, every function of
    every imported package.
-5. One object file is written to `.dux-cache`, and the link always runs.
+5. One object file is written to `.dux-cache`, and the link runs.
 
-Only one thing is cached today: the C translation units a `c_import` names.
-Their bitcode is keyed by the content of everything clang saw
-(`crates/dux_driver/src/lib.rs`, `build_c_bitcode`).
+Two things are kept. The C translation units a `c_import` names are keyed by the
+content of everything clang saw (`build_c_bitcode`), and the object and
+executable of a build that asks the same question as last time are kept whole
+(`crates/dux_driver/src/key.rs`).
 
 ## Numbers
 
@@ -151,6 +155,19 @@ The same program, measured inside the compiler:
 So a build of a big program is about a third front end and about a third
 declaration work, and the machine code itself is the small part. `hello.dux`
 builds in 38 ms of the same box, most of which is starting up and linking.
+
+A build that was asked the same question before keeps its answer, which is what
+[cache-key.md](cache-key.md) is for; the same program, asked twice:
+
+| What | first build | kept |
+|---|---|---|
+| 150 packages, 9,227 declarations | 329 ms | 176 ms |
+| twenty tests of that program | 735 ms | 605 ms |
+| `hello.dux` | 40 ms | 17 ms |
+
+What is left of a build that kept everything is the front end and the link: the
+files are still read, parsed, named, typed and reported, because nothing less
+answers "is this program well?".
 
 That ordering says what the remaining phases are worth. Remembering the front end
 ([interfaces.md](interfaces.md)) is what stops an unchanged package being read,
