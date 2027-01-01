@@ -15,6 +15,8 @@ the next starts.
 | [lower-on-demand.md](lower-on-demand.md) | 0 | landed |
 | [parallel-parse.md](parallel-parse.md) | 0 | landed |
 | [allocation-scan.md](allocation-scan.md) | 0 | landed |
+| [parallel-parse.md](parallel-parse.md) | 0 | landed again, over the declarations |
+| [packages-travel.md](packages-travel.md) | 0 | landed |
 | [interfaces.md](interfaces.md) | 1 | half landed: the front end remembers what it said |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
@@ -71,9 +73,9 @@ build of the compiler:
 
 | | nothing kept | everything kept |
 |---|---|---|
-| big: build — 150 packages, 9,227 declarations | 316 ms | 165 ms |
-| big: check the same program | 167 ms | **16 ms** |
-| big: twenty tests of it | 759 ms | 189 ms |
+| big: build — 150 packages, 9,227 declarations | 301 ms | 145 ms |
+| big: check the same program | 147 ms | **16 ms** |
+| big: twenty tests of it | 753 ms | 170 ms |
 | fat: build — 3,002 functions, three reached | 128 ms | 79 ms |
 | hello.dux: build | 45 ms | 14 ms |
 | hello.dux: run | — | 15 ms |
@@ -174,8 +176,8 @@ these run on every core; the rest are one thread's work.
 | What | ms | on every core |
 |---|---|---|
 | parse the 150 files the walk found | 31 | yes (118 ms on one) |
-| parse the standard library the imports reach | 17 | no |
-| prelude | 2 | no |
+| bring the imported packages into the program | 2 | no (17 ms when they were copied) |
+| prelude, and the one standard library package reached | 4 | no |
 | collect the 9,227 names the program declares | 17 | no |
 | read every declaration against them | 12 | yes (34 ms on one) |
 | type check every body | 48 | no |
@@ -188,12 +190,12 @@ these run on every core; the rest are one thread's work.
 | start up, find the standard library, report | 15 | no |
 
 Four of these are the same work the last phase of this plan should make
-per-package and cacheable — the standard library's parse, the name collection,
-the type check, and the declaration work the back end does for every package it
+per-package and cacheable — the name collection, the declaration read, the type
+check, and the declaration work the back end does for every package it
 imports. Two more are algorithmic and are still open: promising a signature no
 call needs, and deciding who carries an allocator for bodies no call reaches.
 
-So a build of a big program is about a half front end and about a quarter
+So a build of a big program is about two fifths front end and about a quarter
 declaration work, and the machine code itself is the small part. `hello.dux`
 builds in 45 ms of the same box, most of which is starting up and linking.
 
@@ -202,8 +204,8 @@ A build that was asked the same question before keeps its answer, which is what
 
 | What | first build | kept |
 |---|---|---|
-| 150 packages, 9,227 declarations | 316 ms | 165 ms |
-| twenty tests of that program | 759 ms | 189 ms |
+| 150 packages, 9,227 declarations | 301 ms | 145 ms |
+| twenty tests of that program | 753 ms | 170 ms |
 | `hello.dux` | 45 ms | 14 ms |
 
 A test run was twenty-five builds of the pieces a test needs and is now a run of

@@ -207,14 +207,14 @@ fn name_type_and_report(
     // package the build can see is read here, whether or not it is imported —
     // a directory `--deps` named keeps its complaints until something asks.
     let own = named_package(&program);
-    let build = Build::group(read, &mut sources, &mut diagnostics);
+    let mut build = Build::group(read, &mut sources, &mut diagnostics);
     diagnostics.extend(build.merge_package(&own, &mut program, &mut highest));
     // The prelude is read into every program (DESIGN 3.1). Its declarations
     // arrive bare, not under a namespace: the prelude is not a place names
     // live in, it is the set of names every program starts with. Where it is
     // not there, the universe scope is what the program has, as it was.
     let prelude = read_prelude(
-        &build,
+        &mut build,
         &mut sources,
         &mut program,
         &mut diagnostics,
@@ -231,7 +231,7 @@ fn name_type_and_report(
     // makes `math.sqrt` mean something, and `import std.math as m` says how
     // one file reaches it, not what the program calls it.
     let mut imported = load_packages(
-        &build,
+        &mut build,
         &own,
         &mut sources,
         &mut program,
@@ -391,7 +391,7 @@ fn highest_closure(program: &dux_ast::Program) -> usize {
 /// The prelude, spliced in as though it were written above every program's own
 /// declarations. It travels inside this binary, so every program has one.
 fn read_prelude(
-    build: &Build,
+    build: &mut Build,
     sources: &mut SourceMap,
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
@@ -849,14 +849,35 @@ impl Build {
 
     /// The package an import names: the files that wrote its name, or the one
     /// this binary's standard library carries.
+    ///
+    /// The declarations travel here, they are not copied. A build that reaches a
+    /// hundred and fifty packages of somebody else's code has no use for a
+    /// second copy of every body in them, and a package is read once — the
+    /// arrivals map in `load_packages` is what says so. What stays behind is
+    /// what the rest of the build asks a package for: which files it holds, and
+    /// what those files said.
     fn read(
-        &self,
+        &mut self,
         name: &str,
         sources: &mut SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Package> {
-        if let Some(package) = self.written.get(name) {
-            return Some(package.clone());
+        if let Some(package) = self.written.get_mut(name) {
+            let mut files = Vec::new();
+            for read in package.files.iter_mut() {
+                files.push(Parsed {
+                    file: read.file,
+                    program: Program {
+                        decls: std::mem::take(&mut read.program.decls),
+                        package: read.program.package.clone(),
+                        imports: read.program.imports.clone(),
+                    },
+                });
+            }
+            return Some(Package {
+                files,
+                pending: std::mem::take(&mut package.pending),
+            });
         }
         let (shown, text) = *self.carries.get(name)?;
         let mut kept = Vec::new();
@@ -946,7 +967,7 @@ fn same_file(one: &Path, other: &Path) -> bool {
 /// them is how they are told apart: that package arrives under the word its
 /// imports wrote, and every file reaches it there.
 fn load_packages(
-    build: &Build,
+    build: &mut Build,
     entry: &str,
     sources: &mut SourceMap,
     program: &mut Program,
