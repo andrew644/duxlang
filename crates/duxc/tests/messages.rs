@@ -70,9 +70,16 @@ fn the_help_message_is_written_for_someone_who_has_never_seen_dux() {
 
 #[test]
 fn every_program_in_the_repository_is_answered_in_plain_words() {
+    let home = Path::new(SCRATCH_DIR).join("said");
+    std::fs::create_dir_all(&home).expect("the scratch directory is creatable");
     for dir in [EXAMPLE_DIR, STD_DIR, TESTSRC_DIR] {
         for file in dux_files(dir) {
-            let (stdout, stderr) = duxc(&["check", file.to_str().unwrap()]);
+            let (stdout, stderr) = duxc(&[
+                "check",
+                file.to_str().unwrap(),
+                "--out-dir",
+                home.to_str().unwrap(),
+            ]);
             says_it_in_shorthand(
                 &format!("`duxc check {}`", file.display()),
                 &stdout,

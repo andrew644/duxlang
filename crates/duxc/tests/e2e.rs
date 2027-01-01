@@ -581,12 +581,15 @@ fn the_bitwise_example_runs_the_flag_set_in_both_builds() {
 
 #[test]
 fn no_example_hangs_or_panics_the_compiler() {
+    let home = Path::new(SCRATCH_DIR).join("said");
+    std::fs::create_dir_all(&home).expect("the scratch directory is creatable");
     for path in programs(EXAMPLE_DIR) {
         let output = Command::new("timeout")
             .arg("20")
             .arg(env!("CARGO_BIN_EXE_duxc"))
             .arg("check")
             .arg(&path)
+            .args(["--out-dir", &home.display().to_string()])
             .output()
             .expect("`timeout` and duxc are both runnable");
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
