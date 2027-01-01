@@ -86,8 +86,13 @@ That is what [interfaces.md](interfaces.md) is for.
 1. Move the key from the program to its packages, once each package has an
    object of its own. Then a one-line change rebuilds one package rather than
    nothing at all or everything.
-2. Report an unchanged package's errors from its stored diagnostics, which needs
-   [interfaces.md](interfaces.md) to have stored them.
+2. Report an unchanged program's diagnostics without reading it. This is done,
+   by a different route than the one first written here: the report itself is
+   kept, not a description to render again, so a replay cannot differ in a comma
+   from the build it stands for. `duxc check` answers in 16 ms instead of 194
+   ([interfaces.md](interfaces.md#the-first-half-done-without-touching-the-interfaces)).
+   The key does not carry it: what is remembered is keyed by the text alone,
+   because words do not change when the optimiser is asked to work harder.
 3. Give the LSP the same answers in memory, keyed by the content of the buffer,
    so it stops running the front end from disk on every change.
 

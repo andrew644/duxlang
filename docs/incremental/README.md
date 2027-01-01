@@ -15,9 +15,16 @@ the next starts.
 | [lower-on-demand.md](lower-on-demand.md) | 0 | landed |
 | [parallel-parse.md](parallel-parse.md) | 0 | landed |
 | [allocation-scan.md](allocation-scan.md) | 0 | landed |
-| [interfaces.md](interfaces.md) | 1 | open |
+| [interfaces.md](interfaces.md) | 1 | half landed: the front end remembers what it said |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
+
+Two things in this table are worth knowing before you start one of them. The
+front end, which is what a keystroke pays for, is now cheap for a program that
+did not change: `duxc check` keeps what it said and says it again in 16 ms
+instead of 194 ([interfaces.md](interfaces.md#the-first-half-done-without-touching-the-interfaces)).
+What is left of Phase 1 — an interface per package, so a *changed* package costs
+that package alone — is the owner's call on D53.
 
 Phase 0 needs no cache and no cache keys. It is a third to a half of the win at
 a tenth of the risk of the phases after it, and phase 2 cannot work without it:

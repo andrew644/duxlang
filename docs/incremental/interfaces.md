@@ -1,8 +1,8 @@
 # Remember the front end
 
-State: open. Phase 1. Decision: D56, third rule: a package is rebuilt when its
-own text changes or the interface of a package it imports changes. New crate:
-`dux_meta`.
+State: half landed — see The first half, below. Phase 1. Decision: D56, third
+rule: a package is rebuilt when its own text changes or the interface of a
+package it imports changes. New crate: `dux_meta`.
 
 ## The first half, done without touching the interfaces
 
