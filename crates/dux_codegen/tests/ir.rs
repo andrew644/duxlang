@@ -2237,6 +2237,36 @@ fn a_written_step_is_the_path_a_question_mark_walks() {
 }
 
 #[test]
+fn a_release_build_parks_every_function_in_a_section_of_its_own() {
+    let ir = build_with(
+        "package main\nfn counted() -> i32 {\n    return 3\n}\nfn main() {\n    println($\"{}\", counted())\n}",
+        Options {
+            opt_level: OptLevel::Balanced,
+            ..Options::default()
+        },
+    )
+    .expect("a release build")
+    .ir_text();
+    assert!(
+        ir.contains("section \".text.main\"") && ir.contains("section \".text.counted\""),
+        "one section per function is what lets the linker drop the unreached:\n{ir}"
+    );
+}
+
+#[test]
+fn a_debug_build_leaves_every_function_in_the_default_section() {
+    let ir = build(
+        "package main\nfn counted() -> i32 {\n    return 3\n}\nfn main() {\n    println($\"{}\", counted())\n}",
+    )
+    .expect("a debug build")
+    .ir_text();
+    assert!(
+        !ir.contains("section \".text."),
+        "a debug build keeps the sections the machine writes by default:\n{ir}"
+    );
+}
+
+#[test]
 fn a_body_of_its_own_is_emitted_even_when_it_does_nothing() {
     let ir = build("package main\nfn quiet() { }\nfn main() { quiet() }")
         .expect("builds")

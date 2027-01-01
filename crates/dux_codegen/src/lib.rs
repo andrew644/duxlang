@@ -189,7 +189,30 @@ impl CompiledModule {
             )]
         })?;
         run_passes(&module, &machine, options.opt_level)?;
+        if options.opt_level != OptLevel::None {
+            Self::spread_into_sections(&module);
+        }
         Ok(CompiledModule { module, machine })
+    }
+
+    /// Release objects park every function in a section of its own, so the
+    /// linker's `--gc-sections` can drop the ones nothing reaches.
+    fn spread_into_sections(module: &Module) {
+        for function in module.get_functions() {
+            let name = function.get_name().to_string_lossy().into_owned();
+            if name.is_empty() || function.get_first_basic_block().is_none() {
+                continue;
+            }
+            let mut section = String::from(".text.");
+            for letter in name.chars() {
+                if letter.is_ascii_alphanumeric() || letter == '_' || letter == '.' {
+                    section.push(letter);
+                } else {
+                    section.push('_');
+                }
+            }
+            function.set_section(Some(&section));
+        }
     }
 
     pub fn write_object(&self, path: &Path) -> Result<(), CodegenError> {

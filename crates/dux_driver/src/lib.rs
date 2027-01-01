@@ -1290,6 +1290,7 @@ pub fn build(
                 &artifact,
                 &libraries(&analyzed.program, request.source),
                 request.target.as_deref(),
+                request.opt_level != OptLevel::None,
             )?;
             if let Some(path) = out_override {
                 std::fs::copy(&artifact.executable, path).map_err(|e| io_failure(path, e))?;
@@ -1499,7 +1500,7 @@ pub fn run_tests(
             }
         };
         let artifact = package(&module, &request, &format!("{stem}-{name}"))?;
-        link(&artifact, &libraries(&program, source), None)?;
+        link(&artifact, &libraries(&program, source), None, false)?;
         let output = std::process::Command::new(&artifact.executable)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1746,12 +1747,21 @@ fn link(
     artifact: &BuiltArtifact,
     libraries: &[String],
     target: Option<&str>,
+    gc_sections: bool,
 ) -> Result<(), Failure> {
     let linker = linker_command();
     let mut command = std::process::Command::new(&linker);
+    let elf = target
+        .map(|triple| triple.contains("linux") || triple.contains("gnu"))
+        .unwrap_or(cfg!(target_os = "linux"));
     command
         .args(target.map(|triple| format!("--target={triple}")))
         .arg(&artifact.object)
+        .args(if gc_sections && elf {
+            Some("-Wl,--gc-sections")
+        } else {
+            None
+        })
         .arg("-o")
         .arg(&artifact.executable)
         .stderr(std::process::Stdio::inherit());
