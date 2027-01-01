@@ -52,6 +52,18 @@ fn built_from_with(
     CompiledModule::build_with_line_tables(&program, options, &sources)
 }
 
+fn shared_from(
+    pieces: &[(&str, &str)],
+    keep: &[&str],
+) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
+    let (program, sources) = gathered(pieces);
+    let options = Options {
+        keep: keep.iter().map(|name| name.to_string()).collect(),
+        ..Options::default()
+    };
+    CompiledModule::build_without_entry(&program, options, &sources)
+}
+
 fn build_with(source: &str, options: Options) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
@@ -2307,6 +2319,76 @@ fn a_function_a_value_names_is_as_reached_as_a_function_a_call_names() {
         "an address taken is a call waiting to happen:\n{ir}"
     );
     assert!(!ir.contains("never_asked"), "nothing names this one:\n{ir}");
+}
+
+#[test]
+fn a_module_built_without_its_entry_holds_what_it_was_asked_to_keep() {
+    let ir = shared_from(
+        &[
+            ("songs", "fn checked() -> i32 {\n    return 7\n}"),
+            ("", "fn main() {\n    println($\"{}\", songs.checked())\n}"),
+        ],
+        &["songs.checked"],
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @songs.checked("),
+        "the object a harness links against holds its tests:\n{ir}"
+    );
+    assert!(
+        !ir.contains("@main("),
+        "the entry belongs to the other object, so this one names it nowhere:\n{ir}"
+    );
+}
+
+#[test]
+fn a_module_built_without_its_entry_needs_no_main_of_its_own() {
+    let ir = shared_from(&[("songs", "fn checked() { }")], &["songs.checked"])
+        .expect("a module that is not entered needs no entry point")
+        .ir_text();
+    assert!(
+        ir.contains("define void @songs.checked("),
+        "the kept name stands on its own:\n{ir}"
+    );
+}
+
+#[test]
+fn a_main_a_kept_function_calls_is_an_ordinary_function_under_its_own_name() {
+    let ir = shared_from(
+        &[(
+            "",
+            "fn checked() -> i32 {\n    return main()\n}\n\nfn main() -> i32 {\n    return 1\n}",
+        )],
+        &["checked"],
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        ir.contains("define i32 @dux.main("),
+        "a `main` this module does not enter is one function among others:\n{ir}"
+    );
+    assert!(
+        !ir.contains("@main("),
+        "two objects cannot both define the entry the link calls:\n{ir}"
+    );
+}
+
+#[test]
+fn a_main_no_kept_function_calls_leaves_the_module_entirely() {
+    let ir = shared_from(
+        &[(
+            "",
+            "fn checked() -> i32 {\n    return 1\n}\n\nfn main() -> i32 {\n    return checked()\n}",
+        )],
+        &["checked"],
+    )
+    .expect("builds")
+    .ir_text();
+    assert!(
+        !ir.contains("@main(") && !ir.contains("@dux.main("),
+        "the entry this module does not hold, and nothing in it names, is not written:\n{ir}"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # One program, one entry per test
 
-State: in progress, sub-step 1 of 5 landed. Decision: D57.
+State: in progress, sub-steps 1 and 2 of 5 landed. Decision: D57.
 Code: `crates/dux_codegen` (the names to keep, and the entry) and
 `crates/dux_driver/src/lib.rs` (`run_tests`, `link`).
 
@@ -35,9 +35,15 @@ Each one is committed alone, green.
    `a_name_the_build_asks_to_keep_survives_the_walk` and
    `a_name_the_build_does_not_ask_for_still_vanishes`, in
    `crates/dux_codegen/tests/ir.rs`.
-2. `dux_codegen` gains a shared-object entry point: the program with its own
-   `main` removed, its test names as roots. Nothing uses it yet. Proof: a unit
-   test that the module defines each named test and no `main`.
+2. Landed. `CompiledModule::build_without_entry` builds the module a harness
+   links against. It skips the `main` checks, and the program's own `fn main()`
+   is lowered as an ordinary function under `dux.main`, so the `main` the link
+   calls has no rival. A `main` nothing kept calls is not written at all.
+   Nothing uses it yet. Proof: four unit tests in `crates/dux_codegen/tests/ir.rs`,
+   `a_module_built_without_its_entry_holds_what_it_was_asked_to_keep`,
+   `a_module_built_without_its_entry_needs_no_main_of_its_own`,
+   `a_main_a_kept_function_calls_is_an_ordinary_function_under_its_own_name`
+   and `a_main_no_kept_function_calls_leaves_the_module_entirely`.
 3. `dux_codegen` gains an entry point that writes one test's entry: the test's
    own `FnDecl` in hand, it declares the callee with the signature the
    definition will get, and lowers a `main` that binds the root context, arms
@@ -61,3 +67,7 @@ Each one is committed alone, green.
   still points at the same file it points at today.
 - The verdict for a test that answers with a `Result` must trap exactly as
   `assert_always(false)` traps, because the corpus pins that exit.
+- A test that calls the program's own `main` calls that `main`, the one the
+  program wrote, and never the entry the build wrote. The old harness replaced
+  `main` with the test call, so such a test called itself; the shared object
+  keeps the two apart by name.

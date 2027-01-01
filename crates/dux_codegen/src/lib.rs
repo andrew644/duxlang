@@ -152,6 +152,28 @@ impl CompiledModule {
         options: Options,
         sources: &dux_source::SourceMap,
     ) -> Result<CompiledModule, Vec<Diagnostic>> {
+        Self::build_one(program, options, sources, true)
+    }
+
+    /// Build a module the program is not entered from. Its `fn main()` is
+    /// lowered as an ordinary function, named as every other function is, so
+    /// another object can carry the `main` the link calls without two of them
+    /// meeting. `Options::keep` is how such a module says what it must hold
+    /// for that other object to find.
+    pub fn build_without_entry(
+        program: &Program,
+        options: Options,
+        sources: &dux_source::SourceMap,
+    ) -> Result<CompiledModule, Vec<Diagnostic>> {
+        Self::build_one(program, options, sources, false)
+    }
+
+    fn build_one(
+        program: &Program,
+        options: Options,
+        sources: &dux_source::SourceMap,
+        entry: bool,
+    ) -> Result<CompiledModule, Vec<Diagnostic>> {
         let context = process_context();
         let module = context.create_module(module_name(program));
         let machine = target_machine(options.opt_level, options.target.as_deref())?;
@@ -181,8 +203,11 @@ impl CompiledModule {
             })?;
         }
 
-        select_main(program)?;
+        if entry {
+            select_main(program)?;
+        }
         let mut emitter = Emitter::new(context, sources.clone(), windows);
+        emitter.entry = entry;
         emitter.debug_allocator = options.debug_allocator;
         emitter.bounds_checks = options.bounds_checks;
         let diagnostics = emitter.lower(&module, program);

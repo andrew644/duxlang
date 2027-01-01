@@ -1097,6 +1097,10 @@ pub(crate) struct Emitter {
     /// The machine being built for answers to the C standard library by a
     /// different name: Windows keeps its streams behind `__imp_` thunks.
     windows: bool,
+    /// Whether this module carries the entry point. A module built without one
+    /// lowers the program's `fn main()` as an ordinary function, so the `main`
+    /// the link calls can live in another object instead.
+    pub(crate) entry: bool,
     sources: SourceMap,
     dibuilder: Option<DebugInfoBuilder<'static>>,
     compile_unit: Option<DICompileUnit<'static>>,
@@ -1184,6 +1188,7 @@ impl Emitter {
             printf: None,
             stdout: None,
             windows,
+            entry: true,
             sources,
             dibuilder: None,
             compile_unit: None,
@@ -3217,7 +3222,7 @@ impl Emitter {
             }
             return;
         }
-        if !external && unit.owner.is_none() && function.name.name == "main" {
+        if !external && self.entry && unit.owner.is_none() && function.name.name == "main" {
             let fn_value =
                 module.add_function("main", self.context.i32_type().fn_type(&[], false), None);
             self.functions.insert(key.clone(), fn_value);
@@ -3234,6 +3239,11 @@ impl Emitter {
             );
             return;
         }
+        let symbol = if self.entry {
+            unit.symbol.clone()
+        } else {
+            name_without_entry(unit)
+        };
         if !function.type_params.is_empty() && !unit.instantiated {
             // A generic `fn` is code that has not been asked for anything yet.
             // It reaches the module one instantiation per call, which is what
@@ -3326,11 +3336,11 @@ impl Emitter {
         // Two declarations may name one C symbol — a `#[c_name]` alias and
         // the plain declaration, say. The symbol is the truth: both keys
         // answer with the same function.
-        let existing = module.get_function(&unit.symbol).filter(|_| external);
+        let existing = module.get_function(&symbol).filter(|_| external);
         let fn_value = match existing {
             Some(found) => found,
             None => {
-                let made = module.add_function(&unit.symbol, signature, None);
+                let made = module.add_function(&symbol, signature, None);
                 if sret {
                     made.add_attribute(
                         AttributeLoc::Param(0),
@@ -3439,7 +3449,7 @@ impl Emitter {
         self.loops.clear();
         self.defers.clear();
         self.dead = false;
-        self.is_main = unit.owner.is_none() && function.name.name == "main";
+        self.is_main = self.entry && unit.owner.is_none() && function.name.name == "main";
         self.result_ty = if self.is_main {
             Some(DuxType::I32)
         } else {
@@ -14323,6 +14333,18 @@ fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String
         _ => {}
     }
     decl
+}
+
+/// The name a function carries in a module the program is not entered from.
+/// Such a module holds no entry point, so the program's own `fn main()` is one
+/// function among others and takes the name a function of a package would
+/// have. The `main` the link calls then lives in another object, and the two
+/// never meet.
+fn name_without_entry(unit: &Unit) -> String {
+    if unit.external || unit.owner.is_some() || unit.decl.name.name != "main" {
+        return unit.symbol.clone();
+    }
+    format!("dux.{}", unit.symbol)
 }
 
 fn symbol_of(key: &str) -> String {
