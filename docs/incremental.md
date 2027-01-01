@@ -62,8 +62,11 @@ The same programs once `drop_what_nothing_reaches` had landed
   executable is 50 KB instead of 2.4 MB.
 - One test in a file of its own costs 77 ms instead of 90 ms.
 - What is left of the big debug build is the front end (369 ms) and the
-  lowering of every body. The step that removes the lowering of bodies nothing
-  reaches needs the call graph, so it waits for phase 1.
+  lowering of every body, reached or not. Lowering on demand is the next thing
+  to take away: the emitter already settles each call on its function as it
+  writes the call, and already keeps a queue for generic instances, so a work
+  list that starts at `main` and grows from the calls it lowers needs no new
+  name lookup and no cached interface.
 
 ## Phase 0. Pay only for what the program reaches
 
@@ -81,10 +84,33 @@ object file for everything, however little the program asked for.
    stays, as it does in LLVM's own dead-global pass, because neither of them
    ever runs out of uses.
 2. One test binary. `duxc test` builds the program once, with every `#[test]`
-   function kept, and picks which one to run from an argument. The per-function
-   `.text.*` sections and `--gc-sections` already keep the binary small.
+   function kept, and runs each one from its own process, so a trap still takes
+   down only its own test (M7). Today every test pays for the whole program:
+   lowering, passes, object, link. The per-function `.text.*` sections and
+   `--gc-sections` already keep the binary small.
+
+   This step waits for one ruling. The shared object would hold the program and
+   its test functions, and the object written per test would hold `main` and
+   the verdict around one call. The call crosses an object boundary, so it has
+   to carry the hidden allocator exactly as a call inside one program does
+   today. Two answers, and neither is free:
+
+   - The build writes the entry itself. The driver hands `dux_codegen` a module
+     that is only "make the first context, call this external function, return
+     0", so no source spelling is involved and the hidden parameter is the
+     emitter's own business.
+   - The language says it. A `#[c_name]` extern is C's ABI, which passes no
+     allocator, so a Dux-ABI spelling (an attribute on the extern, or
+     `extern "dux"`) is what the harness would write. That is surface syntax,
+     so it is the owner's call.
+
+   A third path needs no ruling and no new call: keep the whole program in one
+   object *and* one process per test, and make the repeated work cheap by
+   caching (phase 3). That is the fallback if both answers above are refused.
 3. Parse the files on more than one thread. Files are independent up to the
-   merge, and `SourceMap` hands out `FileId`s before the parse.
+   merge, and `SourceMap` hands out `FileId`s before the parse. The merge order
+   fixes the order diagnostics arrive in, so a parallel parse must collect per
+   file and join in the order the files were walked.
 
 ## Phase 1. Remember the front end
 
