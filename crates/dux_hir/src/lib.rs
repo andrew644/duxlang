@@ -119,10 +119,7 @@ const PRIMITIVES: &[&str] = &[
 /// body is read against one of these, and why they can be read at the same time.
 struct Names<'a> {
     program: &'a Program,
-    top_level: HashMap<String, Item>,
-    /// Where each top-level name was first written, so a second definition can
-    /// be shown next to the one it steps on.
-    declared_at: HashMap<String, Span>,
+    top_level: HashMap<String, Declared>,
     /// The signature behind each callable name, so a call with the wrong
     /// number of arguments can name the parameter it is missing.
     signatures: HashMap<String, &'a FnDecl>,
@@ -151,6 +148,105 @@ struct Resolver<'a> {
     reaching: Vec<Span>,
 }
 
+/// A name the program declares: what it means, and where the program first
+/// wrote it, which is where a second definition is shown the place it stepped on.
+#[derive(Clone, Copy)]
+struct Declared {
+    item: Item,
+    span: Span,
+}
+
+/// What one declaration says it names, before anything has been decided about
+/// whether that name was already taken.
+struct Spelled<'a> {
+    name: String,
+    span: Span,
+    /// The declaration whose shape the checker needs for a call: a `fn` only.
+    function: Option<&'a dux_ast::FnDecl>,
+    what: What,
+}
+
+/// The shape a declaration gave its name, as far as looking at the declaration
+/// alone can say.
+enum What {
+    Function { params: usize, required: usize },
+    Opaque,
+    Namespace,
+    Trait,
+    Module,
+}
+
+impl<'a> Spelled<'a> {
+    fn spell(entry: &Scoped<'a>) -> Vec<Self> {
+        let home = &*entry.home;
+        let named = |name: &str| format!("{home}{name}");
+        match entry.decl {
+            Decl::Fn(function) => vec![Spelled {
+                name: named(&function.name.name),
+                span: function.name.span,
+                function: Some(function),
+                what: What::Function {
+                    params: function.params.len(),
+                    required: needed(function),
+                },
+            }],
+            Decl::Extern(block) => block
+                .functions
+                .iter()
+                .map(|function| Spelled {
+                    name: named(&function.name.name),
+                    span: function.name.span,
+                    function: None,
+                    what: What::Opaque,
+                })
+                .collect(),
+            Decl::Struct(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Namespace,
+            }],
+            Decl::Enum(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Namespace,
+            }],
+            Decl::TypeAlias(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Namespace,
+            }],
+            Decl::Trait(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Trait,
+            }],
+            Decl::Const(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Opaque,
+            }],
+            Decl::Global(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Opaque,
+            }],
+            Decl::Namespace(decl) => vec![Spelled {
+                name: named(&decl.name.name),
+                span: decl.name.span,
+                function: None,
+                what: What::Module,
+            }],
+            Decl::Impl(_) | Decl::Error { .. } => Vec::new(),
+        }
+    }
+}
+
 impl<'a> Names<'a> {
     /// Every name the program declares, in the order the program wrote them,
     /// and what the shape of the program says about each. What a declaration
@@ -159,7 +255,6 @@ impl<'a> Names<'a> {
         let mut names = Names {
             program,
             top_level: HashMap::new(),
-            declared_at: HashMap::new(),
             signatures: HashMap::new(),
             imports: imports.clone(),
         };
@@ -293,81 +388,68 @@ impl<'a> Resolver<'a> {
 impl<'a> Names<'a> {
     fn collect(&mut self, complaints: &mut Vec<Diagnostic>) {
         for name in UNIVERSE {
-            self.top_level
-                .insert(name.to_string(), Item::Callable(Callable::Opaque));
+            self.top_level.insert(
+                name.to_string(),
+                Declared {
+                    item: Item::Callable(Callable::Opaque),
+                    // A name the universe brings has no place in this
+                    // program's text to point at.
+                    span: Span::default(),
+                },
+            );
         }
         for name in PRIMITIVES {
-            self.top_level.insert(name.to_string(), Item::Namespace);
+            self.top_level.insert(
+                name.to_string(),
+                Declared {
+                    item: Item::Namespace,
+                    span: Span::default(),
+                },
+            );
         }
         // An import binds a word in the file that wrote it and nowhere else,
         // so it registers nothing here: what a file reaches is read at the
         // names it wrote, and the package's own word arrives with the package.
-        for scoped in self.program.scoped() {
-            let Scoped { home, decl } = &scoped;
-            let named = |name: &str| format!("{home}{name}");
-            match decl {
-                Decl::Fn(function) => {
-                    self.signatures.insert(named(&function.name.name), function);
-                    self.declare(
-                        &named(&function.name.name),
-                        Item::Callable(Callable::Function {
-                            params: function.params.len(),
-                            required: needed(function),
-                        }),
-                        function.name.span,
-                        complaints,
-                    )
+        //
+        // Every declaration spells its own qualified name, and spelling it needs
+        // nothing from any other declaration, so the nine thousand names of a big
+        // program are spelled on every core. What a name *means* — whether
+        // something was already called that, and what is told about it when it is
+        // — is settled afterwards, one declaration at a time in the order the
+        // program wrote them, so a program with two of one name is told about the
+        // same two definitions in the same order however the spelling was spread.
+        let spelled: Vec<Vec<Spelled>> = self
+            .program
+            .scoped()
+            .into_par_iter()
+            .map(|entry| Spelled::spell(&entry))
+            .collect();
+        for one in spelled.iter().flatten() {
+            let Spelled {
+                name,
+                span,
+                function,
+                what,
+            } = one;
+            if let Some(function) = function {
+                self.signatures.insert(name.clone(), function);
+            }
+            match what {
+                What::Function { params, required } => self.declare(
+                    name,
+                    Item::Callable(Callable::Function {
+                        params: *params,
+                        required: *required,
+                    }),
+                    *span,
+                    complaints,
+                ),
+                What::Opaque => {
+                    self.declare(name, Item::Callable(Callable::Opaque), *span, complaints)
                 }
-                Decl::Extern(block) => {
-                    for function in &block.functions {
-                        self.declare(
-                            &named(&function.name.name),
-                            Item::Callable(Callable::Opaque),
-                            function.name.span,
-                            complaints,
-                        );
-                    }
-                }
-                Decl::Struct(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Namespace,
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::Enum(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Namespace,
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::Trait(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Trait,
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::TypeAlias(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Namespace,
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::Namespace(decl) => {
-                    self.namespace(&named(&decl.name.name), decl.name.span, complaints)
-                }
-                Decl::Const(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Callable(Callable::Opaque),
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::Global(decl) => self.declare(
-                    &named(&decl.name.name),
-                    Item::Callable(Callable::Opaque),
-                    decl.name.span,
-                    complaints,
-                ),
-                Decl::Impl(_) | Decl::Error { .. } => {}
+                What::Namespace => self.declare(name, Item::Namespace, *span, complaints),
+                What::Trait => self.declare(name, Item::Trait, *span, complaints),
+                What::Module => self.namespace(name, *span, complaints),
             }
         }
     }
@@ -375,36 +457,50 @@ impl<'a> Names<'a> {
     /// A namespace is one thing however often it is named: the import that
     /// asked for it and the module that carries it are the same `mod`.
     fn namespace(&mut self, name: &str, span: Span, complaints: &mut Vec<Diagnostic>) {
-        if matches!(self.top_level.get(name), Some(Item::Namespace)) {
+        if matches!(
+            self.top_level.get(name).map(|found| found.item),
+            Some(Item::Namespace)
+        ) {
             return;
         }
         self.declare(name, Item::Namespace, span, complaints);
     }
 
     fn declare(&mut self, name: &str, item: Item, span: Span, complaints: &mut Vec<Diagnostic>) {
+        use std::collections::hash_map::Entry;
         if name == "_" {
             return;
         }
         let written = name.rsplit('.').next().unwrap_or(name);
-        // A name the universe brings is the one a program may write for its
-        // own; the driver tells where that swap leaves the prelude.
-        if self.top_level.insert(name.to_string(), item).is_some()
-            && !UNIVERSE.contains(&name)
-            && !PRIMITIVES.contains(&name)
-        {
-            let mut diagnostic = Diagnostic::error(
-                code::DUPLICATE_DEFINITION,
-                format!("the name `{written}` is defined more than once"),
-            )
-            .with_span(span)
-            .with_label(format!("`{written}` defined again here"));
-            if let Some(first) = self.declared_at.get(name) {
-                diagnostic = diagnostic
-                    .with_related(*first, format!("previous definition of `{written}` here"));
+        // What a name means and where it was first written are kept together:
+        // a big program declares nine thousand names, and looking the same name
+        // up in two tables to say one thing about it is nine thousand walks too
+        // many. The newest spelling is what the name means — as it has always
+        // been — and the place kept is where the program first wrote it, so a
+        // name defined three times still points at the first of them.
+        match self.top_level.entry(name.to_string()) {
+            Entry::Vacant(who) => {
+                who.insert(Declared { item, span });
             }
-            complaints.push(diagnostic);
+            Entry::Occupied(already) => {
+                let first = already.get().span;
+                already.into_mut().item = item;
+                // A name the universe brings is the one a program may write for
+                // its own; the driver tells where that swap leaves the prelude.
+                if UNIVERSE.contains(&name) || PRIMITIVES.contains(&name) {
+                    return;
+                }
+                complaints.push(
+                    Diagnostic::error(
+                        code::DUPLICATE_DEFINITION,
+                        format!("the name `{written}` is defined more than once"),
+                    )
+                    .with_span(span)
+                    .with_label(format!("`{written}` defined again here"))
+                    .with_related(first, format!("previous definition of `{written}` here")),
+                );
+            }
         }
-        self.declared_at.entry(name.to_string()).or_insert(span);
     }
 
     fn check_main(&self, complaints: &mut Vec<Diagnostic>) {
@@ -1129,10 +1225,10 @@ impl<'a> Resolver<'a> {
         }
         if !self.home.is_empty() {
             if let Some(item) = self.names.top_level.get(&format!("{}{name}", self.home)) {
-                return Some(*item);
+                return Some(item.item);
             }
         }
-        self.names.top_level.get(name).copied()
+        self.names.top_level.get(name).map(|found| found.item)
     }
 
     fn callable(&self, name: &str) -> Callable {
@@ -1142,13 +1238,14 @@ impl<'a> Resolver<'a> {
             }
         }
         let home = format!("{}{name}", self.home);
-        match self
+        let found = self
             .names
             .top_level
             .get(if self.home.is_empty() { name } else { &home })
             .or_else(|| self.names.top_level.get(name))
-        {
-            Some(Item::Callable(callable)) => *callable,
+            .map(|found| found.item);
+        match found {
+            Some(Item::Callable(callable)) => callable,
             _ => Callable::Opaque,
         }
     }
