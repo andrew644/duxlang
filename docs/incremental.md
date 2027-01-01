@@ -83,30 +83,27 @@ object file for everything, however little the program asked for.
    the lowering actually wrote. A pair of dead functions that call one another
    stays, as it does in LLVM's own dead-global pass, because neither of them
    ever runs out of uses.
-2. One test binary. `duxc test` builds the program once, with every `#[test]`
-   function kept, and runs each one from its own process, so a trap still takes
-   down only its own test (M7). Today every test pays for the whole program:
-   lowering, passes, object, link. The per-function `.text.*` sections and
-   `--gc-sections` already keep the binary small.
+2. Under D57, not built yet. One program, one entry per test.
+   `duxc test` compiles the program once into a shared object that holds every
+   `#[test]` function, then writes one small object per test that holds `main`
+   and the verdict around one call. Each test still runs in a process of its
+   own, so a trap takes down only its own test (M7). What each test used to pay
+   for the whole program, lowering, passes, object, it pays once.
 
-   This step waits for one ruling. The shared object would hold the program and
-   its test functions, and the object written per test would hold `main` and
-   the verdict around one call. The call crosses an object boundary, so it has
-   to carry the hidden allocator exactly as a call inside one program does
-   today. Two answers, and neither is free:
+   D57 settled how the entry reaches the test. The call crosses an object
+   boundary and must carry the hidden allocator exactly as a call inside one
+   program does, and the language gains no spelling for that: the emitter writes
+   the entry. Three rules come with that choice.
 
-   - The build writes the entry itself. The driver hands `dux_codegen` a module
-     that is only "make the first context, call this external function, return
-     0", so no source spelling is involved and the hidden parameter is the
-     emitter's own business.
-   - The language says it. A `#[c_name]` extern is C's ABI, which passes no
-     allocator, so a Dux-ABI spelling (an attribute on the extern, or
-     `extern "dux"`) is what the harness would write. That is surface syntax,
-     so it is the owner's call.
-
-   A third path needs no ruling and no new call: keep the whole program in one
-   object *and* one process per test, and make the repeated work cheap by
-   caching (phase 3). That is the fallback if both answers above are refused.
+   - The entry is built from the test's own declaration, never from its name,
+     so the two objects cannot disagree about the parameter list. A wrong
+     parameter would not stop the link; it would corrupt the heap at run time.
+   - The shared object is compiled with its test functions named as roots for
+     the walk in step 1, because a test is reached only by a harness that has
+     not been written yet.
+   - The entry does what `main` does today: bind the root context, arm the leak
+     report, turn an `Err` answer into the verdict trap, return 0. A test runs
+     exactly as `duxc run` runs it.
 3. Parse the files on more than one thread. Files are independent up to the
    merge, and `SourceMap` hands out `FileId`s before the parse. The merge order
    fixes the order diagnostics arrive in, so a parallel parse must collect per
