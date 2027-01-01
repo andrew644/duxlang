@@ -494,9 +494,12 @@ fn every_example_parses_so_the_review_samples_stay_the_target_surface() {
 }
 
 fn duxc_check(path: &Path) -> Run {
+    let home = Path::new(SCRATCH_DIR).join("said");
+    std::fs::create_dir_all(&home).expect("the scratch directory is creatable");
     let output = Command::new(env!("CARGO_BIN_EXE_duxc"))
         .arg("check")
         .arg(path)
+        .args(["--out-dir", &home.display().to_string()])
         .output()
         .expect("duxc is runnable");
     Run {

@@ -30,7 +30,9 @@ USAGE:
 
 COMMANDS:
     version           print the compiler version
-    check <file>      lex, parse, resolve and type check; report diagnostics, no code generation
+    check <file>      lex, parse, resolve and type check; report diagnostics, no code
+                      generation; --out-dir says where what it said is remembered, so the
+                      same text checked again is answered from memory
     build <file>      compile and link an executable
     run <file>        compile, link and execute, forwarding program arguments
     test [paths]      compile and run each #[test] function alone; a directory
@@ -73,6 +75,9 @@ pub enum Command {
     Check {
         file: PathBuf,
         deps: Vec<PathBuf>,
+        /// Where what the front end said is remembered, so the next `check` of
+        /// the same text can say it again without reading it.
+        out_dir: PathBuf,
     },
     Build {
         file: PathBuf,
@@ -173,11 +178,15 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
         "check" => {
             let mut file = None;
             let mut deps = Vec::new();
+            let mut out_dir = PathBuf::from(dux_defaults::OUT_DIR);
             let mut index = 0;
             while index < rest.len() {
                 let arg = rest[index].as_str();
                 index += 1;
                 match arg {
+                    "--out-dir" => {
+                        out_dir = PathBuf::from(value(rest, &mut index, "--out-dir")?)
+                    }
                     "--deps" => deps.push(PathBuf::from(value(rest, &mut index, "--deps")?)),
                     "--help" | "-h" => return Ok(Command::Help),
                     other if other.starts_with('-') && other.len() > 1 => {
@@ -190,6 +199,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Command, Usage
             Ok(Command::Check {
                 file: file.ok_or(UsageError::MissingFile("check"))?,
                 deps,
+                out_dir,
             })
         }
         "build" | "b" => {
@@ -461,6 +471,7 @@ mod tests {
             Ok(Command::Check {
                 file: PathBuf::from("app.dux"),
                 deps: Vec::new(),
+                out_dir: PathBuf::from(".dux-cache"),
             })
         );
         assert_eq!(
@@ -557,6 +568,7 @@ mod tests {
             Ok(Command::Check {
                 file: PathBuf::from("app.dux"),
                 deps: vec![PathBuf::from("vendor"), PathBuf::from("../shared")],
+                out_dir: PathBuf::from(".dux-cache"),
             })
         );
         let Command::Run { deps, .. } =

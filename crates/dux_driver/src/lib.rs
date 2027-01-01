@@ -7,10 +7,12 @@ use dux_diag::{code, render, similar_name, Diagnostic, Severity};
 use dux_parser::parse;
 pub mod key;
 pub mod manifest;
+pub mod said;
 
 use dux_source::{FileId, Span};
 pub use key::BuildKey;
 pub use manifest::{find_manifest, parse_manifest, Manifest};
+pub use said::Saying;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -163,19 +165,49 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
     let mut sources = SourceMap::new();
     let file = sources.add(path.display().to_string(), text);
     let mut diagnostics = Vec::new();
-    let mut program = parse_file(&mut sources, file, &mut diagnostics);
+    let read = Build::read_the_roots(path, deps, &mut sources, &mut diagnostics);
+    analyze_read(path, file, read, sources, diagnostics)
+}
+
+/// Parse the file that was named and everything its front end owes, from a walk
+/// that is already done. `analyze_text_with` arrives here, and so does a build
+/// that looked at what it remembered first and found nothing to remember (D56).
+fn analyze_read(
+    path: &Path,
+    file: FileId,
+    read: Read,
+    sources: SourceMap,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<Analyzed, Failure> {
+    let mut program = parse_file(&sources, file, &mut diagnostics);
     // A parameter written `impl Trait` is the caller's type with a promise on
     // it, which is a bounded parameter by another name. Everything after this
     // line sees only the bounded parameter.
     program.name_the_anonymous();
     diagnostics.extend(lift_the_closures(&mut program));
-    let mut highest = highest_closure(&program);
+    let highest = highest_closure(&program);
+    name_type_and_report(read, path, file, program, highest, sources, diagnostics)
+}
+
+/// Group, import, type and report a program whose files are already read. The
+/// entry's own parse happened where its text came to hand; nothing else happens
+/// outside this function, so a build that remembers what it said about the same
+/// text has nothing left to do (D56).
+fn name_type_and_report(
+    read: Read,
+    path: &Path,
+    file: FileId,
+    mut program: Program,
+    mut highest: usize,
+    mut sources: SourceMap,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<Analyzed, Failure> {
     // The file that was named is one file of a package. The rest of that
     // package is whatever else in the build wrote the same name, and every
     // package the build can see is read here, whether or not it is imported —
     // a directory `--deps` named keeps its complaints until something asks.
     let own = named_package(&program);
-    let build = Build::gather(path, deps, &mut sources, &mut diagnostics);
+    let build = Build::group(read, &mut sources, &mut diagnostics);
     diagnostics.extend(build.merge_package(&own, &mut program, &mut highest));
     // The prelude is read into every program (DESIGN 3.1). Its declarations
     // arrive bare, not under a namespace: the prelude is not a place names
@@ -625,6 +657,14 @@ struct Waiting {
     beside: bool,
 }
 
+/// What a walk of the roots found: every file, read and numbered, and the
+/// places it was found under. A build that remembers what it said last time
+/// needs nothing past here.
+struct Read {
+    roots: Vec<PathBuf>,
+    waiting: Vec<Waiting>,
+}
+
 /// One file of a package, read and parsed.
 #[derive(Clone)]
 struct Parsed {
@@ -711,15 +751,15 @@ impl Build {
         }
     }
 
-    /// Read every file the roots hold and group the files by the package each
-    /// one wrote. The file that was named is not read again: its text is
-    /// already in hand, from the command line or from the editor.
-    fn gather(
+    /// Read every file the roots hold, and number it in walk order. Nothing is
+    /// parsed here: a build that remembers what it said the last time it read
+    /// this text stops at this line (D56).
+    fn read_the_roots(
         entry: &Path,
         deps: &[PathBuf],
         sources: &mut SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Build {
+    ) -> Read {
         let roots = package_roots(entry, deps);
         let home = roots.first().expect("a build is rooted somewhere").clone();
         let library = library_root();
@@ -732,7 +772,6 @@ impl Build {
         }
         files.sort();
         files.dedup();
-        let mut build = Build::with_standard_library(roots.clone());
         // The walk order decides what number a file gets and the order its
         // complaints are reported in, so every file is read and numbered
         // before a thread starts. What the threads do is the parse, and a parse
@@ -763,6 +802,18 @@ impl Build {
                 beside,
             });
         }
+        Read { roots, waiting }
+    }
+
+    /// Parse what the walk read, on as many threads as there are files, and
+    /// group it by the package each file wrote.
+    fn group(
+        read: Read,
+        sources: &mut SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Build {
+        let Read { roots, waiting } = read;
+        let mut build = Build::with_standard_library(roots);
         let numbered = &*sources;
         let parsed: Vec<(Program, Vec<Diagnostic>)> = waiting
             .par_iter()
@@ -1211,6 +1262,91 @@ pub struct BuiltArtifact {
     /// it wrote before has no module in hand and says nothing here.
     pub ir: String,
     pub data_layout: String,
+}
+
+/// Ask what the front end says about a program. When nothing it reads has
+/// changed since it said it, the answer is the same words, read back out of the
+/// cache directory; when something has, the front end runs and what it says is
+/// written down for the next time (D56).
+///
+/// What a front end reads is the text under the roots it walks, the manifest it
+/// finds, and the standard library the compiler carries — all of which this
+/// measure covers. A `c_import` adds a header it cannot see and a `[cdeps]`
+/// adds whatever `pkg-config` answers for it, so a program that names either is
+/// answered afresh every time. Being slow beats being wrong.
+pub fn say_about(entry: &Path, deps: &[PathBuf], out_dir: &Path, verb: &str) -> Saying {
+    let path = entry_file(entry);
+    let shown = path.display().to_string();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            let failure = Failure::bare(vec![cannot_read(entry, &path, error)]);
+            return Saying::of(
+                &failure.sources,
+                &failure.diagnostics,
+                DEFAULT_PACKAGE,
+                0,
+                Vec::new(),
+                String::new(),
+                out_dir,
+            );
+        }
+    };
+    let mut sources = SourceMap::new();
+    let file = sources.add(shown, text);
+    let mut walked = Vec::new();
+    let read = Build::read_the_roots(&path, deps, &mut sources, &mut walked);
+    let manifest = find_manifest(&path);
+    let measure = Saying::measure(
+        &sources,
+        &path,
+        deps,
+        verb,
+        manifest.as_ref().map(|(at, _)| at.as_path()),
+    );
+    let at = Saying::file_in(out_dir, &output_stem(entry), verb);
+    let beyond_reach = sources
+        .files()
+        .any(|one| sources.text_of(one).contains("c_import"))
+        || manifest.is_some_and(|(_, manifest)| !manifest.cdeps.is_empty());
+    if !beyond_reach {
+        if let Some(remembered) = Saying::read(&at, &measure, out_dir) {
+            return remembered;
+        }
+    }
+    let (said, worth_remembering) = match analyze_read(&path, file, read, sources, walked) {
+        Ok(analyzed) => {
+            let worth = analyzed.c_units.is_empty();
+            (
+                Saying::of(
+                    &analyzed.sources,
+                    &analyzed.diagnostics,
+                    entry_package(&analyzed.program),
+                    analyzed.program.functions().count(),
+                    libraries(&analyzed.program, entry),
+                    measure,
+                    out_dir,
+                ),
+                worth,
+            )
+        }
+        Err(failure) => (
+            Saying::of(
+                &failure.sources,
+                &failure.diagnostics,
+                DEFAULT_PACKAGE,
+                0,
+                Vec::new(),
+                measure,
+                out_dir,
+            ),
+            true,
+        ),
+    };
+    if worth_remembering && !beyond_reach {
+        said.store(&at);
+    }
+    said
 }
 
 /// Read a program, or say why it cannot be read. Every build starts here, and

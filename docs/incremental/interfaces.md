@@ -4,6 +4,30 @@ State: open. Phase 1. Decision: D56, third rule: a package is rebuilt when its
 own text changes or the interface of a package it imports changes. New crate:
 `dux_meta`.
 
+## The first half, done without touching the interfaces
+
+D53 says the middle does not hand a package description to the back end, and it
+still says so. What it does not say — and what this step needed — is that the
+*front end* may remember what it said. An unchanged program is reported as it
+was reported (D56's third rule), so `dux_driver::said` writes the report itself
+out under `--out-dir`, keyed by the text of every file the walk found and of the
+manifest, by the roots it was given, by the verb, and by which compiler is
+asking. `duxc check` answers out of that file when the measure matches.
+
+Two things keep it honest:
+
+- What is stored is the *rendered* report, not a description of it, so a replay
+  cannot differ in a comma from the build it stands in for. The corpus of pinned
+  stderr is the proof: every fixture says the same words from memory that it
+  said when the work was done.
+- A program that names a `c_import` or a `[cdeps]` is not remembered at all.
+  Its report depends on a header file outside the walk and on what `pkg-config`
+  answers, which this measure cannot see. Being slow beats being wrong.
+
+`duxc check` of the 150-package program: **194 ms to 16.4 ms**, measured as the
+median of twelve runs. The front end is now the cheap part of an edit loop even
+though a package still cannot be analysed on its own.
+
 ## What it is worth, measured
 
 Before it is started, a debug build of a 150-package, 9,227-declaration program

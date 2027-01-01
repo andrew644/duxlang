@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Check { file, deps } => check(&file, &deps, &mut err),
+        Command::Check { file, deps, out_dir } => check(&file, &deps, &out_dir, &mut err),
         Command::Build {
             file,
             out,
@@ -386,27 +386,18 @@ fn report_io(err: &mut impl Write, path: &Path, error: std::io::Error) {
     dux_driver::report(&dux_driver::SourceMap::new(), &[diagnostic], err);
 }
 
-fn check(file: &Path, deps: &[PathBuf], err: &mut impl Write) -> ExitCode {
-    match dux_driver::analyze_with(file, deps) {
-        Ok(analyzed) => {
-            dux_driver::report(&analyzed.sources, &analyzed.diagnostics, err);
-            if analyzed.has_errors() {
-                return ExitCode::FAILURE;
-            }
-            let _ = writeln!(
-                std::io::stdout(),
-                "no errors: package {}, {} function(s), {} warning(s)",
-                dux_driver::entry_package(&analyzed.program),
-                analyzed.program.functions().count(),
-                dux_driver::warning_count(&analyzed.diagnostics)
-            );
-            ExitCode::SUCCESS
-        }
-        Err(failure) => {
-            failure.report(err);
-            ExitCode::FAILURE
-        }
+fn check(file: &Path, deps: &[PathBuf], out_dir: &Path, err: &mut impl Write) -> ExitCode {
+    let said = dux_driver::say_about(file, deps, out_dir, "check");
+    said.tell(err);
+    if !said.whole {
+        return ExitCode::FAILURE;
     }
+    let _ = writeln!(
+        std::io::stdout(),
+        "no errors: package {}, {} function(s), {} warning(s)",
+        said.package, said.functions, said.warnings
+    );
+    ExitCode::SUCCESS
 }
 
 struct BuildArgs<'a> {

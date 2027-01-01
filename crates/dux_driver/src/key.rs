@@ -39,37 +39,37 @@ impl BuildKey {
         linker: &str,
         link: &[String],
     ) -> BuildKey {
-        let mut digest = Sha256::new();
-        say(&mut digest, SHAPE);
-        say(&mut digest, env!("CARGO_PKG_VERSION"));
-        say(&mut digest, &compiler_measured());
-        say(&mut digest, &display(entry));
+        let mut digest = measure();
+        tell(&mut digest, SHAPE);
+        tell(&mut digest, env!("CARGO_PKG_VERSION"));
+        tell(&mut digest, &compiler_measured());
+        tell(&mut digest, &display(entry));
         for file in sources.files() {
-            say(&mut digest, sources.name_of(file));
-            say(&mut digest, sources.text_of(file));
+            tell(&mut digest, sources.name_of(file));
+            tell(&mut digest, sources.text_of(file));
         }
-        say(&mut digest, &format!("{:?}", options.opt_level));
-        say(&mut digest, &format!("{}", options.debug_allocator));
-        say(&mut digest, &format!("{}", options.bounds_checks));
-        say(
+        tell(&mut digest, &format!("{:?}", options.opt_level));
+        tell(&mut digest, &format!("{}", options.debug_allocator));
+        tell(&mut digest, &format!("{}", options.bounds_checks));
+        tell(
             &mut digest,
             options.target.as_deref().unwrap_or("this machine"),
         );
         for name in &options.keep {
-            say(&mut digest, name);
+            tell(&mut digest, name);
         }
         for name in &options.harness {
-            say(&mut digest, name);
+            tell(&mut digest, name);
         }
         for path in &options.bitcode {
-            say_file(&mut digest, path);
+            tell_file(&mut digest, path);
         }
-        say(&mut digest, linker);
+        tell(&mut digest, linker);
         for argument in link {
-            say(&mut digest, argument);
+            tell(&mut digest, argument);
         }
         BuildKey {
-            text: format!("{:x}", digest.finalize()),
+            text: sealed(digest),
             home: key_home(out_dir),
         }
     }
@@ -113,7 +113,7 @@ fn key_home(out_dir: &Path) -> PathBuf {
 /// Which compiler is asking. A rebuilt one is a different answer machine even
 /// when its version number says nothing has changed, so the file it lives in is
 /// measured rather than trusted.
-fn compiler_measured() -> String {
+pub(crate) fn compiler_measured() -> String {
     let itself = match std::env::current_exe() {
         Ok(path) => path,
         Err(_) => return "an unknown compiler".to_string(),
@@ -132,6 +132,18 @@ fn compiler_measured() -> String {
     }
 }
 
+/// Start the measure of a question. Every piece is told to it on its own, so
+/// two different questions cannot come to the same measure by running their
+/// pieces together.
+pub(crate) fn measure() -> Sha256 {
+    Sha256::new()
+}
+
+/// Finish the measure.
+pub(crate) fn sealed(digest: Sha256) -> String {
+    format!("{:x}", digest.finalize())
+}
+
 fn display(path: &Path) -> String {
     path.display().to_string()
 }
@@ -139,20 +151,20 @@ fn display(path: &Path) -> String {
 /// Tell the measure one piece of the question. Every piece is followed by a
 /// byte no piece can end with, so two different questions cannot come to the
 /// same measure by running their pieces together.
-fn say(digest: &mut Sha256, piece: &str) {
+pub(crate) fn tell(digest: &mut Sha256, piece: &str) {
     digest.update(piece.as_bytes());
     digest.update([0]);
 }
 
 /// A file the build hands to the machine: the bitcode of a C translation unit,
 /// whose contents are the header's and change with it.
-fn say_file(digest: &mut Sha256, path: &Path) {
+pub(crate) fn tell_file(digest: &mut Sha256, path: &Path) {
     match std::fs::read(path) {
         Ok(bytes) => {
             digest.update(bytes);
             digest.update([0]);
         }
-        Err(_) => say(digest, &display(path)),
+        Err(_) => tell(digest, &display(path)),
     }
 }
 
