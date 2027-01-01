@@ -20,11 +20,12 @@ the next starts.
 | [interfaces.md](interfaces.md) | 1 | half landed: the front end remembers what it said |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
+| [what-is-left.md](what-is-left.md) | — | the remaining work, and how big each piece is |
 
 Two things in this table are worth knowing before you start one of them. The
 front end, which is what a keystroke pays for, is now cheap for a program that
 did not change: `duxc check` keeps what it said and says it again in 16 ms
-instead of 194 ([interfaces.md](interfaces.md#the-first-half-done-without-touching-the-interfaces)).
+instead of 142 ([interfaces.md](interfaces.md#the-first-half-done-without-touching-the-interfaces)).
 What is left of Phase 1 — an interface per package, so a *changed* package costs
 that package alone — is decided work, not an open question: D56's third and
 fourth rules already describe a compiler that rebuilds and keys one package at a
@@ -73,11 +74,11 @@ build of the compiler:
 
 | | nothing kept | everything kept |
 |---|---|---|
-| big: build — 150 packages, 9,227 declarations | 301 ms | 145 ms |
-| big: check the same program | 147 ms | **16 ms** |
-| big: twenty tests of it | 753 ms | 170 ms |
-| fat: build — 3,002 functions, three reached | 128 ms | 79 ms |
-| hello.dux: build | 45 ms | 14 ms |
+| big: build — 150 packages, 9,227 declarations | 298 ms | 141 ms |
+| big: check the same program | 142 ms | **16 ms** |
+| big: twenty tests of it | 733 ms | 166 ms |
+| fat: build — 3,002 functions, three reached | 121 ms | 73 ms |
+| hello.dux: build | 45 ms | 15 ms |
 | hello.dux: run | — | 15 ms |
 
 The row an editor feels is `check`: it is the one verb a keystroke runs, and it
@@ -168,6 +169,22 @@ one name can answer:
 | one debug build of 3,002 functions, three reached | 2.05 s | 0.12 s |
 | twenty tests of that program | 2.53 s | 0.61 s |
 
+After [packages-travel.md](packages-travel.md) and the shared module name, both
+measured by running two binaries of this repository back to back in the same
+minute — the machine drifts by ten percent over an hour, and numbers taken an
+hour apart do not compare:
+
+| What | before | after |
+|---|---|---|
+| `check` of the 150-package program | 145 ms | 139 ms |
+| `build` of it | 296 ms | 292 ms |
+| a build of 200 trait `impl`s called through 800 times | 641 ms | 626 ms |
+
+An imported package's declarations move into the program instead of being copied
+one declaration at a time, a module's name is one shared word instead of one
+string per declaration, and a method call finds the trait impls of its own type
+instead of reading all of them.
+
 ## Where a debug build goes now
 
 Measured inside the compiler, on the same program as the table above. Two of
@@ -197,16 +214,23 @@ call needs, and deciding who carries an allocator for bodies no call reaches.
 
 So a build of a big program is about two fifths front end and about a quarter
 declaration work, and the machine code itself is the small part. `hello.dux`
-builds in 45 ms of the same box, most of which is starting up and linking.
+builds in 42 ms of the same box, most of which is starting up and linking.
 
 A build that was asked the same question before keeps its answer, which is what
 [cache-key.md](cache-key.md) is for; the same program, asked twice:
 
 | What | first build | kept |
 |---|---|---|
-| 150 packages, 9,227 declarations | 301 ms | 145 ms |
-| twenty tests of that program | 753 ms | 170 ms |
-| `hello.dux` | 45 ms | 14 ms |
+| 150 packages, 9,227 declarations | 298 ms | 141 ms |
+| the same program checked, not built | 142 ms | **16 ms** |
+| twenty tests of that program | 733 ms | 166 ms |
+| 3,002 functions, three reached | 121 ms | 73 ms |
+| `hello.dux` | 45 ms | 15 ms |
+
+This is [bench.sh](bench.sh) with `RUNS=9`, one sitting, one binary. A step that
+claims a *change* measures it another way — two binaries of the repository run
+back to back in the same minute — because the machine drifts by ten percent over
+an hour and numbers taken an hour apart do not compare.
 
 A test run was twenty-five builds of the pieces a test needs and is now a run of
 twenty executables: what a test run may keep is the program object and each
@@ -219,16 +243,21 @@ answers "is this program well?".
 
 That ordering says what the remaining phases are worth. Remembering the front end
 ([interfaces.md](interfaces.md)) is what stops an unchanged package being read,
-parsed and checked again, which is the front end's 127 ms. One object per package
+parsed and checked again — the parse, the names, the reading and the checking
+together, which is most of what a `check` spends. One object per package
 ([one-object-per-package.md](one-object-per-package.md)) is what stops a
 package's declarations being named, grouped and promised by a build that reaches
 a hundred and fifty of them, which is the declaration work's 85 ms. The key
 ([cache-key.md](cache-key.md)) is what makes either reuse safe, and the thing
 that lets the editor keep its answers between edits.
 
-What is left is architecture rather than algorithm: `dux_hir` is given a whole
-program today because that was the cheapest answer while one module was the whole
-answer, and per-package objects need every merged symbol to be mergeable.
+What is left is architecture rather than algorithm, and
+[what-is-left.md](what-is-left.md) sizes each piece of it: `dux_hir` is given a
+whole program today because that was the cheapest answer while one module was the
+whole answer; per-package objects need every merged symbol to be mergeable and
+every global to have one owner; and the type checker's five passes end in a queue
+whose order is part of what it computes, which is the one thing standing between
+this compiler and a front end on more than one thread.
 D56 decided the rule both steps work to — a package is rebuilt when its own text
 or an imported interface changes — so what remains is the work, not the
 decision.
