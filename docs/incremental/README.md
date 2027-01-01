@@ -55,6 +55,30 @@ content of everything clang saw (`build_c_bitcode`), and the object and
 executable of a build that asks the same question as last time are kept whole
 (`crates/dux_driver/src/key.rs`).
 
+## Measuring it
+
+Two files here do the measuring, and neither is checked in with anything to
+measure: `make-bench.py` generates three programs under `/tmp/dux-bench`, and
+`bench.sh` times them with `hyperfine`, twelve runs, the median reported.
+
+    python3 docs/incremental/make-bench.py
+    DUX=target/debug/duxc sh docs/incremental/bench.sh
+
+This is what it said on the machine these steps were measured on, with a debug
+build of the compiler:
+
+| | nothing kept | everything kept |
+|---|---|---|
+| big: build — 150 packages, 9,227 declarations | 348 ms | 194 ms |
+| big: check the same program | 196 ms | **16 ms** |
+| big: twenty tests of it | 794 ms | 226 ms |
+| fat: build — 3,002 functions, three reached | 128 ms | 79 ms |
+| hello.dux: build | 45 ms | 14 ms |
+| hello.dux: run | — | 15 ms |
+
+The row an editor feels is `check`: it is the one verb a keystroke runs, and it
+is now the cheapest thing in the box when nothing was said to change.
+
 ## Numbers
 
 Measured on the dev box, best of three runs, with a `duxc` built in debug mode.
