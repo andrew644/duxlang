@@ -1,15 +1,22 @@
 # Remember the front end
 
-State: half landed — see The first half, below. Phase 1. Decision: D56, third
-rule: a package is rebuilt when its own text changes or the interface of a
-package it imports changes. New crate: `dux_meta`.
+State: half landed, nothing blocking. Phase 1. Decision: D56, third rule: a
+package is rebuilt when its own text changes or the interface of a package it
+imports changes. New crate: `dux_meta`.
 
 ## The first half, done without touching the interfaces
 
-D53 says the middle does not hand a package description to the back end, and it
-still says so. What it does not say — and what this step needed — is that the
-*front end* may remember what it said. An unchanged program is reported as it
-was reported (D56's third rule), so `dux_driver::said` writes the report itself
+Nothing in D53 stands in the way of this step; an earlier draft of this file
+said it did, and that was a misreading. D53 decides what a package *is* — a name
+a file writes for itself — and how imports and visibility work. It says nothing
+about which stage of the compiler is handed what. What it deletes is the part of
+a compiler that goes looking: no package search, no path resolution, no import
+graph to walk, no cycle to detect. This step keeps all four: the graph comes
+back as data the gather step already has, never as a search.
+
+What it does need is the *front end* being allowed to remember what it said. An
+unchanged program is reported as it was reported (D56's third rule), so
+`dux_driver::said` writes the report itself
 out under `--out-dir`, keyed by the text of every file the walk found and of the
 manifest, by the roots it was given, by the verb, and by which compiler is
 asking. `duxc check` answers out of that file when the measure matches.
@@ -39,11 +46,17 @@ An unchanged package should pay none of it. The machine code itself — the 150
 bodies, the object, the link — is untouched by this step, and is the smaller part
 of the build.
 
-The step reorganises `dux_hir`, which is given whole programs today by design,
-[D53](../../DESIGN.md). Per-package interfaces are the reversal of that design,
-and it is the owner's decision as much as it is an implementation. That is why
-this step is written last in Phase 0 rather than first: the wins that needed no
-argument went first, and they were worth more than expected.
+The step reorganises `dux_hir`, which is given a whole program today because
+that is the cheapest shape while one module is the whole answer
+([DESIGN.md §6.1](../../DESIGN.md)). That is a property of the pipeline as it is
+built, not a decision anybody made against the alternative: D56's third rule
+already says a package is rebuilt when its own text or an imported interface
+changes, and its fourth rule already speaks of *the key of a package* holding
+*the keys of what it imports*. Both rules describe a compiler that works a
+package at a time. What is left here is the implementation of a decision that is
+already made, which is why it is written last in Phase 0 rather than first: the
+wins that needed no argument at all went first, and they were worth more than
+expected.
 
 ## What it does
 
@@ -62,10 +75,11 @@ every hover and every go-to-definition.
    diagnostics the package produced. Version the format with the compiler.
 3. Stop merging every package into one flat `Program`. A package is resolved and
    typed against the interfaces of the packages it imports. This is the bulk of
-   the phase: `dux_hir` reads one whole program today, and D53 removed the
-   import graph on purpose. The graph comes back as data, not as a search:
-   an import is still a statement about visibility, and a build still gathers
-   every file it can see.
+   the phase: `dux_hir` reads one whole program today. D53 removed package
+   *search*, not the fact that one package's names arrive in another, so the
+   graph comes back as data the gather step already holds, not as a search: an
+   import is still a statement about visibility, and a build still gathers every
+   file it can see.
 4. Re-check a package when its own files change or an imported interface
    changes. Replay the stored diagnostics for every package that did not change,
    in the order `dux_diag::order` gives today.

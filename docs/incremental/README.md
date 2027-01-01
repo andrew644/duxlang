@@ -24,7 +24,9 @@ front end, which is what a keystroke pays for, is now cheap for a program that
 did not change: `duxc check` keeps what it said and says it again in 16 ms
 instead of 194 ([interfaces.md](interfaces.md#the-first-half-done-without-touching-the-interfaces)).
 What is left of Phase 1 — an interface per package, so a *changed* package costs
-that package alone — is the owner's call on D53.
+that package alone — is decided work, not an open question: D56's third and
+fourth rules already describe a compiler that rebuilds and keys one package at a
+time.
 
 Phase 0 needs no cache and no cache keys. It is a third to a half of the win at
 a tenth of the risk of the phases after it, and phase 2 cannot work without it:
