@@ -18,6 +18,7 @@ the next starts.
 | [parallel-parse.md](parallel-parse.md) | 0 | landed again, over the declarations |
 | [packages-travel.md](packages-travel.md) | 0 | landed |
 | [interfaces.md](interfaces.md) | 1 | half landed: the front end remembers what it said |
+| [lazy-declare.md](lazy-declare.md) | 0 | landed: the declaration work promises, the module waits |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | started: whole-program keys |
 | [flat-in-place.md](flat-in-place.md) | 0 | landed: the declaration work stops copying |
@@ -75,10 +76,10 @@ build of the compiler:
 
 | | nothing kept | everything kept |
 |---|---|---|
-| big: build — 150 packages, 9,227 declarations | 246 ms | 135 ms |
+| big: build — 150 packages, 9,227 declarations | 231 ms | 136 ms |
 | big: check the same program | 135 ms | **16 ms** |
-| big: twenty tests of it | 691 ms | 161 ms |
-| fat: build — 3,002 functions, three reached | 114 ms | 72 ms |
+| big: twenty tests of it | 675 ms | 165 ms |
+| fat: build — 3,002 functions, three reached | 113 ms | 75 ms |
 | hello.dux: build | 45 ms | 15 ms |
 | hello.dux: run | — | 15 ms |
 
@@ -186,6 +187,20 @@ one declaration at a time, a module's name is one shared word instead of one
 string per declaration, and a method call finds the trait impls of its own type
 instead of reading all of them.
 
+After [lazy-declare.md](lazy-declare.md), the declaration pass keeping a promise
+instead of an LLVM function per declaration — two binaries of this repository,
+same minute:
+
+| What | before | after |
+|---|---|---|
+| `build` of the 150-package program | 245.8 ms | 229.9 ms |
+| twenty tests of it | 684.6 ms | 667.2 ms |
+| a build of 3,002 functions, three reached | 115.3 ms | 110.1 ms |
+| `hello.dux` build | 44.8 ms | 44.2 ms |
+
+The pass that gives every function its LLVM shape runs only for the functions
+a call, an address or a root asks for.
+
 ## Where a debug build goes now
 
 Measured inside the compiler, on the same program as the table above. Two of
@@ -201,7 +216,7 @@ these run on every core; the rest are one thread's work.
 | type check every body | 48 | no |
 | give each declaration the name its module lends it | 2 | no (32 when each was copied to be renamed) |
 | decide who carries the allocator | 17 | the bodies yes, the name tables no |
-| promise every function, with its signature | 31 | no |
+| promise every function, with its signature | 21 | no (34 when the function itself was made with it) |
 | write the 150 bodies the program reaches | 7 | no |
 | delete what nothing reaches, write the object | 9 | no |
 | link | 20 | no |
@@ -210,8 +225,9 @@ these run on every core; the rest are one thread's work.
 Four of these are the same work the last phase of this plan should make
 per-package and cacheable — the name collection, the declaration read, the type
 check, and the declaration work the back end does for every package it
-imports. Two more are algorithmic and are still open: promising a signature no
-call needs, and deciding who carries an allocator for bodies no call reaches.
+imports. One algorithmic opening is still open: deciding who carries an
+allocator for bodies no call reaches. Promising a signature no call needs is
+not one any more — [lazy-declare.md](lazy-declare.md) took it.
 
 So a build of a big program is now about half front end, about a fifth the back
 end's declaration work, and the machine code itself is the small part. That
@@ -243,13 +259,13 @@ A build that was asked the same question before keeps its answer, which is what
 
 | What | first build | kept |
 |---|---|---|
-| 150 packages, 9,227 declarations | 246 ms | 135 ms |
+| 150 packages, 9,227 declarations | 231 ms | 136 ms |
 | the same program checked, not built | 135 ms | **16 ms** |
-| twenty tests of that program | 691 ms | 161 ms |
-| 3,002 functions, three reached | 114 ms | 72 ms |
+| twenty tests of that program | 675 ms | 165 ms |
+| 3,002 functions, three reached | 113 ms | 75 ms |
 | `hello.dux` | 45 ms | 15 ms |
 
-This is [bench.sh](bench.sh) with `RUNS=9`, one sitting, one binary. A step that
+This is [bench.sh](bench.sh) with `RUNS=12`, one sitting, one binary. A step that
 claims a *change* measures it another way — two binaries of the repository run
 back to back in the same minute — because the machine drifts by ten percent over
 an hour and numbers taken an hour apart do not compare.

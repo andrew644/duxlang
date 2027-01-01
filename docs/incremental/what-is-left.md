@@ -96,19 +96,20 @@ linker will find in another.
 ### 4. The eager work that is left
 
 The flattening that was 32 ms of copying is gone
-([flat-in-place.md](flat-in-place.md)); what is left of that kind is measured,
+([flat-in-place.md](flat-in-place.md)), and so is the first item below
+([lazy-declare.md](lazy-declare.md)); what is left of that kind is measured,
 not guessed:
 
-- **`declare` promises every function its signature** — 35 ms of a big build, for
-  9,227 functions where 150 are reached. Measured inside it: 9 ms working out
-  parameter types, 10 ms asking LLVM for the function, the remainder symbol names
-  and symbol-table lookups. The catch is that `declare` also reports two functions
-  sharing a name, and it reports it for functions nothing reaches. Making the
-  promise lazy must keep that report eager and in the same place — the codegen
-  report is sorted by span at the end, which is what makes laziness able to be
-  silent about order — and must decide, with a design note, whether an
-  unsupported parameter type in a function nothing reaches is still an error. It
-  is one today, and D56's first rule argues it should not be.
+- **`declare` promises every function its signature** — done.
+  [lazy-declare.md](lazy-declare.md). The promise is now the symbol and the
+  signature, not an LLVM function, and the function appears when a call, an
+  address or a root asks for it. The measuring done along the way said the
+  35 ms was mostly the LLVM shaping and the table bookkeeping, not the
+  parameter types; both went. The duplicate-name report and the unsupported
+  parameter report stayed eager, in the same place, sorted by span like the
+  rest; whether an unreachable body's complaint belongs to the checker at all
+  is D56's question, and this step leaves it for the checker rather than
+  answering it from the back end.
 - **`collect_functions` gives every function its signature in the type checker** —
   11 ms of the checker's 48, for functions most of which no call names. The same
   lazy shape fits, but the resolution helpers read "the module I am reading now"

@@ -832,6 +832,16 @@ struct Signature {
 /// carries its record, because `Vec3.len` and `Mat4.len` are different
 /// functions that share a spelling; the symbol carries a prefix so neither can
 /// collide with a package-level `fn`.
+/// A declared function waiting to be made: what the module would call it, and
+/// the shape the parameters and the result said it has. The LLVM function —
+/// the one shape work and a slot in the module's symbol table — appears the
+/// first time a call, an address or a root asks.
+#[derive(Clone)]
+struct Promise {
+    symbol: String,
+    signature: Signature,
+}
+
 struct Unit<'a> {
     key: String,
     symbol: String,
@@ -944,6 +954,17 @@ pub(crate) struct Emitter {
     builder: Builder<'static>,
     diagnostics: Vec<Diagnostic>,
     functions: HashMap<String, FunctionValue<'static>>,
+    /// Every name the program declares as a function, whether or not anything
+    /// has asked for the function itself yet.
+    /// What a declared function would be if anything asked for it: the symbol it
+    /// takes and the shape it has, ready for the call, the address or the root
+    /// that asks. A program that declares nine thousand functions and calls a
+    /// hundred and fifty gets a hundred and fifty LLVM functions (D56).
+    promises: HashMap<String, Promise>,
+    /// A second name for one function: the plain spelling of a trait method
+    /// answers to the name the trait and the type share. One function carries
+    /// both spellings, so the second name says where the first is kept.
+    second_name: HashMap<String, String>,
     /// The written steps between error types: a pair of type keys maps to
     /// the unit key of the `from` that walks them. `?` consults this when
     /// the failure it holds is not the failure the function hands back.
@@ -1143,6 +1164,8 @@ impl Emitter {
             builder: context.create_builder(),
             diagnostics: Vec::new(),
             functions: HashMap::new(),
+            promises: HashMap::new(),
+            second_name: HashMap::new(),
             conversions: HashMap::new(),
             signatures: HashMap::new(),
             struct_decls: Vec::new(),
@@ -1448,7 +1471,7 @@ impl Emitter {
                         self.home.clear();
                     }
                     let unit = Unit::method(method, owner);
-                    if self.functions.contains_key(&unit.key) {
+                    if self.declares(&unit.key) {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 code::DUPLICATE_DEFINITION,
@@ -1507,7 +1530,7 @@ impl Emitter {
         for (owner, named, method) in self.trait_methods.keys() {
             let full = format!("{owner}.{named}.{method}");
             let plain = format!("{owner}.{method}");
-            if self.generic_methods.contains_key(&full) || self.functions.contains_key(&plain) {
+            if self.generic_methods.contains_key(&full) || self.declares(&plain) {
                 continue;
             }
             if supplies
@@ -1518,7 +1541,7 @@ impl Emitter {
             {
                 continue;
             }
-            if self.functions.contains_key(&full) {
+            if self.declares(&full) {
                 aliases.push((full, plain));
             }
         }
@@ -1532,11 +1555,8 @@ impl Emitter {
             .map(|(place, unit)| (unit.key.clone(), place))
             .collect();
         for (full, plain) in aliases {
-            if let Some(function) = self.functions.get(&full).copied() {
-                self.functions.insert(plain.clone(), function);
-            }
-            if let Some(signature) = self.signatures.get(&full).cloned() {
-                self.signatures.insert(plain.clone(), signature);
+            if self.promises.contains_key(&full) {
+                self.second_name.insert(plain.clone(), full.clone());
             }
             // A trait method is reached by the plain name as well, and the
             // body answering either of them is one body.
@@ -1757,7 +1777,7 @@ impl Emitter {
             return Some(format!("{found}.{method}"));
         }
         let plain = format!("{owner}.{method}");
-        if self.functions.contains_key(&plain) || self.generic_methods.contains_key(&plain) {
+        if self.declares(&plain) || self.generic_methods.contains_key(&plain) {
             return Some(method.to_string());
         }
         Some(format!("{}.{}", held?.first()?, method))
@@ -1914,7 +1934,7 @@ impl Emitter {
             || self.struct_decls.iter().any(|decl| decl.name.name == name)
             || self.generic_structs.contains_key(name)
             || self.shapes.contains_key(name)
-            || self.functions.contains_key(name)
+            || self.declares(name)
             || self.generic_fns.contains_key(name)
     }
 
@@ -3328,7 +3348,10 @@ impl Emitter {
         }
         let external = unit.external;
         let function = unit.decl;
-        if self.skipped.contains(&key) || self.functions.contains_key(&key) {
+        if self.skipped.contains(&key)
+            || self.functions.contains_key(&key)
+            || self.promises.contains_key(&key)
+        {
             if !external {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -3425,50 +3448,90 @@ impl Emitter {
         // An imported function is C's, so its parameter list is exactly what
         // was written; only a Dux definition carries the hidden context.
         let hidden_context = !external && self.allocating.contains(&key);
-        let mut declared = receiver
+        self.promises.insert(
+            key,
+            Promise {
+                symbol,
+                signature: Signature {
+                    params,
+                    defaults,
+                    return_ty,
+                    receiver,
+                    hidden_context,
+                    external,
+                },
+            },
+        );
+    }
+
+    /// The function a key names, made the first time anything asks for it: a
+    /// call, an address taken, a root the build says it needs. What nothing asks
+    /// for never reaches the module, which is what lets a program declare nine
+    /// thousand functions and pay for a hundred and fifty (D56). What the promise
+    /// said — the symbol and the shape — is exactly what declaring wrote, so the
+    /// function that appears is the one that always would have, and two keys that
+    /// name one C symbol still answer with one function.
+    fn promise(&mut self, module: &Module<'static>, key: &str) -> Option<FunctionValue<'static>> {
+        if let Some(found) = self.functions.get(key).copied() {
+            return Some(found);
+        }
+        let named = self.second_name.get(key).cloned();
+        let home = named.as_deref().unwrap_or(key);
+        if let Some(found) = self.functions.get(home).copied() {
+            if let Some(signature) = self.signatures.get(home).cloned() {
+                self.signatures.insert(key.to_string(), signature);
+            }
+            return Some(found);
+        }
+        let asked = match named.as_deref() {
+            Some(named) => self.promises.remove(named)?,
+            None => self.promises.remove(key)?,
+        };
+        let signature = asked.signature;
+        let external = signature.external;
+        // A record that crosses the C boundary crosses it by address. The
+        // importer's wrappers take records as pointers for exactly this
+        // reason: LLVM and clang do not agree on the shape of a by-value
+        // record, and an address is one shape everyone shares.
+        let mut declared = signature
+            .receiver
             .iter()
-            .chain(params.iter())
+            .chain(signature.params.iter())
             .map(|ty| match ty {
-                // A record that crosses the C boundary crosses it by
-                // address. The importer's wrappers take records as
-                // pointers for exactly this reason: LLVM and clang do not
-                // agree on the shape of a by-value record, and an address
-                // is one shape everyone shares.
                 DuxType::Struct(_) if external => {
                     BasicMetadataTypeEnum::from(self.context.ptr_type(AddressSpace::default()))
                 }
                 other => BasicMetadataTypeEnum::from(other.llvm(self.context)),
             })
             .collect::<Vec<BasicMetadataTypeEnum>>();
-        if hidden_context {
+        if signature.hidden_context {
             declared.push(self.context.ptr_type(AddressSpace::default()).into());
         }
-        // A C function that hands back a record hands it back through a
-        // slot the caller provides. LLVM spells that slot as a leading
-        // `sret` pointer and a `void` result — the shape clang gives the
-        // `__duxr_` wrappers the importer compiles, so the declaration
-        // here and the definition in the linked bitcode are one function.
-        let sret = external && matches!(return_ty, Some(DuxType::Struct(_)));
-        let signature = if sret {
+        // A C function that hands back a record hands it back through a slot
+        // the caller provides. LLVM spells that slot as a leading `sret`
+        // pointer and a `void` result — the shape clang gives the `__duxr_`
+        // wrappers the importer compiles, so the declaration here and the
+        // definition in the linked bitcode are one function.
+        let sret = external && matches!(signature.return_ty, Some(DuxType::Struct(_)));
+        let shaped = if sret {
             let mut shaped = vec![BasicMetadataTypeEnum::from(
                 self.context.ptr_type(AddressSpace::default()),
             )];
             shaped.extend(declared.iter().copied());
             self.context.void_type().fn_type(&shaped, external)
         } else {
-            match return_ty {
+            match signature.return_ty {
                 Some(ty) => ty.llvm(self.context).fn_type(&declared, external),
                 None => self.context.void_type().fn_type(&declared, external),
             }
         };
-        // Two declarations may name one C symbol — a `#[c_name]` alias and
-        // the plain declaration, say. The symbol is the truth: both keys
-        // answer with the same function.
-        let existing = module.get_function(&symbol).filter(|_| external);
+        let existing = module
+            .get_function(&asked.symbol)
+            .filter(|_| external);
         let fn_value = match existing {
             Some(found) => found,
             None => {
-                let made = module.add_function(&symbol, signature, None);
+                let made = module.add_function(&asked.symbol, shaped, None);
                 if sret {
                     made.add_attribute(
                         AttributeLoc::Param(0),
@@ -3478,18 +3541,23 @@ impl Emitter {
                 made
             }
         };
-        self.functions.insert(key.clone(), fn_value);
-        self.signatures.insert(
-            key,
-            Signature {
-                params,
-                defaults,
-                return_ty,
-                receiver,
-                hidden_context,
-                external,
-            },
-        );
+        self.signatures.insert(home.to_string(), signature.clone());
+        if key != home {
+            self.signatures.insert(key.to_string(), signature);
+        }
+        self.functions.insert(key.to_string(), fn_value);
+        if let Some(named) = named {
+            self.functions.insert(named, fn_value);
+        }
+        Some(fn_value)
+    }
+
+    /// Whether the program declares this key as a function, whether or not
+    /// anything has asked for the function itself yet.
+    fn declares(&self, key: &str) -> bool {
+        self.functions.contains_key(key)
+            || self.promises.contains_key(key)
+            || self.second_name.contains_key(key)
     }
 
     /// A parameter the lowering cannot pass by value today.
@@ -3558,7 +3626,7 @@ impl Emitter {
             self.home = saved_home;
             return;
         }
-        let Some(fn_value) = self.functions.get(key).copied() else {
+        let Some(fn_value) = self.promise(module, key) else {
             self.home = saved_home;
             return;
         };
@@ -5650,7 +5718,7 @@ impl Emitter {
         if let Expr::Field { base, name, .. } = callee.as_ref() {
             if let Expr::Ident { name: place, .. } = base.as_ref() {
                 let named = format!("{place}.{}", name.name);
-                if self.signatures.contains_key(named.as_str()) {
+                if self.declares(named.as_str()) {
                     self.defer_named(module, &named, args, span, callee);
                     return;
                 }
@@ -5701,7 +5769,7 @@ impl Emitter {
         if self.skipped.contains(name) {
             return;
         }
-        let Some(signature) = self.signatures.get(name).cloned() else {
+        if self.promise(module, name).is_none() {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNDECLARED,
@@ -5710,6 +5778,9 @@ impl Emitter {
                 .with_span(callee.span())
                 .with_label("not found in this scope"),
             );
+            return;
+        }
+        let Some(signature) = self.signatures.get(name).cloned() else {
             return;
         };
         self.reach(name);
@@ -5823,7 +5894,7 @@ impl Emitter {
                 None => return,
             }
         };
-        if !self.functions.contains_key(&key) {
+        if self.promise(module, &key).is_none() {
             self.unsupported(span, &format!("deferring `{key}`"));
             return;
         }
@@ -6086,7 +6157,7 @@ impl Emitter {
                     hidden_context,
                     span,
                 } => {
-                    let Some(function) = self.functions.get(name.as_str()).copied() else {
+                    let Some(function) = self.promise(module, name.as_str()) else {
                         continue;
                     };
                     self.reach(&name);
@@ -8294,7 +8365,7 @@ impl Emitter {
             if let Some(key) = &conversion {
                 self.reach(key);
             }
-            match conversion.and_then(|key| self.functions.get(&key).copied()) {
+            match conversion.and_then(|key| self.promise(module, &key)) {
                 Some(function) => step = Some(function),
                 None => {
                     self.diagnostics.push(
@@ -9112,13 +9183,12 @@ impl Emitter {
                     return Some(Typed::int(count, DuxType::U64));
                 }
                 // `None` names a variant as plainly as it names a constant.
-                if !self.functions.contains_key(name.as_str()) {
+                if !self.declares(name.as_str()) {
                     if let Some(owner) = self.owner_of_variant(name) {
                         return self.variant_value(module, &owner, name, &[], &[], *span, expected);
                     }
                 }
-                if self.functions.contains_key(name.as_str()) || self.signatures.contains_key(name)
-                {
+                if self.declares(name.as_str()) {
                     self.diagnostics.push(
                         Diagnostic::error(
                             code::UNDECLARED,
@@ -9406,7 +9476,7 @@ impl Emitter {
             }
             UnaryOp::AddressOf => {
                 if let Some(named) = self.addressable_function(operand) {
-                    return self.function_under(&named, operand, span);
+                    return self.function_under(module, &named, operand, span);
                 }
                 match self
                     .borrowed(module, operand, span)
@@ -9805,7 +9875,7 @@ impl Emitter {
         unit: &str,
         span: Span,
     ) -> Option<Typed> {
-        let Some(function) = self.functions.get(unit).copied() else {
+        let Some(function) = self.promise(module, unit) else {
             self.unsupported(span, &format!("`{unit}` on these values"));
             return None;
         };
@@ -10795,11 +10865,11 @@ impl Emitter {
                     // From inside the module that declares the record, its own
                     // methods are written bare and kept under where they live.
                     let at_home = format!("{}{place}.{}", self.home, name.name);
-                    let spelled = if self.functions.contains_key(&named)
+                    let spelled = if self.declares(&named)
                         || self.generic_fns.contains_key(&named)
                     {
                         Some(named.clone())
-                    } else if self.functions.contains_key(&at_home)
+                    } else if self.declares(&at_home)
                         || self.generic_fns.contains_key(&at_home)
                     {
                         Some(at_home.clone())
@@ -10846,9 +10916,9 @@ impl Emitter {
                         let qualified =
                             format!("{place}.{}.{name}", type_name.name, name = name.name);
                         let plain = format!("{}.{name}", type_name.name, name = name.name);
-                        let named = if self.functions.contains_key(&qualified) {
+                        let named = if self.declares(&qualified) {
                             qualified
-                        } else if self.functions.contains_key(&plain) {
+                        } else if self.declares(&plain) {
                             plain
                         } else if self.generic_methods.contains_key(&qualified) {
                             return self.static_generic_method(
@@ -10936,9 +11006,7 @@ impl Emitter {
             } if !qualifier.is_empty() => format!("{qualifier}.{name}"),
             _ => return None,
         };
-        self.signatures
-            .contains_key(named.as_str())
-            .then_some(named)
+        self.declares(named.as_str()).then_some(named)
     }
 
     fn no_address_of(operand: &Expr) -> Diagnostic {
@@ -10952,10 +11020,20 @@ impl Emitter {
 
     /// The address of the function kept under `named`, and the shape calling
     /// it through that address has to agree with.
-    fn function_under(&mut self, named: &str, operand: &Expr, span: Span) -> Option<Typed> {
+    fn function_under(
+        &mut self,
+        module: &Module<'static>,
+        named: &str,
+        operand: &Expr,
+        span: Span,
+    ) -> Option<Typed> {
         if !self.reachable(named, span) {
             return None;
         }
+        let Some(function) = self.promise(module, named) else {
+            self.diagnostics.push(Self::no_address_of(operand));
+            return None;
+        };
         let Some(signature) = self.signatures.get(named).cloned() else {
             self.diagnostics.push(Self::no_address_of(operand));
             return None;
@@ -10966,10 +11044,6 @@ impl Emitter {
                 "taking the address of a function that carries a `context`: \
                  mark it `#[no_context]`",
             );
-            return None;
-        }
-        let Some(function) = self.functions.get(named).copied() else {
-            self.diagnostics.push(Self::no_address_of(operand));
             return None;
         };
         self.reach(named);
@@ -11071,23 +11145,23 @@ impl Emitter {
         // Inside a module a bare name means the module's own function first.
         let named = self.named_in_home(name);
         let name = named.as_str();
-        if (self.functions.contains_key(name) || self.generic_fns.contains_key(name))
+        if (self.declares(name) || self.generic_fns.contains_key(name))
             && !self.reachable(name, span)
         {
             return None;
         }
         // The allocation builtins belong to the prelude, so a program that
         // declares its own `make` wins.
-        if matches!(name, "make" | "makes" | "free") && !self.functions.contains_key(name) {
+        if matches!(name, "make" | "makes" | "free") && !self.declares(name) {
             return self.memory_builtin(module, name, args, span);
         }
-        if name == "hash" && !self.functions.contains_key(name) {
+        if name == "hash" && !self.declares(name) {
             return self.hash_builtin(module, args, span);
         }
-        if (name == "assert" || name == "assert_always") && !self.functions.contains_key(name) {
+        if (name == "assert" || name == "assert_always") && !self.declares(name) {
             return self.assert_builtin(module, name, args, span);
         }
-        if name == "panic" && !self.functions.contains_key(name) {
+        if name == "panic" && !self.declares(name) {
             return self.panic_builtin(module, args, span);
         }
         if self.generic_fns.contains_key(name) {
@@ -11099,15 +11173,13 @@ impl Emitter {
         // `Some(3)` and `Err(e)` are spelled without their enum, which is how
         // the predeclared sum types are meant to read. A program's own function
         // of that name wins, as it does for `make`.
-        if !self.functions.contains_key(name) {
+        if !self.declares(name) {
             if let Some(owner) = self.owner_of_variant(name) {
                 return self.variant_value(module, &owner, name, args, &[], span, expected);
             }
         }
         let written = args.len();
-        let filled = self.filled(name, args);
-        let args = filled.as_deref().unwrap_or(args);
-        let Some(function) = self.functions.get(name).copied() else {
+        let Some(function) = self.promise(module, name) else {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNDECLARED,
@@ -11118,6 +11190,8 @@ impl Emitter {
             );
             return None;
         };
+        let filled = self.filled(name, args);
+        let args = filled.as_deref().unwrap_or(args);
         self.reach(name);
         let (params, return_ty, hidden_context, external) = {
             let signature = self
@@ -11411,7 +11485,7 @@ impl Emitter {
         if self.skipped.contains(&key) {
             return Some(Typed::error());
         }
-        let Some(function) = self.functions.get(&key).copied() else {
+        let Some(function) = self.promise(module, &key) else {
             self.diagnostics.push(
                 Diagnostic::error(
                     code::UNDECLARED,
@@ -13769,7 +13843,7 @@ impl Emitter {
         let Some(instance) = instance else {
             return Some(Typed::error());
         };
-        let Some(function) = self.functions.get(&instance.key).copied() else {
+        let Some(function) = self.promise(module, &instance.key) else {
             return Some(Typed::error());
         };
         let (params, return_ty, hidden_context) = {
@@ -13862,7 +13936,7 @@ impl Emitter {
         let Some(instance) = instance else {
             return Some(Typed::error());
         };
-        let Some(function) = self.functions.get(&instance.key).copied() else {
+        let Some(function) = self.promise(module, &instance.key) else {
             return Some(Typed::error());
         };
         let (params, return_ty, hidden_context) = {
@@ -14079,12 +14153,12 @@ impl Emitter {
             decl: asking.decl,
             bound,
         };
-        if self.functions.contains_key(&instance.key) {
+        if self.declares(&instance.key) {
             return Some(instance);
         }
         let unit = instance.unit();
         self.declare(module, &unit);
-        if !self.functions.contains_key(&instance.key) {
+        if !self.declares(&instance.key) {
             return None;
         }
         if !self.emitted.contains(&instance.key) {
@@ -14159,7 +14233,7 @@ impl Emitter {
         let Some(instance) = instance else {
             return Some(Typed::error());
         };
-        let Some(function) = self.functions.get(&instance.key).copied() else {
+        let Some(function) = self.promise(module, &instance.key) else {
             return Some(Typed::error());
         };
         let (params, return_ty, hidden_context, wanted) = {
