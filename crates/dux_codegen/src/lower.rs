@@ -1607,13 +1607,13 @@ impl Emitter {
                 Decl::Const(what) => {
                     self.decl_home.insert(
                         format!("{}{}", entry.home, what.name.name),
-                        entry.home.clone(),
+                        entry.home.to_string(),
                     );
                 }
                 Decl::Global(shared) => {
                     self.decl_home.insert(
                         format!("{}{}", entry.home, shared.name.name),
-                        entry.home.clone(),
+                        entry.home.to_string(),
                     );
                 }
                 _ => {}

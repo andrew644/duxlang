@@ -139,7 +139,7 @@ struct Resolver<'a> {
     /// The module whose body is being read, written the way a use would write
     /// it. Inside `mod math` a name means the module's own first, which is how
     /// `sqrt` gets to be `math.sqrt` without the file saying so every time.
-    home: String,
+    home: std::sync::Arc<str>,
     /// The parameters of the function being read, while its defaults are read.
     /// A default cannot name one: the call has not supplied it yet.
     owed: Vec<String>,
@@ -195,7 +195,7 @@ impl<'a> Names<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    fn at(names: &'a Names<'a>, home: String) -> Resolver<'a> {
+    fn at(names: &'a Names<'a>, home: std::sync::Arc<str>) -> Resolver<'a> {
         Resolver {
             names,
             scopes: Vec::new(),

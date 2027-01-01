@@ -1075,11 +1075,27 @@ pub struct NamespaceDecl {
 /// outside the braces reaches the header or the link.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CSetup {
-    Include { header: String, span: Span },
-    Link { library: String, span: Span },
-    Flag { flag: String, span: Span },
-    PkgConfig { package: String, span: Span },
-    Define { name: String, value: String, span: Span },
+    Include {
+        header: String,
+        span: Span,
+    },
+    Link {
+        library: String,
+        span: Span,
+    },
+    Flag {
+        flag: String,
+        span: Span,
+    },
+    PkgConfig {
+        package: String,
+        span: Span,
+    },
+    Define {
+        name: String,
+        value: String,
+        span: Span,
+    },
 }
 
 impl CSetup {
@@ -1159,10 +1175,7 @@ impl Decl {
             Decl::Global(decl) => &decl.attributes,
             Decl::Trait(decl) => &decl.attributes,
             Decl::Extern(decl) => &decl.attributes,
-            Decl::Namespace(_)
-            | Decl::TypeAlias(_)
-            | Decl::Impl(_)
-            | Decl::Error { .. } => &[],
+            Decl::Namespace(_) | Decl::TypeAlias(_) | Decl::Impl(_) | Decl::Error { .. } => &[],
         }
     }
 }
@@ -1180,13 +1193,24 @@ pub struct Program {
 /// name everything else knows the declaration by.
 #[derive(Clone, Debug)]
 pub struct Scoped<'a> {
-    pub home: String,
+    /// The module a declaration lives in, written the way a use writes it. One
+    /// string per module, shared by every declaration in it: a build that walks
+    /// nine thousand declarations should spend nine thousand shared handles on
+    /// it, not nine thousand copies of the same word.
+    pub home: std::sync::Arc<str>,
     pub decl: &'a Decl,
 }
 
 impl Program {
     /// Every declaration in the program, including the ones a module body
     /// holds, each with the place it must be named from to be reached.
+    /// The one word a module's declarations are known by, shared by all of them.
+    fn word(home: &str) -> std::sync::Arc<str> {
+        // An empty home is the top of the program, and it names nothing: an
+        // `Arc` of nothing allocates no cell either.
+        std::sync::Arc::from(home)
+    }
+
     pub fn scoped(&self) -> Vec<Scoped<'_>> {
         let mut out = Vec::new();
         Program::collect_scoped(&self.decls, "", &mut out);
@@ -1194,16 +1218,15 @@ impl Program {
     }
 
     fn collect_scoped<'a>(decls: &'a [Decl], home: &str, out: &mut Vec<Scoped<'a>>) {
+        let named = Program::word(home);
         for decl in decls {
+            let named = named.clone();
             match decl {
                 Decl::Namespace(module) => {
                     // The module itself is a declaration too: `mod c;` says
                     // nothing else, and a module with a body still names the
                     // place its contents live.
-                    out.push(Scoped {
-                        home: home.to_string(),
-                        decl,
-                    });
+                    out.push(Scoped { home: named, decl });
                     let nested = if home.is_empty() {
                         format!("{}.", module.name.name)
                     } else {
@@ -1212,7 +1235,7 @@ impl Program {
                     Program::collect_scoped(&module.decls, &nested, out);
                 }
                 other => out.push(Scoped {
-                    home: home.to_string(),
+                    home: named,
                     decl: other,
                 }),
             }

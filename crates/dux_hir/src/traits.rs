@@ -85,7 +85,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     let mut pairs: HashMap<(String, String, String), Span> = HashMap::new();
 
     for entry in scoped.iter() {
-        let home = entry.home.as_str();
+        let home = &*entry.home;
         match entry.decl {
             Decl::Struct(decl) => {
                 types

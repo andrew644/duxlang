@@ -99,8 +99,7 @@ impl Imports {
     /// answers to. The driver settles this once per package, when it knows
     /// every word every import wrote.
     pub fn filed_as(&mut self, package: &str, word: &str) {
-        self.filed
-            .insert(package.to_string(), word.to_string());
+        self.filed.insert(package.to_string(), word.to_string());
     }
 
     /// The word `package`'s names are filed under: the word an import wrote

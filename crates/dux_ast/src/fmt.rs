@@ -1276,7 +1276,12 @@ impl Printer<'_> {
     /// shape; a number not read from the source falls back to its value.
     fn number(&self, span: Span, written: impl FnOnce() -> String) -> String {
         match self.lines.source_at(span) {
-            Some(text) if text.starts_with(|c: char| c.is_ascii_digit()) && !text.contains(char::is_whitespace) => text.to_string(),
+            Some(text)
+                if text.starts_with(|c: char| c.is_ascii_digit())
+                    && !text.contains(char::is_whitespace) =>
+            {
+                text.to_string()
+            }
             _ => written(),
         }
     }

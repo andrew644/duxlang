@@ -927,10 +927,16 @@ struct BindingNote {
 
 pub(crate) struct Checker<'a> {
     program: &'a Program,
+    /// Every declaration of the program, each with the module it lives in, once.
+    /// The checker walks this for nearly every rule it has — every method a body
+    /// calls, every bare name that might be a module — and building it is the
+    /// same nine-thousand-declaration walk each time. Held in an `Rc` so a walk
+    /// can borrow it while the checker itself stays free to answer.
+    scoped: std::rc::Rc<Vec<dux_ast::Scoped<'a>>>,
     /// The module whose declaration is being read, written the way a use would
     /// write it. Inside `mod math` a bare name means the module's own first,
     /// which is how `sqrt` gets to be `math.sqrt` without the file saying so.
-    home: String,
+    home: std::sync::Arc<str>,
     diagnostics: Vec<Diagnostic>,
     functions: HashMap<String, Signature>,
     methods: HashMap<(String, String), Signature>,
@@ -1015,7 +1021,8 @@ impl<'a> Checker<'a> {
     fn new(program: &'a Program) -> Self {
         let mut checker = Checker {
             program,
-            home: String::new(),
+            scoped: std::rc::Rc::new(program.scoped()),
+            home: std::sync::Arc::from(""),
             diagnostics: Vec::new(),
             chains: Vec::new(),
             functions: HashMap::new(),
@@ -1060,7 +1067,8 @@ impl<'a> Checker<'a> {
 
     fn collect_types(&mut self) {
         let mut alias_homes: Vec<(String, String)> = Vec::new();
-        for scoped in self.program.scoped() {
+        let scoped = self.scoped.clone();
+        for scoped in scoped.iter() {
             self.home = scoped.home.clone();
             let decl = scoped.decl;
             let named = |name: &str| format!("{}{}", scoped.home, name);
@@ -1129,7 +1137,7 @@ impl<'a> Checker<'a> {
                 self.aliases.insert(key.clone(), named);
             }
         }
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
     }
 
     /// One type, with every name it says written where it lives: `Camera3D`
@@ -1186,7 +1194,7 @@ impl<'a> Checker<'a> {
     }
 
     fn collect_functions(&mut self) {
-        let scoped = self.program.scoped();
+        let scoped = self.scoped.clone();
         for entry in scoped.iter() {
             let Decl::Fn(function) = entry.decl else {
                 continue;
@@ -1222,7 +1230,7 @@ impl<'a> Checker<'a> {
             }
             self.functions.insert(named, signature);
         }
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
         for entry in scoped.iter() {
             let Decl::Extern(extern_block) = entry.decl else {
                 continue;
@@ -1234,7 +1242,7 @@ impl<'a> Checker<'a> {
                     .insert(format!("{}{}", entry.home, function.name.name), signature);
             }
         }
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
     }
 
     fn signature(&self, function: &dux_ast::FnDecl, external: bool) -> Signature {
@@ -1276,7 +1284,7 @@ impl<'a> Checker<'a> {
     fn resolve_field(&mut self, owner: &str, ty: &Type) -> Ty {
         let home = self.struct_homes.get(owner).cloned().unwrap_or_default();
         let saved = std::mem::take(&mut self.home);
-        self.home = home;
+        self.home = std::sync::Arc::from(home);
         let resolved = self.resolve_type(ty);
         self.home = saved;
         resolved
@@ -1770,7 +1778,7 @@ impl<'a> Checker<'a> {
             return;
         };
         let (home, function) = self.deferred.remove(index);
-        let saved = std::mem::replace(&mut self.home, home);
+        let saved = std::mem::replace(&mut self.home, std::sync::Arc::from(home));
         self.function(&function, None, &Ty::Unit);
         self.home = saved;
     }
@@ -2679,7 +2687,9 @@ impl<'a> Checker<'a> {
                     format!("{context}: this results in nothing"),
                 )
                 .with_label("expected `bool`, found `()`")
-                .with_help("a condition answers `true` or `false`, so write the test that was meant"),
+                .with_help(
+                    "a condition answers `true` or `false`, so write the test that was meant",
+                ),
             );
             return;
         }
@@ -4753,15 +4763,12 @@ impl<'a> Checker<'a> {
             return Ty::Opaque;
         }
         if let Ty::Struct(name) = base {
-            let declared = self
-                .structs
-                .get(name)
-                .and_then(|fields| {
-                    fields
-                        .iter()
-                        .find(|(known, _)| known == field)
-                        .map(|(_, ty)| ty.clone())
-                });
+            let declared = self.structs.get(name).and_then(|fields| {
+                fields
+                    .iter()
+                    .find(|(known, _)| known == field)
+                    .map(|(_, ty)| ty.clone())
+            });
             if let Some(declared) = declared {
                 return self.resolve_field(name, &declared);
             }
@@ -5136,7 +5143,9 @@ impl<'a> Checker<'a> {
                 // the method is the same pair a call at home would find.
                 if !qualifier.is_empty() && written.is_empty() {
                     let owner = format!("{qualifier}.{type_name}");
-                    if self.structs.contains_key(&owner) || self.generic_structs.contains_key(&owner) {
+                    if self.structs.contains_key(&owner)
+                        || self.generic_structs.contains_key(&owner)
+                    {
                         let key = (owner.clone(), name.name.clone());
                         if let Some(generic) = self.generic_methods.get(&key).cloned() {
                             let stood = if generic.params.is_empty() {
@@ -5161,10 +5170,7 @@ impl<'a> Checker<'a> {
                 ..
             } = base.as_ref()
             {
-                if let Expr::Ident {
-                    name: module, ..
-                } = inner.as_ref()
-                {
+                if let Expr::Ident { name: module, .. } = inner.as_ref() {
                     if self.lookup(module).is_none() {
                         let owner = format!("{module}.{}", type_name.name);
                         if self.structs.contains_key(&owner)
@@ -5815,7 +5821,7 @@ impl<'a> Checker<'a> {
     /// says what a name stands for only once the traits that name it are on
     /// the table.
     fn collect_traits(&mut self) {
-        let scoped = self.program.scoped();
+        let scoped = self.scoped.clone();
         for entry in scoped.iter() {
             let Decl::Trait(definition) = entry.decl else {
                 continue;
@@ -5870,7 +5876,7 @@ impl<'a> Checker<'a> {
                 methods: block.methods.clone(),
             });
         }
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
     }
 
     /// The trait a written name stands for, in the module that wrote it. The
@@ -6888,7 +6894,8 @@ impl<'a> Checker<'a> {
     /// Does the `next` this type walks with move the value along? Only a
     /// `self` taken by pointer does, and the walk is over one value.
     fn steps_forward(&self, owner: &str) -> bool {
-        for entry in self.program.scoped() {
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             let Decl::Impl(block) = entry.decl else {
                 continue;
             };
@@ -7270,7 +7277,8 @@ impl<'a> Checker<'a> {
     // ---------------------------------------------------------------- driver
 
     fn run(mut self) -> (Vec<Diagnostic>, HashMap<String, Fill>, Vec<BindingNote>) {
-        for entry in self.program.scoped().iter() {
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             self.home = entry.home.clone();
             if let Decl::Impl(block) = entry.decl {
                 for method in &block.methods {
@@ -7285,8 +7293,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.home.clear();
-        for entry in self.program.scoped().iter() {
+        self.home = std::sync::Arc::from("");
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             let home = entry.home.clone();
             self.home = home.clone();
             let decl = entry.decl;
@@ -7337,7 +7346,8 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        for entry in self.program.scoped().iter() {
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             self.home = entry.home.clone();
             if let Decl::Struct(record) = entry.decl {
                 for field in &record.fields {
@@ -7349,7 +7359,8 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        for entry in self.program.scoped().iter() {
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             let home = entry.home.clone();
             self.home = home.clone();
             if let Decl::Impl(block) = entry.decl {
@@ -7409,7 +7420,8 @@ impl<'a> Checker<'a> {
                 self.instantiation = saved;
             }
         }
-        for entry in self.program.scoped().iter() {
+        let entries = self.scoped.clone();
+        for entry in entries.iter() {
             self.home = entry.home.clone();
             match entry.decl {
                 Decl::Fn(function) => {
@@ -7421,7 +7433,8 @@ impl<'a> Checker<'a> {
                         .contains_key(&format!("{}{}", self.home, function.name.name))
                         && left_unwritten(function)
                     {
-                        self.deferred.push((self.home.clone(), function.clone()));
+                        self.deferred
+                            .push((self.home.to_string(), function.clone()));
                         continue;
                     }
                     // A body is read with its own parameters in it: bounded
@@ -7447,9 +7460,9 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
         self.read_the_deferred();
-        self.home.clear();
+        self.home = std::sync::Arc::from("");
         (self.diagnostics, self.fills, self.binding_notes)
     }
 
@@ -7466,7 +7479,7 @@ impl<'a> Checker<'a> {
                 let shape = self.filled.get(&named).cloned();
                 if shape.is_some() {
                     read = true;
-                    self.home = home;
+                    self.home = std::sync::Arc::from(home);
                     self.function(&function, None, &Ty::Unit);
                 } else {
                     still.push((home, function));
