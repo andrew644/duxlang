@@ -146,7 +146,10 @@ fn process_context() -> &'static Context {
 }
 
 impl CompiledModule {
-    pub fn build(program: &Program, options: Options) -> Result<CompiledModule, Vec<Diagnostic>> {
+    pub fn build(
+        program: &mut Program,
+        options: Options,
+    ) -> Result<CompiledModule, Vec<Diagnostic>> {
         Self::build_with_line_tables(program, options, &dux_source::SourceMap::new())
     }
 
@@ -154,7 +157,7 @@ impl CompiledModule {
     /// carries `!llvm.dbg.cu` metadata and every statement its line and
     /// column, so generated programs are steppable and backtrace-able.
     pub fn build_with_line_tables(
-        program: &Program,
+        program: &mut Program,
         options: Options,
         sources: &dux_source::SourceMap,
     ) -> Result<CompiledModule, Vec<Diagnostic>> {
@@ -167,7 +170,7 @@ impl CompiledModule {
     /// meeting. `Options::keep` is how such a module says what it must hold
     /// for that other object to find.
     pub fn build_without_entry(
-        program: &Program,
+        program: &mut Program,
         options: Options,
         sources: &dux_source::SourceMap,
     ) -> Result<CompiledModule, Vec<Diagnostic>> {
@@ -213,7 +216,7 @@ impl CompiledModule {
     }
 
     fn build_one(
-        program: &Program,
+        program: &mut Program,
         options: Options,
         sources: &dux_source::SourceMap,
         entry: bool,

@@ -5,13 +5,13 @@ fn build(source: &str) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed.diagnostics.is_empty(),
         "the fixture should parse: {:?}",
         parsed.diagnostics
     );
-    CompiledModule::build_with_line_tables(&parsed.program, Options::default(), &sources)
+    CompiledModule::build_with_line_tables(&mut parsed.program, Options::default(), &sources)
 }
 
 fn ir(source: &str) -> String {

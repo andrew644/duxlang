@@ -36,8 +36,8 @@ fn gathered(pieces: &[(&str, &str)]) -> (Program, SourceMap) {
 }
 
 fn built_from(pieces: &[(&str, &str)]) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
-    let (program, sources) = gathered(pieces);
-    CompiledModule::build_with_line_tables(&program, Options::default(), &sources)
+    let (mut program, sources) = gathered(pieces);
+    CompiledModule::build_with_line_tables(&mut program, Options::default(), &sources)
 }
 
 fn build(source: &str) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
@@ -48,45 +48,45 @@ fn built_from_with(
     pieces: &[(&str, &str)],
     options: Options,
 ) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
-    let (program, sources) = gathered(pieces);
-    CompiledModule::build_with_line_tables(&program, options, &sources)
+    let (mut program, sources) = gathered(pieces);
+    CompiledModule::build_with_line_tables(&mut program, options, &sources)
 }
 
 fn shared_from(
     pieces: &[(&str, &str)],
     keep: &[&str],
 ) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
-    let (program, sources) = gathered(pieces);
+    let (mut program, sources) = gathered(pieces);
     let options = Options {
         keep: keep.iter().map(|name| name.to_string()).collect(),
         ..Options::default()
     };
-    CompiledModule::build_without_entry(&program, options, &sources)
+    CompiledModule::build_without_entry(&mut program, options, &sources)
 }
 
 fn harnessed_from(
     pieces: &[(&str, &str)],
     harness: &[&str],
 ) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
-    let (program, sources) = gathered(pieces);
+    let (mut program, sources) = gathered(pieces);
     let options = Options {
         harness: harness.iter().map(|name| name.to_string()).collect(),
         ..Options::default()
     };
-    CompiledModule::build_without_entry(&program, options, &sources)
+    CompiledModule::build_without_entry(&mut program, options, &sources)
 }
 
 fn build_with(source: &str, options: Options) -> Result<CompiledModule, Vec<dux_diag::Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", source.to_string());
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
     assert!(
         parsed.diagnostics.is_empty(),
         "the fixture should parse: {:?}",
         parsed.diagnostics
     );
-    CompiledModule::build_with_line_tables(&parsed.program, options, &sources)
+    CompiledModule::build_with_line_tables(&mut parsed.program, options, &sources)
 }
 
 const HELLO: &str = "package main\nfn main() { println(\"hi\") }";
@@ -147,12 +147,12 @@ fn release_runs_the_new_pass_manager_without_losing_the_program() {
     let mut sources = SourceMap::new();
     let file = sources.add("t.dux", HELLO.to_string());
     let lexed = dux_lexer::lex(&sources, file);
-    let parsed = dux_parser::parse(&sources, &lexed.tokens);
-    let debug = CompiledModule::build(&parsed.program, Options::default())
+    let mut parsed = dux_parser::parse(&sources, &lexed.tokens);
+    let debug = CompiledModule::build(&mut parsed.program, Options::default())
         .expect("debug builds")
         .ir_text();
     let release = CompiledModule::build(
-        &parsed.program,
+        &mut parsed.program,
         Options {
             opt_level: OptLevel::Balanced,
             debug_allocator: true,
@@ -2578,4 +2578,25 @@ fn a_body_of_its_own_is_emitted_even_when_it_does_nothing() {
         !ir.contains("declare void @quiet()"),
         "a body is not a promise to the linker:\n{ir}"
     );
+}
+
+#[test]
+fn a_program_the_lowering_flattened_can_be_lowered_again() {
+    // The lowering gives every declaration the name its module lends it where it
+    // lies, moving the declarations up out of their modules rather than copying
+    // them. That leaves the program flat, so a second lowering of the same
+    // program reads a program that is flat already — and a name that has been
+    // prefixed once must not be prefixed again.
+    let (mut program, sources) = gathered(&[
+        ("m", "fn double(v: i32) -> i32 {\n    return v + v\n}\n"),
+        ("", "fn main() {\n    println($\"{}\", m.double(2))\n}"),
+    ]);
+    let once = CompiledModule::build_with_line_tables(&mut program, Options::default(), &sources)
+        .expect("builds")
+        .ir_text();
+    let twice = CompiledModule::build_with_line_tables(&mut program, Options::default(), &sources)
+        .expect("the same program, lowered again")
+        .ir_text();
+    assert!(once.contains("define i32 @m.double("), "{once}");
+    assert_eq!(once, twice, "a name was prefixed twice");
 }

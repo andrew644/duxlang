@@ -1222,25 +1222,23 @@ impl Emitter {
         }
     }
 
-    pub(crate) fn lower(mut self, module: &Module<'static>, program: &Program) -> Vec<Diagnostic> {
+    pub(crate) fn lower(
+        mut self,
+        module: &Module<'static>,
+        program: &mut Program,
+    ) -> Vec<Diagnostic> {
         // A declaration inside a module is known by where it lives: a `fn sqrt`
         // written in `mod math` is `math.sqrt`. The lowering sees one flat
         // program that says so, and `home_of` remembers where each function was
         // written — which is what lets a bare name inside a module mean the
         // module's own.
-        for entry in program.scoped() {
-            if let Decl::Trait(definition) = entry.decl {
-                self.trait_names
-                    .insert(format!("{}{}", entry.home, definition.name.name));
+        self.scoped_decls(program);
+        let program = &*program;
+        for decl in program.decls.iter() {
+            if let Decl::Trait(definition) = decl {
+                self.trait_names.insert(definition.name.name.clone());
             }
         }
-        let decls = self.scoped_decls(program);
-        let rewritten = Program {
-            decls,
-            package: program.package.clone(),
-            imports: program.imports.clone(),
-        };
-        let program = &rewritten;
         // Traits and their `impl`s are remembered from the flat program: an
         // `impl` written inside a module is one of its declarations, and the
         // trait it names may live anywhere.
@@ -1586,62 +1584,95 @@ impl Emitter {
     /// Every declaration, under the name it is known by from outside the module
     /// it lives in. An `extern` block keeps the names it was written with:
     /// those belong to the C symbols they bind.
-    fn scoped_decls(&mut self, program: &Program) -> Vec<Decl> {
-        let mut decls = Vec::new();
-        for entry in program.scoped() {
-            if entry.home.is_empty() {
-                if let Decl::TypeAlias(alias) = entry.decl {
-                    if alias.type_params.is_empty() {
-                        self.aliases
-                            .entry(alias.name.name.clone())
-                            .or_insert(Box::leak(Box::new(alias.aliased.clone())));
-                        self.alias_homes.entry(alias.name.name.clone()).or_default();
+    /// A declaration inside a module is known by where it lives, so the lowering
+    /// works on one flat program that says so: `home_of` remembers where each
+    /// function was written, which is what lets a bare name inside a module mean
+    /// the module's own.
+    ///
+    /// The declarations are moved out of their modules and renamed where they
+    /// lie. A program of nine thousand declarations has no reason to copy nine
+    /// thousand bodies in order to change nine thousand names, and the modules
+    /// they came out of hold nothing the lowering reads again: what a package
+    /// holds is now in this list, in the order the program wrote it.
+    fn scoped_decls(&mut self, program: &mut Program) {
+        let mut flat: Vec<Decl> = Vec::new();
+        for decl in std::mem::take(&mut program.decls) {
+            match decl {
+                Decl::Namespace(module) => self.harvest(module, "", &mut flat),
+                other => {
+                    if let Decl::TypeAlias(alias) = &other {
+                        if alias.type_params.is_empty() {
+                            self.aliases
+                                .entry(alias.name.name.clone())
+                                .or_insert(Box::leak(Box::new(alias.aliased.clone())));
+                            self.alias_homes.entry(alias.name.name.clone()).or_default();
+                        }
                     }
+                    flat.push(other)
                 }
-                decls.push(entry.decl.clone());
+            }
+        }
+        program.decls = flat;
+    }
+
+    /// One module's declarations, moved up into the flat list under the name
+    /// their module gives them. The module is a declaration too — `mod c;` says
+    /// nothing else, and a module with a body still names the place its contents
+    /// live — so it comes across as an empty one, its contents already in the
+    /// list above it.
+    fn harvest(&mut self, mut module: dux_ast::NamespaceDecl, home: &str, flat: &mut Vec<Decl>) {
+        let nested = if home.is_empty() {
+            format!("{}.", module.name.name)
+        } else {
+            format!("{home}{}.", module.name.name)
+        };
+        let children = std::mem::take(&mut module.decls);
+        let mut marker = Decl::Namespace(module);
+        self.remember_home(home, &marker);
+        self.remember_privacy(home, &marker);
+        named_in(home, &mut marker, &self.trait_names);
+        flat.push(marker);
+        for mut decl in children {
+            if let Decl::Namespace(inner) = decl {
+                self.harvest(inner, &nested, flat);
                 continue;
             }
-            self.remember_home(&entry.home, entry.decl);
-            self.remember_privacy(&entry.home, entry.decl);
-            match entry.decl {
+            self.remember_home(&nested, &decl);
+            self.remember_privacy(&nested, &decl);
+            match &decl {
                 Decl::Const(what) => {
-                    self.decl_home.insert(
-                        format!("{}{}", entry.home, what.name.name),
-                        entry.home.to_string(),
-                    );
+                    self.decl_home
+                        .insert(format!("{nested}{}", what.name.name), nested.clone());
                 }
                 Decl::Global(shared) => {
-                    self.decl_home.insert(
-                        format!("{}{}", entry.home, shared.name.name),
-                        entry.home.to_string(),
-                    );
+                    self.decl_home
+                        .insert(format!("{nested}{}", shared.name.name), nested.clone());
+                }
+                Decl::TypeAlias(alias) => {
+                    if alias.type_params.is_empty() {
+                        let stood = Box::leak(Box::new(alias.aliased.clone()));
+                        let qualified = format!("{nested}{}", alias.name.name);
+                        self.aliases.entry(qualified.clone()).or_insert(stood);
+                        self.alias_homes
+                            .entry(qualified)
+                            .or_insert_with(|| nested.clone());
+                        let bare = self.aliases.contains_key(&alias.name.name);
+                        self.aliases.entry(alias.name.name.clone()).or_insert(stood);
+                        if !bare {
+                            self.alias_homes
+                                .entry(alias.name.name.clone())
+                                .or_insert_with(|| nested.clone());
+                        }
+                    }
+                }
+                Decl::Extern(_) => {
+                    self.extern_block.insert(flat.len(), nested.clone());
                 }
                 _ => {}
             }
-            if let Decl::TypeAlias(alias) = entry.decl {
-                if alias.type_params.is_empty() {
-                    let stood = Box::leak(Box::new(alias.aliased.clone()));
-                    let qualified = format!("{}{}", entry.home, alias.name.name);
-                    self.aliases.entry(qualified.clone()).or_insert(stood);
-                    self.alias_homes
-                        .entry(qualified)
-                        .or_insert_with(|| entry.home.to_string());
-                    let bare = self.aliases.contains_key(&alias.name.name);
-                    self.aliases.entry(alias.name.name.clone()).or_insert(stood);
-                    if !bare {
-                        self.alias_homes
-                            .entry(alias.name.name.clone())
-                            .or_insert_with(|| entry.home.to_string());
-                    }
-                }
-            }
-            if let Decl::Extern(_) = entry.decl {
-                self.extern_block
-                    .insert(decls.len(), entry.home.to_string());
-            }
-            decls.push(named_in(&entry.home, entry.decl, &self.trait_names));
+            named_in(&nested, &mut decl, &self.trait_names);
+            flat.push(decl);
         }
-        decls
     }
 
     /// A declaration written `private` belongs to its package alone, and
@@ -14435,9 +14466,8 @@ fn binary_symbol(op: dux_ast::BinaryOp) -> &'static str {
     }
 }
 
-fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String>) -> Decl {
-    let mut decl = decl.clone();
-    match &mut decl {
+fn named_in(home: &str, decl: &mut Decl, declared: &std::collections::HashSet<String>) {
+    match decl {
         Decl::Fn(function) => function.name.name = format!("{home}{}", function.name.name),
         Decl::Struct(record) => record.name.name = format!("{home}{}", record.name.name),
         Decl::Enum(shape) => shape.name.name = format!("{home}{}", shape.name.name),
@@ -14461,7 +14491,6 @@ fn named_in(home: &str, decl: &Decl, declared: &std::collections::HashSet<String
         }
         _ => {}
     }
-    decl
 }
 
 /// The name a function carries in a module the program is not entered from.

@@ -1399,18 +1399,17 @@ fn promises(analyzed: &Analyzed, request: &BuildRequest) -> Result<Options, Vec<
 /// Lower the program and write its object. The report of a build that could not
 /// do that belongs to the program, so the caller hands it the source.
 fn write_the_program(
-    analyzed: &Analyzed,
-    program: &Program,
+    sources: &dux_source::SourceMap,
+    program: &mut Program,
     options: &Options,
     request: &BuildRequest,
     stem: &str,
 ) -> Result<BuiltArtifact, Failure> {
-    let module =
-        CompiledModule::build_with_line_tables(program, options.clone(), &analyzed.sources)
-            .map_err(|diagnostics| Failure {
-                sources: analyzed.sources.clone(),
-                diagnostics,
-            })?;
+    let module = CompiledModule::build_with_line_tables(program, options.clone(), sources)
+        .map_err(|diagnostics| Failure {
+            sources: sources.clone(),
+            diagnostics,
+        })?;
     package(&module, request, stem)
 }
 
@@ -1496,7 +1495,7 @@ pub fn build(
     if request.emit == Emit::Ast {
         return emit_ast(request, out_override);
     }
-    let analyzed = read_the_program(request)?;
+    let mut analyzed = read_the_program(request)?;
     let stem = output_stem(request.source);
     let options = match promises(&analyzed, request) {
         Ok(options) => options,
@@ -1535,7 +1534,13 @@ pub fn build(
             return Ok(artifact);
         }
     }
-    let artifact = write_the_program(&analyzed, &analyzed.program, &options, request, &stem)?;
+    let artifact = write_the_program(
+        &analyzed.sources,
+        &mut analyzed.program,
+        &options,
+        request,
+        &stem,
+    )?;
     tell_the_warnings(&analyzed);
     match request.emit {
         Emit::LlvmIr => {
@@ -1780,7 +1785,7 @@ pub fn run_tests(
     };
     let stem = output_stem(source);
     let names: Vec<String> = tests.iter().map(|(test, ..)| harness_name(test)).collect();
-    let program = harness_program(&tests, &analyzed.program)?;
+    let mut program = harness_program(&tests, &analyzed.program)?;
     let libraries = libraries(&program, source);
     let mut options = match promises(&analyzed, &request) {
         Ok(options) => options,
@@ -1808,16 +1813,16 @@ pub fn run_tests(
     );
     let key_file = key.file_in(&harness_stem);
     if !(key.is_the_answer_already(&key_file) && shared_object.is_file()) {
-        let shared = match CompiledModule::build_without_entry(&program, options, &analyzed.sources)
-        {
-            Ok(module) => module,
-            Err(diagnostics) => {
-                return Err(Failure {
-                    sources: analyzed.sources,
-                    diagnostics,
-                })
-            }
-        };
+        let shared =
+            match CompiledModule::build_without_entry(&mut program, options, &analyzed.sources) {
+                Ok(module) => module,
+                Err(diagnostics) => {
+                    return Err(Failure {
+                        sources: analyzed.sources,
+                        diagnostics,
+                    })
+                }
+            };
         package(&shared, &request, &harness_stem)?;
         // The object is on disk and whole, which is all the key promises.
         key.store(&key_file);
