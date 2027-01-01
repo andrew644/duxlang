@@ -129,13 +129,43 @@ one name can answer:
 | one debug build of 3,002 functions, three reached | 2.05 s | 0.12 s |
 | twenty tests of that program | 2.53 s | 0.61 s |
 
-What a debug build now spends its time on, for the 150-package program: the
-front end 65 ms, the naming and grouping of 9,227 declarations 32 ms, the
-allocation analysis 22 ms, the promising of every function 37 ms, and the 150
-bodies the program reaches 8 ms. The rest is the C bitcode, the object and the
-link. Phases 1 and 2 are about the declarations: remembering them
-([interfaces.md](interfaces.md)) and splitting them between objects
-([one-object-per-package.md](one-object-per-package.md)).
+## Where a debug build goes now
+
+The same program, measured inside the compiler:
+
+| What | ms |
+|---|---|
+| read and merge the 150 files | 17 |
+| parse them, on every core | 76 |
+| names, imports, types, checking | 48 |
+| name and group the 9,227 declarations | 32 |
+| decide who carries the allocator | 22 |
+| promise every function, with its signature | 37 |
+| write the 150 bodies the program reaches | 8 |
+| delete what nothing reaches | 2 |
+| run the optimiser | 0 (nothing runs at `-O0`) |
+| write the object | 7 |
+| link | 20 |
+| start up, find the standard library, report | 15 |
+
+So a build of a big program is about a third front end and about a third
+declaration work, and the machine code itself is the small part. `hello.dux`
+builds in 38 ms of the same box, most of which is starting up and linking.
+
+That ordering says what the remaining phases are worth. Remembering the front end
+([interfaces.md](interfaces.md)) is what stops an unchanged package being read,
+parsed and checked again, which is the front end's 168 ms. One object per package
+([one-object-per-package.md](one-object-per-package.md)) is what stops a
+package's declarations being named, grouped and promised by a build that reaches
+a hundred and fifty of them, which is the declaration work's 91 ms. The key
+([cache-key.md](cache-key.md)) is what makes either reuse safe, and the thing
+that lets the editor keep its answers between edits.
+
+Both of the remaining steps are architecture rather than algorithm:
+`dux_hir` is given whole programs today by design, [D53](../../DESIGN.md), and
+per-package objects need every merged symbol to be mergeable. Those are decisions
+as much as they are work, which is why everything that needed no such decision
+went first.
 
 ## Rules every step must keep
 

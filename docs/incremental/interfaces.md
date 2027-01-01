@@ -4,6 +4,23 @@ State: open. Phase 1. Decision: D56, third rule: a package is rebuilt when its
 own text changes or the interface of a package it imports changes. New crate:
 `dux_meta`.
 
+## What it is worth, measured
+
+Before it is started, a debug build of a 150-package, 9,227-declaration program
+takes 326 ms on the dev box, and 168 ms of that is the front end: reading and
+merging the files takes 17 ms, parsing them on every core takes 76 ms, and
+naming, typing and checking takes 48 ms. A further 91 ms is spent naming,
+grouping and promising the 9,227 declarations before a single body is written.
+An unchanged package should pay none of it. The machine code itself — the 150
+bodies, the object, the link — is untouched by this step, and is the smaller part
+of the build.
+
+The step reorganises `dux_hir`, which is given whole programs today by design,
+[D53](../../DESIGN.md). Per-package interfaces are the reversal of that design,
+and it is the owner's decision as much as it is an implementation. That is why
+this step is written last in Phase 0 rather than first: the wins that needed no
+argument went first, and they were worth more than expected.
+
 ## What it does
 
 An unchanged package is neither re-checked nor re-reported. Its interface, its
