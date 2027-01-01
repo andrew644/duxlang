@@ -1222,13 +1222,33 @@ fn generate(
     program: &Program,
     request: &BuildRequest,
 ) -> Result<CompiledModule, Vec<Diagnostic>> {
+    let options = build_options(analyzed, request)?;
+    CompiledModule::build_with_line_tables(program, options, &analyzed.sources)
+}
+
+/// Lower the program a test run is entered from, which holds no `main`: every
+/// test, and one entry the build wrote for each of them (D57).
+fn generate_harnessed(
+    analyzed: &Analyzed,
+    program: &Program,
+    request: &BuildRequest,
+    harness: &[String],
+) -> Result<CompiledModule, Vec<Diagnostic>> {
+    let mut options = build_options(analyzed, request)?;
+    options.harness = harness.to_vec();
+    CompiledModule::build_without_entry(program, options, &analyzed.sources)
+}
+
+/// The promises a build makes about the code it writes, as the code generator
+/// wants them.
+fn build_options(analyzed: &Analyzed, request: &BuildRequest) -> Result<Options, Vec<Diagnostic>> {
     let bitcode = build_c_bitcode(
         &analyzed.c_units,
         &request.out_dir,
         request.target.as_deref(),
     )
     .map_err(|f| f.diagnostics)?;
-    let options = Options {
+    Ok(Options {
         debug_allocator: request.opt_level == dux_codegen::OptLevel::None,
         bounds_checks: request
             .bounds_check
@@ -1238,8 +1258,18 @@ fn generate(
         target: request.target.clone(),
         keep: Vec::new(),
         harness: Vec::new(),
-    };
-    CompiledModule::build_with_line_tables(program, options, &analyzed.sources)
+    })
+}
+
+/// The options an entry object needs, which are only the machine it is built
+/// for. The debug allocator and the bounds checks belong to the program, and
+/// the program lives in the object the entry is linked beside.
+fn entry_options(request: &BuildRequest) -> Options {
+    Options {
+        opt_level: request.opt_level,
+        target: request.target.clone(),
+        ..Options::default()
+    }
 }
 
 /// Write a module's object file and name the executable that will carry it.
@@ -1290,6 +1320,7 @@ pub fn build(
         Emit::Execute => {
             link(
                 &artifact,
+                &[],
                 &libraries(&analyzed.program, request.source),
                 request.target.as_deref(),
                 request.opt_level != OptLevel::None,
@@ -1405,28 +1436,31 @@ fn build_verdict(name: &str, span: Span) -> Stmt {
     }
 }
 
-fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Program {
-    let mut decls: Vec<Decl> = program
-        .decls
-        .iter()
-        .filter(|decl| !matches!(decl, Decl::Fn(function) if function.name.name == "main"))
-        .cloned()
-        .collect();
-    decls.push(Decl::Fn(FnDecl {
+/// The name the entry the build writes for one test carries.
+fn harness_name(test: &str) -> String {
+    format!("dux_test_{test}")
+}
+
+/// The entry the build writes for one test: its own name, and a body that is
+/// the call, with the verdict arms when the test answers with a `Result`. It
+/// is lowered the way `main` is, in the object that holds the program, and the
+/// `main` the link calls is written in an object of its own (D57).
+fn harness_entry(test: &str, name: &str, span: Span, verdict: bool) -> FnDecl {
+    FnDecl {
         attributes: Vec::new(),
         private: false,
-        name: Ident::new("main", span),
+        name: Ident::new(name, span),
         type_params: Vec::new(),
         params: Vec::new(),
         return_ty: None,
         body: Block {
             stmts: if verdict {
-                vec![build_verdict(name, span)]
+                vec![build_verdict(test, span)]
             } else {
                 vec![Stmt::Expr {
                     expr: Expr::Call {
                         callee: Box::new(Expr::Ident {
-                            name: name.to_string(),
+                            name: test.to_string(),
                             span,
                         }),
                         args: Vec::new(),
@@ -1439,17 +1473,38 @@ fn test_harness(program: &Program, name: &str, span: Span, verdict: bool) -> Pro
         },
         has_body: true,
         span,
-    }));
-    Program {
-        package: program.package.clone(),
-        imports: program.imports.clone(),
-        decls,
     }
 }
 
-/// Compile one executable per `#[test]` function and run each alone. A test
-/// that stops by signal still reports itself; the tests after it run. The
-/// answer is (passed, failed).
+/// The program one test run is built from: everything the source wrote, and
+/// one entry per `#[test]` function. The entries belong to the build, so they
+/// join the program after the source was checked.
+fn harness_program(tests: &[(String, Span, bool)], program: &Program) -> Result<Program, Failure> {
+    let mut program = program.clone();
+    for (test, span, verdict) in tests {
+        let name = harness_name(test);
+        if program.function_named(&name).is_some() {
+            return Err(Failure::bare(vec![Diagnostic::error(
+                code::DUPLICATE_DEFINITION,
+                format!("`{test}` cannot be a `#[test]` function: the harness needs `{name}`"),
+            )
+            .with_note("a test's entry is written beside it, and this program declares that name")
+            .with_help(
+                "rename the test, or the function that answers with `{name}`",
+            )]));
+        }
+        program
+            .decls
+            .push(Decl::Fn(harness_entry(test, &name, *span, *verdict)));
+    }
+    Ok(program)
+}
+
+/// Compile one executable per `#[test]` function and run each alone. The
+/// program is built once, into one object every test links against; each test
+/// adds an object of its own, which holds nothing but the entry, and runs in a
+/// process of its own. A test that stops by signal still reports itself; the
+/// tests after it run. The answer is (passed, failed).
 pub fn run_tests(
     source: &Path,
     out_dir: &Path,
@@ -1488,21 +1543,34 @@ pub fn run_tests(
         target: None,
     };
     let stem = output_stem(source);
+    let names: Vec<String> = tests.iter().map(|(test, ..)| harness_name(test)).collect();
+    let program = harness_program(&tests, &analyzed.program)?;
+    let shared = match generate_harnessed(&analyzed, &program, &request, &names) {
+        Ok(module) => module,
+        Err(diagnostics) => {
+            return Err(Failure {
+                sources: analyzed.sources,
+                diagnostics,
+            })
+        }
+    };
+    // One object holds the program and every test in it. Every test then adds
+    // an object of its own, whose whole content is the call into that one.
+    let shared_object = package(&shared, &request, &format!("{stem}-harness"))?;
+    let libraries = libraries(&program, source);
     let mut passed = 0;
     let mut failed = 0;
-    for (name, span, verdict) in &tests {
-        let program = test_harness(&analyzed.program, name, *span, *verdict);
-        let module = match generate(&analyzed, &program, &request) {
-            Ok(module) => module,
-            Err(diagnostics) => {
-                return Err(Failure {
-                    sources: analyzed.sources,
-                    diagnostics,
-                })
-            }
-        };
-        let artifact = package(&module, &request, &format!("{stem}-{name}"))?;
-        link(&artifact, &libraries(&program, source), None, false)?;
+    for (name, ..) in &tests {
+        let entry = CompiledModule::build_entry_to(&harness_name(name), entry_options(&request))
+            .map_err(Failure::bare)?;
+        let artifact = package(&entry, &request, &format!("{stem}-{name}"))?;
+        link(
+            &artifact,
+            &[shared_object.object.clone()],
+            &libraries,
+            None,
+            false,
+        )?;
         let output = std::process::Command::new(&artifact.executable)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -1747,6 +1815,7 @@ fn io_diagnostic(error: std::io::Error) -> Diagnostic {
 
 fn link(
     artifact: &BuiltArtifact,
+    beside: &[std::path::PathBuf],
     libraries: &[String],
     target: Option<&str>,
     gc_sections: bool,
@@ -1759,6 +1828,7 @@ fn link(
     command
         .args(target.map(|triple| format!("--target={triple}")))
         .arg(&artifact.object)
+        .args(beside)
         .args(if gc_sections && elf {
             Some("-Wl,--gc-sections")
         } else {

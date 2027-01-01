@@ -990,6 +990,74 @@ fn what_no_call_reaches_never_reaches_the_object() {
 }
 
 #[test]
+fn one_object_carries_the_program_and_one_entry_carries_each_test() {
+    let scratch = Path::new(SCRATCH_DIR).join("test-objects");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("scratch is writable");
+    let run = Command::new(env!("CARGO_BIN_EXE_duxc"))
+        .arg("test")
+        .arg(Path::new(TESTSRC_DIR).join("passing_test"))
+        .arg("--out-dir")
+        .arg(&scratch)
+        .output()
+        .expect("the compiler runs");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let shared = names_in(&scratch.join("passing_test-harness.o"));
+    let entry = names_in(&scratch.join("passing_test-doubling_doubles.o"));
+    for written in [
+        "dux_test_doubling_doubles",
+        "dux_test_heap_answers_once_released",
+    ] {
+        assert!(
+            shared.contains(written),
+            "the program's object does not hold the entry {written}:\n{shared}"
+        );
+    }
+    assert!(
+        !defined(&shared, "main"),
+        "the entry the link calls belongs to the entry object:\n{shared}"
+    );
+    assert!(
+        defined(&entry, "main") && entry.contains("dux_test_doubling_doubles"),
+        "the entry object is the call and nothing else:\n{entry}"
+    );
+    assert!(
+        !entry.contains("heap_answers_once_released"),
+        "one test's entry names another test:\n{entry}"
+    );
+    assert!(
+        !entry.contains("dux.runtime"),
+        "the runtime belongs where the allocations happen:\n{entry}"
+    );
+}
+
+fn names_in(object: &Path) -> String {
+    let read = ["nm", "nm-23"]
+        .iter()
+        .map(|tool| Command::new(tool).arg(object).output())
+        .find_map(|attempt| attempt.ok())
+        .expect("nm is runnable");
+    assert!(
+        read.status.success(),
+        "nm failed on {}: {}",
+        object.display(),
+        String::from_utf8_lossy(&read.stderr)
+    );
+    String::from_utf8_lossy(&read.stdout).into_owned()
+}
+
+fn defined(symbols: &str, name: &str) -> bool {
+    symbols
+        .lines()
+        .any(|line| line.ends_with(&format!(" {name}")) && !line.starts_with('U'))
+}
+
+#[test]
 fn cimports_names_what_crossed_and_what_the_header_kept_back() {
     let report = fixture("c_header_lib");
     let text = Command::new(env!("CARGO_BIN_EXE_duxc"))
