@@ -13,7 +13,7 @@ the next starts.
 | [strip-unreached.md](strip-unreached.md) | 0 | landed |
 | [test-entry.md](test-entry.md) | 0 | landed |
 | [lower-on-demand.md](lower-on-demand.md) | 0 | landed |
-| [parallel-parse.md](parallel-parse.md) | 0 | open |
+| [parallel-parse.md](parallel-parse.md) | 0 | landed |
 | [interfaces.md](interfaces.md) | 1 | open |
 | [one-object-per-package.md](one-object-per-package.md) | 2 | open |
 | [cache-key.md](cache-key.md) | 3 | open |
@@ -105,6 +105,18 @@ promising of 3,002 functions and the working out of their signatures, the C
 bitcode, and the writing of the object. That is what
 [interfaces.md](interfaces.md) and [one-object-per-package.md](one-object-per-package.md)
 are for. `hello` does not move: it reaches almost everything it declares.
+
+After [parallel-parse.md](parallel-parse.md), on a program of 150 packages,
+9,000 functions and 54,605 lines, on eight cores:
+
+| What | before | after |
+|---|---|---|
+| `check` | 247 ms | 169 ms |
+| `build` | 819 ms | 774 ms |
+
+The files of a build are read and numbered in walk order and parsed on a
+thread pool, and the merge back together happens in that same order, so the
+report cannot depend on which thread finished first.
 
 ## Rules every step must keep
 

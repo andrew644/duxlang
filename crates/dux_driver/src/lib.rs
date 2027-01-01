@@ -9,6 +9,7 @@ pub mod manifest;
 
 use dux_source::{FileId, Span};
 pub use manifest::{find_manifest, parse_manifest, Manifest};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -269,7 +270,7 @@ pub fn analyze_text_with(path: &Path, text: String, deps: &[PathBuf]) -> Result<
 /// One file read, lexed and parsed. What the lexer and the parser say goes to
 /// the caller's list; here it is kept back, because a package the build only
 /// walked past has no business complaining.
-fn parse_file(sources: &mut SourceMap, file: FileId, diagnostics: &mut Vec<Diagnostic>) -> Program {
+fn parse_file(sources: &SourceMap, file: FileId, diagnostics: &mut Vec<Diagnostic>) -> Program {
     let lexed = dux_lexer::lex(sources, file);
     diagnostics.extend(lexed.diagnostics);
     let parsed = parse(sources, &lexed.tokens);
@@ -611,6 +612,17 @@ fn reserved_package(name: &str, span: Span) -> Diagnostic {
     .with_help("only the standard library writes names under `std`. write yours under another")
 }
 
+/// A file that has been read and numbered, and is waiting to be parsed.
+struct Waiting {
+    file: FileId,
+    /// The file sits under the standard library this build reads, so it takes
+    /// the place of the same package written into the compiler.
+    own_library: bool,
+    /// The file sits under the build's own directory, so what it says is said
+    /// now rather than kept until something imports it.
+    beside: bool,
+}
+
 /// One file of a package, read and parsed.
 #[derive(Clone)]
 struct Parsed {
@@ -719,6 +731,11 @@ impl Build {
         files.sort();
         files.dedup();
         let mut build = Build::with_standard_library(roots.clone());
+        // The walk order decides what number a file gets and the order its
+        // complaints are reported in, so every file is read and numbered
+        // before a thread starts. What the threads do is the parse, and a parse
+        // looks at nothing but its own text (D56).
+        let mut waiting: Vec<Waiting> = Vec::new();
         for path in files {
             if same_file(&path, entry) {
                 continue;
@@ -737,27 +754,46 @@ impl Build {
             // hear about what sits beside it. A directory `--deps` named keeps
             // its complaints until something asks for what it holds.
             let beside = path.starts_with(&home);
-            let mut kept = Vec::new();
-            let file = sources.add(shown.clone(), text);
-            let program = parse_file(sources, file, &mut kept);
+            let file = sources.add(shown, text);
+            waiting.push(Waiting {
+                file,
+                own_library,
+                beside,
+            });
+        }
+        let numbered = &*sources;
+        let parsed: Vec<(Program, Vec<Diagnostic>)> = waiting
+            .par_iter()
+            .map(|job| {
+                let mut kept = Vec::new();
+                let program = parse_file(numbered, job.file, &mut kept);
+                (program, kept)
+            })
+            .collect();
+        // Joined in walk order, so which thread finished first cannot reach
+        // the report.
+        for (job, (program, mut kept)) in waiting.into_iter().zip(parsed) {
             let name = named_package(&program);
             let wrote = program
                 .package
                 .as_ref()
                 .map(|name| name.span)
-                .unwrap_or(Span::new(file, 0, 0));
-            if own_library {
+                .unwrap_or(Span::new(job.file, 0, 0));
+            if job.own_library {
                 build.carries.remove(name.as_str());
             } else if reserved(&name) || build.carries.contains_key(name.as_str()) {
                 kept.push(reserved_package(&name, wrote));
             }
             let package = build.written.entry(name).or_default();
-            if beside {
+            if job.beside {
                 diagnostics.extend(kept);
             } else {
                 package.pending.extend(kept);
             }
-            package.files.push(Parsed { file, program });
+            package.files.push(Parsed {
+                file: job.file,
+                program,
+            });
         }
         build
     }

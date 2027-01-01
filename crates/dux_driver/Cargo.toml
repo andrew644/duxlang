@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon = "1"
 dux_source = { workspace = true }
 dux_diag = { workspace = true }
 dux_lexer = { workspace = true }
